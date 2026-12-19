@@ -1,0 +1,6 @@
+; leading
+
+~ x = 1 ; tail
+
+; blank above
+~ y = x

@@ -1,0 +1,14 @@
+; Reassigning `$` or `#` is an error, and so is a value of another type,
+; also for a parameter (parameters are mutable, like `~`).
+$ x = 1
+~ x = 2
+# C = 3
+~ C = 4
+$ f = (n) {
+  ~ n = 1.5
+  ^ n
+}
+$ r = f(1)
+~ y = 1
+~ y = 1.5
+~ y = |

@@ -1,0 +1,36 @@
+; A function's namespace is its own. A local may reuse the name of an
+; outer `$` or `~`, which the body cannot see anyway, and a parameter may
+; reuse any name. A function cannot assign an outer `$` or `~` (that is a
+; capture); `~` on an outer function is the error for assigning a `$`
+; binding, and `$` on an outer function or `#` constant would shadow it.
+$ i = 100
+~ count = 0
+# LIMIT = 5
+$ f = (n) {
+  ~ i = n
+  ~ i = i + 1
+  ~ count = count + i
+  ~ f = 2.5
+  ^ i
+}
+$ r = f(1)
+$ g = (i) {
+  $ count = i * 2
+  ^ count
+}
+$ s = g(i)
+$ h = (f, LIMIT) {
+  ^ f + LIMIT
+}
+$ t = h(1, 2)
+$ k = (n) {
+  $ g = n
+  # LIMIT = 6
+  ^ g
+}
+$ u = k(1)
+; A function bound to a name an earlier statement binds is the redeclaration.
+$ m = 1
+$ m = (n) {
+  ^ n
+}

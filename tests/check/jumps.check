@@ -1,0 +1,4 @@
+instance 0 <main>() -> unit
+  #6 true: bool
+  #13 bind_item: fn#15 $ sym 0 f slot 3:0
+  #15 function: fn#15

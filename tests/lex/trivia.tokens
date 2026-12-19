@@ -1,0 +1,10 @@
+newline "\n" 1:18
+tilde "~" 2:3
+ident "x" 2:5
+newline "\n" 2:6
+newline "\n" 3:4
+dollar "$" 4:2
+ident "y" 4:4
+newline "\n" 4:16
+ident "z" 5:1
+eof "" 5:8

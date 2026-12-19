@@ -1,0 +1,1 @@
+tests/parse/unclosed_list.xo:2:1: error: expected ']'

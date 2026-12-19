@@ -1,0 +1,38 @@
+(file #0 1:1
+  (expr_stmt #1 1:1
+    (binary #6 1:1 "=="
+      (binary #4 1:1 "=="
+        (ident #2 1:1 "a")
+        (ident #3 1:6 "b")
+      )
+      (ident #5 1:11 "c")
+    )
+  )
+  (expr_stmt #7 2:1
+    (binary #12 2:1 ">"
+      (binary #10 2:1 "<"
+        (ident #8 2:1 "a")
+        (ident #9 2:5 "b")
+      )
+      (ident #11 2:9 "c")
+    )
+  )
+  (expr_stmt #13 3:1
+    (binary #18 3:1 ".."
+      (binary #16 3:1 ".."
+        (number #14 3:1 "1")
+        (number #15 3:6 "2")
+      )
+      (number #17 3:11 "3")
+    )
+  )
+  (expr_stmt #19 4:1
+    (binary #24 4:1 ".."
+      (binary #22 4:1 ".."
+        (number #20 4:1 "1")
+        (number #21 4:4 "2")
+      )
+      (number #23 4:7 "3")
+    )
+  )
+)

@@ -1,0 +1,120 @@
+(file #0 2:1
+  (if #1 2:1
+    (object #2 2:3
+      (obj_field #3 2:5
+        (ident #4 2:5 "a")
+        (function #5 2:8
+          (block #6 2:11)
+        )
+      )
+    )
+    (block #7 3:5
+      (tilde_bind #8 4:1
+        (bind_item #9 4:3
+          (ident #10 4:3 "y")
+          (number #11 4:7 "1")
+        )
+      )
+    )
+  )
+  (if #12 6:1
+    (binary #18 6:3 "&&"
+      (call #14 6:3
+        (ident #13 6:3 "f")
+        (function #15 6:5
+          (block #16 6:8)
+        )
+      )
+      (ident #17 6:15 "ok")
+    )
+    (block #19 6:18
+      (return #20 7:1
+        (ident #21 7:3 "done")
+      )
+    )
+  )
+  (if #22 9:1
+    (binary #34 9:3 "&&"
+      (call #24 9:3
+        (ident #23 9:3 "any")
+        (ident #25 9:7 "xs")
+        (function #26 9:11
+          (ident #27 9:12 "x")
+          (block #28 9:15
+            (jump #29 10:1
+              (binary #32 10:3 ">"
+                (ident #30 10:3 "x")
+                (number #31 10:7 "0")
+              )
+            )
+          )
+        )
+      )
+      (ident #33 11:7 "ready")
+    )
+    (block #35 11:13
+      (tilde_bind #36 12:1
+        (bind_item #37 12:3
+          (ident #38 12:3 "y")
+          (number #39 12:7 "1")
+        )
+      )
+    )
+  )
+  (match #40 14:1
+    (binary #51 14:3 "+"
+      (call #42 14:3
+        (ident #41 14:3 "pick")
+        (function #43 14:8
+          (ident #44 14:9 "a")
+          (block #45 14:12
+            (tilde_bind #46 15:1
+              (bind_item #47 15:3
+                (ident #48 15:3 "x")
+                (ident #49 15:7 "a")
+              )
+            )
+          )
+        )
+      )
+      (number #50 16:6 "1")
+    )
+    (arm_dollar #52 17:1
+      (ident #53 17:3 "T")
+      (block #54 17:5
+        (tilde_bind #55 18:1
+          (bind_item #56 18:3
+            (ident #57 18:3 "y")
+            (number #58 18:7 "1")
+          )
+        )
+      )
+    )
+  )
+  (loop #59 21:1 :while
+    (binary #69 21:3 "=="
+      (group #60 21:3
+        (function #61 21:4
+          (ident #62 21:5 "a")
+          (block #63 21:8
+            (tilde_bind #64 22:1
+              (bind_item #65 22:3
+                (ident #66 22:3 "x")
+                (ident #67 22:7 "a")
+              )
+            )
+          )
+        )
+      )
+      (ident #68 23:7 "b")
+    )
+    (block #70 23:9
+      (tilde_bind #71 24:1
+        (bind_item #72 24:3
+          (ident #73 24:3 "y")
+          (number #74 24:7 "1")
+        )
+      )
+    )
+  )
+)

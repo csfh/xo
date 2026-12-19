@@ -1,0 +1,10 @@
+instance 0 <main>() -> unit
+  #2 bind_item: <error> $ sym 0 a slot 0:0
+  #5 bind_item: <error> ~ sym 1 b slot 0:1
+  #7 bind_item: i64 ~ sym 2 c slot 0:2
+  #9 number: i64
+  #11 bind_item: <error> # sym 3 D slot 0:3
+  #14 bind_item: <error> $ sym 4 e slot 0:4
+  #16 ident: <error> sym 0 a
+  #17 number: i64
+  #18 binary: <error>

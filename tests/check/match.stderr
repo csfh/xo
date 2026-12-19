@@ -1,0 +1,3 @@
+tests/check/match.xo:29:3: error: match arm value has type f64, but the matched value has type i64
+tests/check/match.xo:32:3: error: '|' arm matches a bool, but the matched value has type i64
+tests/check/match.xo:36:3: error: cannot match on a value of type fn#4

@@ -1,0 +1,23 @@
+instance 0 <main>() -> <error>
+  #2 bind_item: <error> $ sym 1 a slot 0:1
+  #4 ident: <error>
+  #5 number: i64
+  #6 binary: <error>
+  #8 bind_item: i64 $ sym 2 b slot 0:2
+  #10 number: i64
+  #12 bind_item: <error> $ sym 3 c slot 0:3
+  #14 ident: <error>
+  #16 bind_item: <error> $ sym 4 d slot 0:4
+  #18 ident: <error>
+  #20 bind_item: fn#22 $ sym 0 f slot 0:0
+  #22 function: fn#22
+  #30 bind_item: i64 # sym 6 LATER slot 0:5
+  #32 number: i64
+  #34 ident: fn#22 sym 0 f
+  #35 call: <error> -> instance 1
+  #36 number: i64
+instance 1 f(i64) -> <error>
+  #23 ident: i64 param sym 5 n slot 1:0
+  #26 ident: i64 sym 5 n
+  #27 ident: <error>
+  #28 binary: <error>

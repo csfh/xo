@@ -1,0 +1,20 @@
+; A function bound later in a block is not visible to that block's code
+; before its binding statement, so an inner block that ends before it may
+; use the name for a binding of its own.
+? | {
+  ~ x = 1
+  x
+}
+? | {
+  $ x = 2
+  x
+}
+$ x = () {
+}
+x()
+
+; In one statement, the earlier item is the earlier binding: the second
+; `a` is the redeclaration, and the call reaches the function it binds.
+$ a = 1, a = () {
+}
+a()

@@ -1,0 +1,27 @@
+; Every path through `f` calls `f` again, so it can never return (and no
+; `^` could give it a type). Reported once; `g`, which cannot return only
+; because it calls `f`, and the callers see an error type, not a second
+; diagnostic.
+$ f = (n) {
+  ^ f(n)
+}
+$ g = (n) {
+  ^ f(n) + 1
+}
+$ x = g(1)
+
+; A loop that runs forever is a way out, so `spin` can return in the
+; rule's sense, but its only `^` waits on its own result: its return type
+; cannot be inferred, and `turn` returns that error without a message.
+$ spin = (n) {
+  * {
+    ? _ {
+      ^ spin(n)
+    }
+  }
+}
+$ turn = (n) {
+  ^ spin(n) + 1
+}
+$ y = turn(1)
+^ x

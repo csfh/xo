@@ -1,0 +1,54 @@
+; A unit operand is reported next to an error operand too, so whether `p`
+; is checked before or after `e` is known to fail changes nothing: both
+; orders report the '+' as well as the unit binding. The base case of `p`
+; lets the pair return.
+$ u = () {
+}
+$ e = () {
+  $ v = p()
+  $ w = u()
+  ^ w
+}
+$ p = () {
+  ? _ {
+    ^ 1
+  }
+  ^ e() + u()
+}
+p()
+e()
+$ u2 = () {
+}
+$ e2 = () {
+  $ v = p2()
+  $ w = u2()
+  ^ w
+}
+$ p2 = () {
+  ? _ {
+    ^ 1
+  }
+  ^ e2() + u2()
+}
+e2()
+p2()
+
+; A function with a diagnosed `^` that can also reach its end, whether or
+; not it also returns its own result, is option-shaped: `f` and `g` are
+; each reported for that and for the `^`, both are errors, and binding
+; them reports nothing more.
+$ f = () {
+  ? _ {
+    ^ <i8> 1 + <i64> 1
+  }
+}
+$ g = () {
+  ? _ {
+    ^ <i8> 1 + <i64> 1
+  }
+  ? _ {
+    ^ g()
+  }
+}
+$ x = f()
+$ y = g()

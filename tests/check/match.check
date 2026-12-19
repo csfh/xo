@@ -1,0 +1,36 @@
+instance 0 <main>() -> unit
+  #2 bind_item: fn#4 $ sym 0 classify slot 0:0
+  #4 function: fn#4
+  #25 bind_item: fn#27 $ sym 1 flag slot 0:1
+  #27 function: fn#27
+  #41 bind_item: i64 $ sym 4 a slot 0:2
+  #43 ident: fn#4 sym 0 classify
+  #44 call: i64 -> instance 1
+  #45 number: i64
+  #47 bind_item: i64 $ sym 5 c slot 0:3
+  #49 ident: fn#27 sym 1 flag
+  #50 call: i64 -> instance 2
+  #51 true: bool
+  #53 ident: i64 sym 4 a
+  #55 number: f64
+  #58 bind_item: i64 $ sym 6 x slot 8:4
+  #60 number: i64
+  #64 bind_item: i64 $ sym 7 y slot 9:5
+  #66 number: i64
+  #68 ident: fn#4 sym 0 classify
+  #72 bind_item: i64 $ sym 8 z slot 10:6
+  #74 number: i64
+instance 1 classify(i64) -> i64
+  #5 ident: i64 param sym 2 n slot 1:0
+  #8 ident: i64 sym 2 n
+  #10 number: i64
+  #13 number: i64
+  #15 number: i64
+  #16 number: i64
+  #19 number: i64
+  #23 number: i64
+instance 2 flag(bool) -> i64
+  #28 ident: bool param sym 3 b slot 5:0
+  #31 ident: bool sym 3 b
+  #35 number: i64
+  #39 number: i64

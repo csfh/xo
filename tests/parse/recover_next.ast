@@ -1,0 +1,65 @@
+(file #0 1:1
+  (if #1 1:1
+    (error #2 1:3 ")\n")
+    (error #3 1:4 "\n")
+  )
+  (tilde_bind #4 2:1
+    (bind_item #5 2:3
+      (ident #6 2:3 "y")
+      (number #7 2:7 "2")
+    )
+  )
+  (percent_shape #8 3:1
+    (error #9 3:3 "123\n")
+    (error #10 3:6 "\n")
+  )
+  (tilde_bind #11 4:1
+    (bind_item #12 4:3
+      (ident #13 4:3 "y")
+      (number #14 4:7 "1")
+    )
+  )
+  (if #15 5:1
+    (error #16 5:3 "+\n")
+    (error #17 5:4 "\n")
+  )
+  (tilde_bind #18 6:1
+    (bind_item #19 6:3
+      (ident #20 6:3 "y")
+      (number #21 6:7 "1")
+    )
+  )
+  (loop #22 7:1 :while
+    (error #23 7:3 "+\n")
+    (error #24 7:4 "\n")
+  )
+  (tilde_bind #25 8:1
+    (bind_item #26 8:3
+      (ident #27 8:3 "y")
+      (number #28 8:7 "1")
+    )
+  )
+  (assign #29 9:1
+    (error #30 9:5 "= 1\n")
+    (error #31 9:8 "\n")
+  )
+  (tilde_bind #32 10:1
+    (bind_item #33 10:3
+      (ident #34 10:3 "y")
+      (number #35 10:7 "1")
+    )
+  )
+  (assign #36 11:1
+    (field #38 11:3
+      (ident #37 11:3 "a")
+      (ident #39 11:5 "b")
+    )
+    (error #40 11:7 "oops\n")
+  )
+  (tilde_bind #41 12:1
+    (bind_item #42 12:3
+      (ident #43 12:3 "y")
+      (number #44 12:7 "2")
+    )
+  )
+)

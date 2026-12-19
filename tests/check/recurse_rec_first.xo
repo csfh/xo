@@ -1,0 +1,10 @@
+; The recursive branch comes first: its calls see an unknown return type
+; until the base case sets it, and the body is re-checked so every node
+; ends with a concrete type.
+$ fib = (n) {
+  ? n >= 2 {
+    ^ fib(n - 1) + fib(n - 2)
+  }
+  ^ n
+}
+^ fib(10)

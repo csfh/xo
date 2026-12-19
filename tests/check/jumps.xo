@@ -1,0 +1,15 @@
+; break `<` and continue `>` must be inside a loop of the same function.
+<
+>
+* {
+  ? | {
+    <
+  }
+  >
+}
+* {
+  $ f = () {
+    <
+  }
+  <
+}

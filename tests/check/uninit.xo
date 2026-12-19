@@ -1,0 +1,6 @@
+; A binding needs an initializer in check v0; one error per item, and the
+; name is still declared so its uses do not cascade.
+$ a
+~ b, c = 1
+# D
+$ e = a + 1

@@ -1,0 +1,30 @@
+instance 0 <main>() -> bool
+  #2 bind_item: fn#4 $ sym 0 even slot 0:0
+  #4 function: fn#4
+  #21 bind_item: fn#23 $ sym 1 odd slot 0:1
+  #23 function: fn#23
+  #40 ident: fn#4 sym 0 even
+  #41 call: bool -> instance 1
+  #42 number: i64
+instance 1 even(i64) -> bool
+  #5 ident: i64 param sym 2 n slot 1:0
+  #8 ident: i64 sym 2 n
+  #9 number: i64
+  #10 binary: bool
+  #13 ident: fn#23 sym 1 odd
+  #14 call: bool -> instance 2
+  #15 ident: i64 sym 2 n
+  #16 number: i64
+  #17 binary: i64
+  #19 true: bool
+instance 2 odd(i64) -> bool
+  #24 ident: i64 param sym 3 n slot 3:0
+  #27 ident: i64 sym 3 n
+  #28 number: i64
+  #29 binary: bool
+  #32 ident: fn#4 sym 0 even
+  #33 call: bool -> instance 1
+  #34 ident: i64 sym 3 n
+  #35 number: i64
+  #36 binary: i64
+  #38 false: bool

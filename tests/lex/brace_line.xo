@@ -1,0 +1,12 @@
+; A "{" that begins a statement is an object, even after ")" or "]".
+f()
+{
+-1
+}
+x[0]
+{
+-2
+}
+~ g = (a) {
+- r = a
+}

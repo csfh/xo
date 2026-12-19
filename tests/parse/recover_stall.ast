@@ -1,0 +1,68 @@
+(file #0 1:1
+  (error #1 1:3 "+\n")
+  (expr_stmt #2 2:1
+    (error #3 2:1 ")\n")
+  )
+  (tilde_bind #4 3:1
+    (bind_item #5 3:3
+      (ident #6 3:3 "y")
+      (number #7 3:7 "1")
+    )
+  )
+  (if #8 4:1
+    (error #9 4:3 ")\n")
+    (error #10 4:4 "\n")
+  )
+  (expr_stmt #11 5:1
+    (error #12 5:1 "]\n")
+  )
+  (tilde_bind #13 6:1
+    (bind_item #14 6:3
+      (ident #15 6:3 "y")
+      (number #16 6:7 "2")
+    )
+  )
+  (if #17 7:1
+    (ident #18 7:3 "c")
+    (block #19 7:5
+      (error #20 8:3 "+\n")
+      (expr_stmt #21 9:1
+        (error #22 9:1 ")\n")
+      )
+    )
+  )
+  (tilde_bind #23 11:1
+    (bind_item #24 11:3
+      (ident #25 11:3 "y")
+      (number #26 11:7 "3")
+    )
+  )
+  (match #27 12:1
+    (ident #28 12:3 "x")
+    (arm_dollar #29 13:1
+      (error #30 13:3 "1\n")
+      (error #31 13:4 "\n")
+    )
+    (arm_cond #32 14:1
+      (error #33 14:1 ")\n")
+      (error #34 14:2 "\n")
+    )
+    (arm_cond #35 15:1
+      (number #36 15:1 "2")
+      (block #37 15:3
+        (tilde_bind #38 16:1
+          (bind_item #39 16:3
+            (ident #40 16:3 "z")
+            (number #41 16:7 "1")
+          )
+        )
+      )
+    )
+  )
+  (tilde_bind #42 19:1
+    (bind_item #43 19:3
+      (ident #44 19:3 "y")
+      (number #45 19:7 "4")
+    )
+  )
+)

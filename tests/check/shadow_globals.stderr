@@ -1,0 +1,7 @@
+tests/check/shadow_globals.xo:10:5: error: cannot assign to 'i' here: it is bound outside this function, and functions are closed
+tests/check/shadow_globals.xo:12:5: error: cannot assign to 'count' here: it is bound outside this function, and functions are closed
+tests/check/shadow_globals.xo:12:13: error: 'count' is bound outside this function: functions are closed, so pass it in as an argument
+tests/check/shadow_globals.xo:13:5: error: cannot assign to 'f': it is immutable, bound with '$'
+tests/check/shadow_globals.xo:27:5: error: 'g' is already declared outside this function (names cannot be shadowed)
+tests/check/shadow_globals.xo:28:5: error: 'LIMIT' is already declared outside this function (names cannot be shadowed)
+tests/check/shadow_globals.xo:34:3: error: 'm' is already declared (names cannot be shadowed)

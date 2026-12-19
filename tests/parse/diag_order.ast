@@ -1,0 +1,17 @@
+(file #0 1:1
+  (expr_stmt #1 1:1
+    (ident #2 1:1 "a")
+  )
+  (tilde_bind #3 2:1
+    (bind_item #4 2:3
+      (ident #5 2:3 "s")
+      (error #6 2:7 "\"open\n")
+    )
+  )
+  (tilde_bind #7 3:1
+    (bind_item #8 3:2
+      (ident #9 3:2 "x")
+      (error #10 3:6 "\"bad\\q\"\n")
+    )
+  )
+)

@@ -1,0 +1,29 @@
+a || b || c
+a && b && c
+a | b | c
+a ^ b ^ c
+a & b & c
+a == b
+a !== b
+a === c
+a != d
+a <= e
+a >= f
+a < g
+a > h
+a .. b
+a << b >> c
+a + b - c
+a * b / c % d
+a || b && c | d ^ e & f == g .. h << i + j * k
+a && b || c
+a + b * c
+a * b + c
+a << b + c
+a + b << c
+a == b .. c
+a .. b == c
+a & b == c
+a == b & c
+(- - 1)
+(! ~ a)

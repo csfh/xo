@@ -1,0 +1,20 @@
+'abc
+~ x
+"no end
+`ok
+a # b
+a $ c
+a @ d
+a ? e
+a \ f
+"bad\q"
+"\x1"
+"\xGG"
+"\x4G"
+"
+b'
+b'unterminated
+'it\'s'
+'abcd
+café
+p"also

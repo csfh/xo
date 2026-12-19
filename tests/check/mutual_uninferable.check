@@ -1,0 +1,24 @@
+instance 0 <main>() -> <error>
+  #2 bind_item: fn#4 $ sym 0 ping slot 0:0
+  #4 function: fn#4
+  #12 bind_item: fn#14 $ sym 1 pong slot 0:1
+  #14 function: fn#14
+  #22 bind_item: <error> $ sym 4 r slot 0:2
+  #24 ident: fn#4 sym 0 ping
+  #25 call: <error> -> instance 1
+  #26 number: i64
+  #28 bind_item: <error> $ sym 5 s slot 0:3
+  #30 ident: <error> sym 4 r
+  #31 number: i64
+  #32 binary: <error>
+  #34 ident: <error> sym 5 s
+instance 1 ping(i64) -> <error>
+  #5 ident: i64 param sym 2 n slot 1:0
+  #8 ident: fn#14 sym 1 pong
+  #9 call: <error> -> instance 2
+  #10 ident: i64 sym 2 n
+instance 2 pong(i64) -> <error>
+  #15 ident: i64 param sym 3 n slot 2:0
+  #18 ident: fn#4 sym 0 ping
+  #19 call: <error> -> instance 1
+  #20 ident: i64 sym 3 n

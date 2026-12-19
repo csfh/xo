@@ -1,0 +1,44 @@
+; Functions are closed. A body may use its parameters and locals, the `#`
+; constants it can see, and the functions bound in any block around it.
+; Any other outer binding, a top-level `$` or `~` included, is a capture:
+; reading it or assigning it is an error, and the value has to be passed
+; in as an argument.
+$ limit = 10
+~ total = 0
+# STEP = 2
+$ twice = (n) {
+  ^ n * 2
+}
+$ outer = (n) {
+  $ local = n
+  # SCALE = 3
+  $ helper = (k) {
+    ^ k + 1
+  }
+  $ inner = (m) {
+    ^ m + local + limit + n + total
+  }
+  $ fine = (m) {
+    ^ twice(helper(m)) * SCALE + STEP
+  }
+  ^ inner(n) + fine(n)
+}
+$ bump = (n) {
+  ~ total = total + n
+  ^ total
+}
+? | {
+  $ block_local = 1
+  $ use = (k) {
+    ^ k + block_local
+  }
+  $ r = use(1)
+}
+$ v = outer(1)
+$ w = bump(1)
+; A value bound later is still a capture: moving it up would not help.
+$ late_reader = () {
+  ^ later
+}
+$ later = 3
+$ x = late_reader()

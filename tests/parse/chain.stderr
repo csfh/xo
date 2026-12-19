@@ -1,0 +1,4 @@
+tests/parse/chain.xo:1:8: error: chained comparison operator
+tests/parse/chain.xo:2:7: error: chained comparison operator
+tests/parse/chain.xo:3:8: error: chained range operator
+tests/parse/chain.xo:4:5: error: chained range operator

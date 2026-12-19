@@ -1,0 +1,35 @@
+(file #0 1:1
+  (expr_stmt #1 1:1
+    (ident #2 1:1 "a")
+  )
+  (expr_stmt #3 2:1
+    (ident #4 2:1 "a")
+  )
+  (expr_stmt #5 3:1
+    (ident #6 3:1 "a")
+  )
+  (expr_stmt #7 4:1
+    (ident #8 4:1 "a")
+  )
+  (expr_stmt #9 5:1
+    (ident #10 5:1 "a")
+  )
+  (tilde_bind #11 6:1
+    (bind_item #12 6:3
+      (ident #13 6:3 "x")
+      (call #15 6:7
+        (ident #14 6:7 "f")
+        (number #16 6:9 "1")
+        (error #17 6:12 "$")
+      )
+    )
+  )
+  (if #18 7:1
+    (ident #19 7:3 "a")
+    (block #20 7:5
+      (expr_stmt #21 7:7
+        (error #22 7:7 "$ y = 1\n")
+      )
+    )
+  )
+)

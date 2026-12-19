@@ -1,0 +1,5 @@
+; leading comment
+  ~ x
+   
+	$ y ; trailing
+z ; end

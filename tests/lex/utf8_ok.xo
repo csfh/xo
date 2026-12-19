@@ -1,0 +1,4 @@
+; Valid UTF-8 in strings and comments: café € 😀
+~ s = "café €"
+~ t = '😀'
+~ u = "\\é"

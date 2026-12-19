@@ -1,0 +1,12 @@
+instance 0 <main>() -> <error>
+  #2 bind_item: i64 $ sym 0 x slot 0:0
+  #4 number: i64
+  #5 number: i64
+  #6 binary: i64
+  #8 ident: i64 sym 0 x
+  #9 number: i64
+  #10 binary: bool
+  #14 ident: i64 sym 0 x
+  #15 number: i64
+  #16 binary: bool
+  #19 ident: i64 sym 0 x

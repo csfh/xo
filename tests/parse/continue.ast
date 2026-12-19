@@ -1,0 +1,62 @@
+(file #0 1:1
+  (expr_stmt #1 1:1
+    (binary #5 1:1 "+"
+      (ident #2 1:1 "a")
+      (unary #4 2:1 "-"
+        (ident #3 2:3 "b")
+      )
+    )
+  )
+  (tilde_bind #6 3:1
+    (bind_item #7 3:3
+      (ident #8 3:3 "x")
+      (unary #10 4:1 "-"
+        (number #9 4:2 "1")
+      )
+    )
+  )
+  (expr_stmt #11 5:1
+    (list #12 5:1
+      (unary #14 6:1 "-"
+        (number #13 6:2 "1")
+      )
+    )
+  )
+  (expr_stmt #15 7:1
+    (call #17 7:1
+      (ident #16 7:1 "f")
+      (number #18 7:3 "1")
+      (unary #20 8:1 "-"
+        (number #19 8:2 "2")
+      )
+    )
+  )
+  (tilde_bind #21 9:1
+    (bind_item #22 9:3
+      (ident #23 9:3 "y")
+      (true #24 10:1 "|")
+    )
+  )
+  (expr_stmt #25 11:1
+    (binary #28 11:1 "||"
+      (ident #26 11:1 "a")
+      (true #27 12:1 "|")
+    )
+  )
+  (expr_stmt #29 13:1
+    (binary #33 13:1 "+"
+      (ident #30 13:1 "a")
+      (unary #32 14:1 "!"
+        (ident #31 14:3 "b")
+      )
+    )
+  )
+  (expr_stmt #34 15:1
+    (binary #38 15:1 "+"
+      (ident #35 15:1 "a")
+      (unary #37 16:1 "~"
+        (ident #36 16:3 "b")
+      )
+    )
+  )
+)

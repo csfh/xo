@@ -1,0 +1,6 @@
+; The script's statements after a `^` cannot run, so they are not checked
+; and add nothing to its return type, as in a function: the bare `^` on the
+; last line is unreachable, not a unit return next to `^ 1`, and the
+; script returns i64.
+^ 1
+^

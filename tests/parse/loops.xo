@@ -1,0 +1,9 @@
+* {
+~ inf = 1
+}
+* ready {
+~ wh = 1
+}
+* item: items {
+~ fi = item
+}

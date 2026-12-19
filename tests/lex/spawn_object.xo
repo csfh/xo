@@ -1,0 +1,21 @@
+; In a +, -, or & header, "{" after an operator is an object.
+- r = 1 + {
+-1
+}
++ r = !{
+-1
+}
++ point{
+-1
+}
++ name = {
+- x
+}
++ foo()
+{
+-1
+}
+- 1
+{
+-2
+}

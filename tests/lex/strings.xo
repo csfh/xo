@@ -1,0 +1,28 @@
+'hi'
+''
+'it\s'
+"hi"
+""
+"hi\n"
+"a\tb"
+"\r"
+"\\"
+"\""
+"\{"
+"\}"
+"\x4F"
+"\X4f"
+"value {name}"
+"{.field}"
+b'ab'
+b"hi\n"
+b''
+p'loc'
+p"a\n"
+p""
+b
+p
+b 'x'
+bb'x'
+'a"b'
+"a'b"

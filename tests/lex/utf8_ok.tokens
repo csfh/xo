@@ -1,0 +1,17 @@
+newline "\n" 1:54
+tilde "~" 2:1
+ident "s" 2:3
+eq "=" 2:5
+string "\"caf\xc3\xa9 \xe2\x82\xac\"" 2:7
+newline "\n" 2:18
+tilde "~" 3:1
+ident "t" 3:3
+eq "=" 3:5
+string "'\xf0\x9f\x98\x80'" 3:7
+newline "\n" 3:13
+tilde "~" 4:1
+ident "u" 4:3
+eq "=" 4:5
+string "\"\\\\\xc3\xa9\"" 4:7
+newline "\n" 4:13
+eof "" 5:1

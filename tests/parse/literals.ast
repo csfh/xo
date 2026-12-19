@@ -1,0 +1,158 @@
+(file #0 1:1
+  (expr_stmt #1 1:1
+    (list #2 1:1)
+  )
+  (expr_stmt #3 2:1
+    (object #4 2:1)
+  )
+  (expr_stmt #5 3:1
+    (list #6 3:1
+      (number #7 3:2 "1")
+      (number #8 3:5 "2")
+      (number #9 3:8 "3")
+    )
+  )
+  (expr_stmt #10 4:1
+    (object #11 4:1
+      (obj_field #12 4:3
+        (ident #13 4:3 "x")
+        (number #14 4:6 "1")
+      )
+      (obj_field #15 4:9
+        (ident #16 4:9 "y")
+        (number #17 4:12 "2")
+      )
+    )
+  )
+  (expr_stmt #18 5:1
+    (named_struct #25 5:1
+      (path #19 5:1
+        (ident #20 5:1 "point")
+      )
+      (object #21 5:6
+        (obj_field #22 5:8
+          (ident #23 5:8 "x")
+          (number #24 5:11 "1")
+        )
+      )
+    )
+  )
+  (expr_stmt #26 6:1
+    (named_struct #37 6:1
+      (path #27 6:1
+        (ident #28 6:1 "pkg")
+        (ident #29 6:5 "point")
+      )
+      (object #30 6:10
+        (obj_field #31 6:12
+          (ident #32 6:12 "x")
+          (number #33 6:15 "1")
+        )
+        (obj_field #34 6:18
+          (ident #35 6:18 "y")
+          (number #36 6:21 "2")
+        )
+      )
+    )
+  )
+  (expr_stmt #38 7:1
+    (function #39 7:1
+      (ident #40 7:2 "a")
+      (ident #41 7:5 "b")
+      (block #42 7:8
+        (tilde_bind #43 8:1
+          (bind_item #44 8:3
+            (ident #45 8:3 "x")
+            (ident #46 8:7 "a")
+          )
+        )
+      )
+    )
+  )
+  (expr_stmt #47 10:1
+    (function #48 10:1
+      (block #49 10:4
+        (tilde_bind #50 11:1
+          (bind_item #51 11:3
+            (ident #52 11:3 "y")
+            (number #53 11:7 "1")
+          )
+        )
+      )
+    )
+  )
+  (expr_stmt #54 13:1
+    (function #55 13:1
+      (ident #56 14:1 "a")
+      (ident #57 15:1 "b")
+      (block #58 15:4
+        (tilde_bind #59 16:1
+          (bind_item #60 16:3
+            (ident #61 16:3 "z")
+            (number #62 16:7 "1")
+          )
+        )
+      )
+    )
+  )
+  (expr_stmt #63 18:1
+    (group #64 18:1
+      (binary #67 18:2 "+"
+        (ident #65 18:2 "a")
+        (ident #66 18:6 "b")
+      )
+    )
+  )
+  (expr_stmt #68 19:1
+    (group #69 19:1
+      (ident #70 19:2 "a")
+    )
+  )
+  (expr_stmt #71 20:1
+    (string #72 20:1 "\"hi\"")
+  )
+  (expr_stmt #73 21:1
+    (bytes #74 21:1 "b\"hi\"")
+  )
+  (expr_stmt #75 22:1
+    (locator #76 22:1 "p\"hi\"")
+  )
+  (expr_stmt #77 23:1
+    (string #78 23:1 "'pure'")
+  )
+  (expr_stmt #79 24:1
+    (duration #80 24:1 "5s")
+  )
+  (expr_stmt #81 25:1
+    (number #82 25:1 "1.5")
+  )
+  (expr_stmt #83 26:1
+    (number #84 26:1 "0x10")
+  )
+  (expr_stmt #85 27:1
+    (false #86 27:1 "_")
+  )
+  (expr_stmt #87 28:1
+    (group #88 28:1
+      (true #89 28:2 "|")
+    )
+  )
+  (expr_stmt #90 29:1
+    (group #91 29:1
+      (unary #94 29:2 "-"
+        (unary #93 29:4 "-"
+          (number #92 29:6 "1")
+        )
+      )
+    )
+  )
+  (expr_stmt #95 30:1
+    (group #96 30:1
+      (unary #99 30:2 "!"
+        (unary #98 30:4 "~"
+          (ident #97 30:6 "a")
+        )
+      )
+    )
+  )
+)

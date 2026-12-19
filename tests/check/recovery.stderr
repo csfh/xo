@@ -1,0 +1,2 @@
+tests/check/recovery.xo:3:12: error: expected expression
+tests/check/recovery.xo:5:7: error: operator '+' needs numeric operands, found bool

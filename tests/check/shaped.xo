@@ -1,0 +1,62 @@
+; Check v0 does not model option- or result-shaped functions. The shape is
+; reported once, where it is written; each instance gets an error return
+; type, so callers see no second message, and the body is still checked.
+; Reaching the end of a function that returns values also returns none:
+; `fall` is reported at the function, but `bare_fall` only at its bare
+; `^`, and `res_fall` only at its `!`, which make the shape already.
+; Next to the error return type, `fall_big`'s second literal, too big for
+; i64, is not reported: it might be a ui64.
+$ opt = (n) {
+  ? n > 0 {
+    ^
+  }
+  ^ n + 2.5
+}
+$ res = (n) {
+  ? n > 0 {
+    ! 1
+  }
+  ^ n
+}
+$ fall = (n) {
+  ? n > 0 {
+    ^ n
+  }
+}
+$ bare_fall = (n) {
+  ? n > 0 {
+    ^
+  }
+  ? n < 0 {
+    ^ n
+  }
+}
+$ res_fall = (n) {
+  ? n > 0 {
+    ! 1
+  }
+  ? n < 0 {
+    ^ n
+  }
+}
+$ fall_big = (n) {
+  ? n > 0 {
+    ^ <ui64> 0
+  }
+  ? n < 0 {
+    ^ 9223372036854775808
+  }
+}
+$ a = opt(1) + 1
+$ b = res(1) * 2
+$ e = fall(1) + 1
+$ f = bare_fall(1) + 1
+$ g = res_fall(1) + 1
+$ h = fall_big(1)
+| 1 {
+}
+? | {
+  ! 2
+}
+$ c = -<i32>32
+$ d = !<i8> 1

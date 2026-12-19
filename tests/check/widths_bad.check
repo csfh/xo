@@ -1,0 +1,21 @@
+instance 0 <main>() -> unit
+  #2 bind_item: <error> $ sym 0 a slot 0:0
+  #5 tagged: <error>
+  #7 bind_item: <error> $ sym 1 b slot 0:1
+  #10 tagged: <error>
+  #12 bind_item: <error> $ sym 2 c slot 0:2
+  #14 number: <error>
+  #16 bind_item: <error> $ sym 3 d slot 0:3
+  #19 tagged: <error>
+  #21 bind_item: <error> $ sym 4 e slot 0:4
+  #24 cast: <error>
+  #25 ident: <error> sym 0 a
+  #27 bind_item: <error> $ sym 5 f slot 0:5
+  #30 tagged: <error>
+  #32 bind_item: i32 $ sym 6 g slot 0:6
+  #35 cast: i32
+  #36 true: bool
+  #38 bind_item: <error> $ sym 7 h slot 0:7
+  #41 tagged: <error>
+  #43 bind_item: <error> $ sym 8 i slot 0:8
+  #46 tagged: <error>

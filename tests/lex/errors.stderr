@@ -1,0 +1,15 @@
+tests/lex/errors.xo:1:1: error: unterminated string
+tests/lex/errors.xo:3:1: error: unterminated string
+tests/lex/errors.xo:4:1: error: unexpected character
+tests/lex/errors.xo:10:5: error: invalid string escape
+tests/lex/errors.xo:11:2: error: invalid string escape
+tests/lex/errors.xo:12:2: error: invalid string escape
+tests/lex/errors.xo:13:2: error: invalid string escape
+tests/lex/errors.xo:14:1: error: unterminated string
+tests/lex/errors.xo:15:1: error: unterminated string
+tests/lex/errors.xo:16:1: error: unterminated string
+tests/lex/errors.xo:17:7: error: unterminated string
+tests/lex/errors.xo:18:1: error: unterminated string
+tests/lex/errors.xo:20:4: error: unexpected character
+tests/lex/errors.xo:20:5: error: unexpected character
+tests/lex/errors.xo:21:1: error: unterminated string

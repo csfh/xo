@@ -1,0 +1,5 @@
+tests/check/literal_pending.xo:34:9: error: literal '9223372036854775808' is out of range for i64
+tests/check/literal_pending.xo:35:10: error: literal '9223372036854775808' is out of range for i64
+tests/check/literal_pending.xo:41:10: error: literal '0xFFFF_FFFF_FFFF_FFFF_FFFF_FFFF_FFFF_FFFF_FFFF' is out of range for f32
+tests/check/literal_pending.xo:45:8: error: cannot infer the return type of 'un': every '^' depends on its own result
+tests/check/literal_pending.xo:48:8: note: in un(), called here

@@ -1,0 +1,7 @@
+tests/parse/stray_leader.xo:1:3: error: unexpected character
+tests/parse/stray_leader.xo:2:3: error: unexpected character
+tests/parse/stray_leader.xo:3:3: error: unexpected character
+tests/parse/stray_leader.xo:4:3: error: unexpected character
+tests/parse/stray_leader.xo:5:3: error: unexpected character
+tests/parse/stray_leader.xo:6:12: error: unexpected character
+tests/parse/stray_leader.xo:7:7: error: unexpected character

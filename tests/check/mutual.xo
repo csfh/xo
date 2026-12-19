@@ -1,0 +1,15 @@
+; Mutual recursion. `odd` is called while `even` is still being checked
+; and sees its return type as unknown at first.
+$ even = (n) {
+  ? n != 0 {
+    ^ odd(n - 1)
+  }
+  ^ |
+}
+$ odd = (n) {
+  ? n != 0 {
+    ^ even(n - 1)
+  }
+  ^ _
+}
+^ even(10)

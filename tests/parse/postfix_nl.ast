@@ -1,0 +1,18 @@
+(file #0 1:1
+  (expr_stmt #1 1:1
+    (ident #2 1:1 "foo")
+  )
+  (expr_stmt #3 2:1
+    (list #4 2:1
+      (number #5 2:2 "1")
+    )
+  )
+  (expr_stmt #6 3:1
+    (ident #7 3:1 "bar")
+  )
+  (expr_stmt #8 4:1
+    (receiver #9 4:1
+      (ident #10 4:2 "baz")
+    )
+  )
+)

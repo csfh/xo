@@ -1,0 +1,78 @@
+instance 0 <main>() -> unit
+  #2 bind_item: fn#4 $ sym 0 u slot 0:0
+  #4 function: fn#4
+  #7 bind_item: fn#9 $ sym 1 e slot 0:1
+  #9 function: fn#9
+  #24 bind_item: fn#26 $ sym 2 p slot 0:2
+  #26 function: fn#26
+  #40 ident: fn#26 sym 2 p
+  #41 call: i64 -> instance 1
+  #43 ident: fn#9 sym 1 e
+  #44 call: <error> -> instance 2
+  #46 bind_item: fn#48 $ sym 3 u2 slot 0:3
+  #48 function: fn#48
+  #51 bind_item: fn#53 $ sym 4 e2 slot 0:4
+  #53 function: fn#53
+  #68 bind_item: fn#70 $ sym 5 p2 slot 0:5
+  #70 function: fn#70
+  #84 ident: fn#53 sym 4 e2
+  #85 call: <error> -> instance 4
+  #87 ident: fn#70 sym 5 p2
+  #88 call: i64 -> instance 5
+  #90 bind_item: fn#92 $ sym 6 f slot 0:6
+  #92 function: fn#92
+  #104 bind_item: fn#106 $ sym 7 g slot 0:7
+  #106 function: fn#106
+  #124 bind_item: <error> $ sym 12 x slot 0:8
+  #126 ident: fn#92 sym 6 f
+  #127 call: <error> -> instance 7
+  #129 bind_item: <error> $ sym 13 y slot 0:9
+  #131 ident: fn#106 sym 7 g
+  #132 call: <error> -> instance 8
+instance 1 p() -> i64
+  #29 false: bool
+  #32 number: i64
+  #34 ident: fn#9 sym 1 e
+  #35 call: <error> -> instance 2
+  #36 ident: fn#4 sym 0 u
+  #37 call: unit -> instance 3
+  #38 binary: <error>
+instance 2 e() -> <error>
+  #12 bind_item: i64 $ sym 8 v slot 2:0
+  #14 ident: fn#26 sym 2 p
+  #15 call: i64 -> instance 1
+  #17 bind_item: <error> $ sym 9 w slot 2:1
+  #19 ident: fn#4 sym 0 u
+  #20 call: unit -> instance 3
+  #22 ident: <error> sym 9 w
+instance 3 u() -> unit
+instance 4 e2() -> <error>
+  #56 bind_item: i64 $ sym 10 v slot 6:0
+  #58 ident: fn#70 sym 5 p2
+  #59 call: i64 -> instance 5
+  #61 bind_item: <error> $ sym 11 w slot 6:1
+  #63 ident: fn#48 sym 3 u2
+  #64 call: unit -> instance 6
+  #66 ident: <error> sym 11 w
+instance 5 p2() -> i64
+  #73 false: bool
+  #76 number: i64
+  #78 ident: fn#53 sym 4 e2
+  #79 call: <error> -> instance 4
+  #80 ident: fn#48 sym 3 u2
+  #81 call: unit -> instance 6
+  #82 binary: <error>
+instance 6 u2() -> unit
+instance 7 f() -> <error>
+  #95 false: bool
+  #99 tagged: i8
+  #101 tagged: i64
+  #102 binary: <error>
+instance 8 g() -> <error>
+  #109 false: bool
+  #113 tagged: i8
+  #115 tagged: i64
+  #116 binary: <error>
+  #118 false: bool
+  #121 ident: fn#106 sym 7 g
+  #122 call: <error> -> instance 8

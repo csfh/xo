@@ -1,0 +1,5 @@
+tests/check/unsupported_callee.xo:10:9: error: 'opt' returns values but can also reach its end, which returns none: option-shaped functions are not supported yet in check v0
+tests/check/unsupported_callee.xo:12:7: error: mismatched operand types for '+': i64 and i8 (no implicit conversion)
+tests/check/unsupported_callee.xo:30:1: note: in opt(i64), called here
+tests/check/unsupported_callee.xo:23:7: error: cannot infer the return type of 'h': every '^' depends on its own result
+tests/check/unsupported_callee.xo:29:1: note: in h(), called here

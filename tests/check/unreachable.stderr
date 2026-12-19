@@ -1,0 +1,11 @@
+tests/check/unreachable.xo:6:3: error: unreachable code: nothing after the '^' on line 5 can run
+tests/check/unreachable.xo:23:5: error: unreachable code: nothing after the '?' on line 14 can run, since none of its branches can reach its end
+tests/check/unreachable.xo:47:5: error: unreachable code: nothing after the '>' on line 46 can run
+tests/check/unreachable.xo:51:5: error: unreachable code: nothing after the '<' on line 50 can run
+tests/check/unreachable.xo:61:3: error: unreachable code: nothing after the '|' on line 53 can run, since none of its arms can reach its end
+tests/check/unreachable.xo:78:3: error: unreachable code: nothing after the '*' on line 76 can run, since the loop never ends
+tests/check/unreachable.xo:85:3: error: unreachable code: nothing after the '^' on line 84 can run
+tests/check/unreachable.xo:100:1: error: unreachable code: nothing after the '^' on line 99 can run
+tests/check/unreachable.xo:101:5: error: mismatched operand types for '+': i64 and f64 (no implicit conversion)
+tests/check/unreachable.xo:96:5: note: in late(i64), called here
+tests/check/unreachable.xo:98:7: note: in caller(i64), called here

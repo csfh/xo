@@ -1,0 +1,11 @@
+; A bare `^` in a script that also returns a value is "none", as in a
+; function: the script is option-shaped, which is reported at the bare
+; `^` (once, though the script can also reach its end), not as a return
+; type mismatch between unit and i64.
+$ x = 1 + 2
+? x > 2 {
+  ^
+}
+? x > 5 {
+  ^ x
+}

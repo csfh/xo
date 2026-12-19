@@ -1,0 +1,14 @@
+; A unary minus applied directly to an untagged literal is part of its
+; range, so the most negative i64 can be written. A width-tagged literal
+; carries its own sign after the tag (`<i8> -128`); a minus before the tag
+; is an error that shows the spelling to use.
+$ a = -9223372036854775808
+$ b = - <i8> 128
+$ j = <i8> -128
+$ c = -0x8000_0000_0000_0000
+$ d = -1.5
+$ e = - -5
+$ f = -9223372036854775809
+$ g = - <i8> -128
+$ h = - <ui8> 5
+$ i = -(9223372036854775808)

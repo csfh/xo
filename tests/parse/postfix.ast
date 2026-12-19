@@ -1,0 +1,67 @@
+(file #0 1:1
+  (expr_stmt #1 1:1
+    (call #3 1:1
+      (ident #2 1:1 "foo")
+      (number #4 1:5 "1")
+      (number #5 1:8 "2")
+    )
+  )
+  (expr_stmt #6 2:1
+    (index #8 2:1
+      (ident #7 2:1 "foo")
+      (ident #9 2:5 "i")
+    )
+  )
+  (expr_stmt #10 3:1
+    (field #12 3:1
+      (ident #11 3:1 "foo")
+      (ident #13 3:5 "bar")
+    )
+  )
+  (expr_stmt #14 4:1
+    (receiver #15 4:1
+      (ident #16 4:2 "bar")
+    )
+  )
+  (expr_stmt #17 5:1
+    (receiver #18 5:1)
+  )
+  (expr_stmt #19 6:1
+    (index #27 6:1
+      (field #25 6:1
+        (call #23 6:1
+          (field #21 6:1
+            (ident #20 6:1 "foo")
+            (ident #22 6:5 "bar")
+          )
+          (number #24 6:9 "1")
+        )
+        (ident #26 6:12 "baz")
+      )
+      (number #28 6:16 "0")
+    )
+  )
+  (expr_stmt #29 7:1
+    (binary #32 7:1 ".."
+      (number #30 7:1 "1")
+      (number #31 7:4 "3")
+    )
+  )
+  (expr_stmt #33 8:1
+    (binary #36 8:1 ".."
+      (number #34 8:1 "1")
+      (number #35 8:6 "3")
+    )
+  )
+  (tilde_bind #37 9:1
+    (bind_item #38 9:3
+      (ident #39 9:3 "x")
+      (ident #40 9:7 "foo")
+    )
+  )
+  (expr_stmt #41 10:1
+    (group #42 10:1
+      (number #43 10:2 "1")
+    )
+  )
+)

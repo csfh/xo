@@ -1,0 +1,2 @@
+tests/parse/nest_deep.xo:1:1001: error: nesting too deep
+tests/parse/nest_deep.xo:1:2003: error: expected newline between statements

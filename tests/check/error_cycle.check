@@ -1,0 +1,52 @@
+instance 0 <main>() -> unit
+  #2 bind_item: fn#4 $ sym 0 grow slot 0:0
+  #4 function: fn#4
+  #27 ident: fn#4 sym 0 grow
+  #28 call: <error> -> instance 1
+  #29 number: i64
+  #31 bind_item: fn#33 $ sym 1 left slot 0:1
+  #33 function: fn#33
+  #45 bind_item: fn#47 $ sym 2 right slot 0:2
+  #47 function: fn#47
+  #66 ident: fn#47 sym 2 right
+  #67 call: <error> -> instance 2
+  #68 number: i64
+instance 1 grow(i64) -> <error>
+  #5 ident: i64 param sym 3 n slot 1:0
+  #8 ident: i64 sym 3 n
+  #9 number: i64
+  #10 binary: bool
+  #13 ident: i64 sym 3 n
+  #14 number: f64
+  #15 binary: <error>
+  #17 ident: fn#4 sym 0 grow
+  #18 call: <error> -> instance 1
+  #19 ident: i64 sym 3 n
+  #20 number: i64
+  #21 binary: i64
+  #22 number: f64
+  #23 binary: <error>
+  #24 number: i64
+  #25 binary: <error>
+instance 2 right(i64) -> <error>
+  #48 ident: i64 param sym 5 n slot 4:0
+  #51 ident: i64 sym 5 n
+  #52 number: i64
+  #53 binary: bool
+  #56 ident: i64 sym 5 n
+  #57 number: f64
+  #58 binary: <error>
+  #60 ident: fn#33 sym 1 left
+  #61 call: <error> -> instance 3
+  #62 ident: i64 sym 5 n
+  #63 number: i64
+  #64 binary: i64
+instance 3 left(i64) -> <error>
+  #34 ident: i64 param sym 4 n slot 3:0
+  #37 ident: fn#47 sym 2 right
+  #38 call: <error> -> instance 2
+  #39 ident: i64 sym 4 n
+  #40 number: f64
+  #41 binary: <error>
+  #42 number: i64
+  #43 binary: <error>

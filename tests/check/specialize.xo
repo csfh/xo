@@ -1,0 +1,9 @@
+; One function, called with three argument-type tuples: three instances.
+; The repeated i64 call reuses instance 1.
+$ id = (x) {
+  ^ x
+}
+$ a = id(1)
+$ b = id(2.5)
+$ c = id(|)
+$ d = id(7)

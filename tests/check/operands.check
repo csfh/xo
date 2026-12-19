@@ -1,0 +1,77 @@
+instance 0 <main>() -> unit
+  #2 bind_item: i32 $ sym 0 a slot 0:0
+  #5 tagged: i32
+  #6 number: i32
+  #7 binary: i32
+  #9 bind_item: <error> $ sym 1 b slot 0:1
+  #11 number: i64
+  #12 number: f64
+  #13 binary: <error>
+  #15 bind_item: bool $ sym 2 c slot 0:2
+  #18 tagged: ui8
+  #19 number: ui8
+  #20 binary: bool
+  #22 bind_item: <error> $ sym 3 d slot 0:3
+  #24 number: f64
+  #25 number: f64
+  #26 binary: <error>
+  #28 bind_item: <error> $ sym 4 e slot 0:4
+  #30 number: i64
+  #31 number: f64
+  #32 binary: <error>
+  #34 bind_item: <error> $ sym 5 f slot 0:5
+  #36 true: bool
+  #37 number: i64
+  #38 binary: <error>
+  #40 bind_item: <error> $ sym 6 g slot 0:6
+  #44 unary: <error>
+  #46 bind_item: bool $ sym 7 h slot 0:7
+  #48 number: i64
+  #49 unary: bool
+  #51 bind_item: <error> $ sym 8 i slot 0:8
+  #53 number: f64
+  #54 unary: <error>
+  #56 bind_item: bool $ sym 9 j slot 0:9
+  #58 true: bool
+  #59 number: i64
+  #60 binary: bool
+  #62 bind_item: bool $ sym 10 k slot 0:10
+  #64 number: i64
+  #65 true: bool
+  #66 binary: bool
+  #68 bind_item: i16 $ sym 11 l slot 0:11
+  #70 group: i16
+  #72 tagged: i16
+  #73 group: i16
+  #75 tagged: i16
+  #76 binary: i16
+  #78 bind_item: f64 $ sym 12 m slot 0:12
+  #80 number: f64
+  #81 unary: f64
+  #83 bind_item: bool $ sym 13 o slot 0:13
+  #85 true: bool
+  #86 false: bool
+  #87 binary: bool
+  #89 bind_item: bool $ sym 14 p slot 0:14
+  #91 true: bool
+  #92 false: bool
+  #93 binary: bool
+  #95 bind_item: <error> $ sym 15 q slot 0:15
+  #98 tagged: i32
+  #100 tagged: i64
+  #101 binary: <error>
+  #103 bind_item: <error> $ sym 16 r slot 0:16
+  #106 tagged: i8
+  #107 number: <error>
+  #108 binary: <error>
+  #110 bind_item: ui64 $ sym 17 s slot 0:17
+  #113 tagged: ui64
+  #114 number: ui64
+  #115 binary: ui64
+  #117 bind_item: <error> $ sym 18 t slot 0:18
+  #119 number: <error>
+  #121 bind_item: i8 $ sym 19 u slot 0:19
+  #124 tagged: i8
+  #125 number: i8
+  #126 unary: i8
+  #127 binary: i8

@@ -1,0 +1,99 @@
+instance 0 <main>() -> i64
+  #2 bind_item: fn#4 $ sym 0 after_return slot 0:0
+  #4 function: fn#4
+  #19 bind_item: i64 $ sym 10 a slot 0:8
+  #21 ident: fn#4 sym 0 after_return
+  #22 call: i64 -> instance 1
+  #23 number: i64
+  #25 bind_item: fn#27 $ sym 1 chain slot 0:1
+  #27 function: fn#27
+  #56 bind_item: i64 $ sym 13 b slot 0:9
+  #58 ident: fn#27 sym 1 chain
+  #59 call: i64 -> instance 2
+  #60 number: i64
+  #62 bind_item: fn#64 $ sym 2 open slot 0:2
+  #64 function: fn#64
+  #82 bind_item: i64 $ sym 15 c slot 0:10
+  #84 ident: fn#64 sym 2 open
+  #85 call: i64 -> instance 3
+  #86 number: i64
+  #88 bind_item: fn#90 $ sym 3 arms slot 0:3
+  #90 function: fn#90
+  #124 bind_item: i64 $ sym 17 d slot 0:11
+  #126 ident: fn#90 sym 3 arms
+  #127 call: i64 -> instance 4
+  #128 number: i64
+  #130 bind_item: fn#132 $ sym 4 spin slot 0:4
+  #132 function: fn#132
+  #153 bind_item: <error> $ sym 19 e slot 0:12
+  #155 ident: fn#132 sym 4 spin
+  #156 call: <error> -> instance 5
+  #157 number: i64
+  #159 bind_item: fn#161 $ sym 5 nested slot 0:5
+  #161 function: fn#161
+  #176 bind_item: i64 $ sym 21 f slot 0:13
+  #178 ident: fn#161 sym 5 nested
+  #179 call: i64 -> instance 6
+  #180 number: i64
+  #182 bind_item: fn#184 $ sym 6 caller slot 0:6
+  #184 function: fn#184
+  #192 bind_item: <error> $ sym 23 g slot 0:14
+  #194 ident: fn#184 sym 6 caller
+  #195 call: <error> -> instance 7
+  #196 number: i64
+  #198 number: i64
+instance 1 after_return(i64) -> i64
+  #5 ident: i64 param sym 8 n slot 1:0
+  #8 ident: i64 sym 8 n
+  #9 number: i64
+  #10 binary: i64
+instance 2 chain(i64) -> i64
+  #28 ident: i64 param sym 11 n slot 2:0
+  #33 ident: i64 sym 11 n
+  #34 number: i64
+  #35 binary: bool
+  #38 number: i64
+  #40 ident: i64 sym 11 n
+  #41 number: i64
+  #42 binary: bool
+  #48 number: i64
+  #54 number: i64
+instance 3 open(i64) -> i64
+  #65 ident: i64 param sym 14 n slot 7:0
+  #68 ident: i64 sym 14 n
+  #69 number: i64
+  #70 binary: bool
+  #73 number: i64
+  #75 false: bool
+  #78 number: i64
+  #80 number: i64
+instance 4 arms(i64) -> i64
+  #91 ident: i64 param sym 16 n slot 10:0
+  #94 ident: i64 sym 16 n
+  #95 number: i64
+  #96 binary: bool
+  #111 ident: i64 sym 16 n
+  #113 number: i64
+  #116 number: i64
+  #120 number: i64
+instance 5 spin(i64) -> <error>
+  #133 ident: i64 param sym 18 n slot 15:0
+  #136 ident: i64 sym 18 n
+  #137 number: i64
+  #138 binary: bool
+  #143 ident: i64 sym 18 n
+  #144 number: i64
+  #145 binary: bool
+instance 6 nested(i64) -> i64
+  #162 ident: i64 param sym 20 n slot 20:0
+  #165 ident: i64 sym 20 n
+instance 7 caller(i64) -> <error>
+  #185 ident: i64 param sym 22 n slot 22:0
+  #188 ident: fn#202 sym 7 late
+  #189 call: <error> -> instance 8
+  #190 ident: i64 sym 22 n
+instance 8 late(i64) -> <error>
+  #203 ident: i64 param sym 24 n slot 23:0
+  #206 ident: i64 sym 24 n
+  #207 number: f64
+  #208 binary: <error>

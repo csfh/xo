@@ -1,0 +1,45 @@
+(file #0 1:1
+  (expr_stmt #1 1:1
+    (binary #6 1:1 "+"
+      (ident #2 1:1 "a")
+      (binary #5 2:1 "*"
+        (ident #3 2:1 "b")
+        (ident #4 2:5 "c")
+      )
+    )
+  )
+  (expr_stmt #7 3:1
+    (binary #12 3:1 "||"
+      (binary #10 3:1 "&&"
+        (ident #8 3:1 "a")
+        (ident #9 4:1 "b")
+      )
+      (ident #11 5:1 "c")
+    )
+  )
+  (expr_stmt #13 6:1
+    (call #15 6:1
+      (ident #14 6:1 "foo")
+      (number #16 7:1 "1")
+      (number #17 8:1 "2")
+    )
+  )
+  (expr_stmt #18 9:1
+    (list #19 9:1
+      (number #20 10:1 "1")
+      (number #21 11:1 "2")
+    )
+  )
+  (expr_stmt #22 13:1
+    (object #23 13:1
+      (obj_field #24 14:1
+        (ident #25 14:1 "x")
+        (number #26 14:4 "1")
+      )
+      (obj_field #27 15:1
+        (ident #28 15:1 "y")
+        (number #29 16:1 "2")
+      )
+    )
+  )
+)

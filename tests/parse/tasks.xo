@@ -1,0 +1,33 @@
++ worker = {
+~ sp = 1
+}
++ () {
+~ cl = 1
+}
++ () [] {
+~ emptycap = 1
+}
++ () [cap] {
+~ cap2 = cap
+}
++ name = () {
+~ namedcl = 1
+}
++ foo()
++ obj.method(1)
++ name = foo()
++ name = foo
+- task
+- name = task
+- {
+~ j = 1
+}
+- jname = {
+~ j2 = 1
+}
+& {
+~ ef = 1
+}
+& ename = {
+~ ef2 = 1
+}

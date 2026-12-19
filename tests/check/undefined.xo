@@ -1,0 +1,10 @@
+; Use before definition, and names that are not defined at all.
+$ a = b + 1
+$ b = 2
+$ c = c
+$ d = nope
+$ f = (n) {
+  ^ n + LATER
+}
+# LATER = 5
+^ f(1)

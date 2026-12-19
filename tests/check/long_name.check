@@ -1,0 +1,15 @@
+instance 0 <main>() -> unit
+  #2 bind_item: fn#4 $ sym 0 name_xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx slot 0:0
+  #4 function: fn#4
+  #19 ident: fn#4 sym 0 name_xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx
+  #20 call: i8 -> instance 1
+  #21 number: i64
+  #23 bind_item: fn#25 $ sym 1 loop_name_xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx slot 0:1
+  #25 function: fn#25
+instance 1 name_xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx(i64) -> i8
+  #5 ident: i64 param sym 2 n slot 1:0
+  #8 ident: i64 sym 2 n
+  #9 number: i64
+  #10 binary: bool
+  #14 tagged: i8
+  #17 tagged: i16

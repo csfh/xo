@@ -1,0 +1,34 @@
+; Every function of a block is pre-declared, so function bodies may call
+; each other in any order, but the block itself sees a function only from
+; its binding statement on. A `#` constant read from a body does not
+; depend on that order either: its value is known at compile time.
+$ f = () {
+  ^ g() + 1
+}
+$ r = f()
+# A = 1
+$ g = () {
+  ^ A
+}
+early(1)
+$ v = h
+? | {
+  $ x = early(2)
+}
+$ early = (n) {
+  ^ n
+}
+$ h = (n) {
+  $ y = inner(n)
+  $ inner = (m) {
+    ^ m
+  }
+  ^ inner(n) + y
+}
+$ fine = early(3) + h(1)
+; A constant has to be bound before the body that names it, like any name.
+$ too_soon = () {
+  ^ LATE
+}
+# LATE = 2
+$ z = too_soon()

@@ -1,0 +1,25 @@
+; A type error inside a recursion. The first check of each body reports it
+; and gives the function an error return type; later checks see that error
+; through the recursive call, and errors do not cascade, so they report
+; nothing. The message from the first check must still be shown, once.
+; The base case, which fails on its own every time, lets the function
+; return.
+$ grow = (n) {
+  ? n > 10 {
+    ^ n + 2.5
+  }
+  ^ grow(n + 1) + 2.5 + 1
+}
+grow(1)
+
+; The same through a pair of functions.
+$ left = (n) {
+  ^ right(n) + 2.5 + 1
+}
+$ right = (n) {
+  ? n > 10 {
+    ^ n + 2.5
+  }
+  ^ left(n + 1)
+}
+right(1)

@@ -1,0 +1,13 @@
+(file #0 1:1
+  (if #1 1:1
+    (ident #2 1:3 "c")
+    (block #3 1:5
+      (tilde_bind #4 2:1
+        (bind_item #5 2:3
+          (ident #6 2:3 "a")
+          (number #7 2:7 "1")
+        )
+      )
+    )
+  )
+)

@@ -1,0 +1,39 @@
+(file #0 1:1
+  (expr_stmt #1 1:1
+    (group #2 1:1
+      (number #3 1:2 "1")
+    )
+  )
+  (expr_stmt #4 2:1
+    (call #6 2:1
+      (ident #5 2:1 "f")
+      (number #7 2:3 "1")
+    )
+  )
+  (expr_stmt #8 3:1
+    (list #9 3:1
+      (number #10 3:2 "1")
+    )
+  )
+  (expr_stmt #11 4:1
+    (object #12 4:1
+      (obj_field #13 4:3
+        (ident #14 4:3 "a")
+        (number #15 4:6 "1")
+      )
+    )
+  )
+  (assign #16 5:1
+    (index #18 5:3
+      (ident #17 5:3 "a")
+      (number #19 5:5 "1")
+    )
+    (number #20 5:12 "3")
+  )
+  (tilde_bind #21 6:1
+    (bind_item #22 6:3
+      (ident #23 6:3 "y")
+      (number #24 6:7 "1")
+    )
+  )
+)

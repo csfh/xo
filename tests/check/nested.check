@@ -1,0 +1,58 @@
+instance 0 <main>() -> unit
+  #2 bind_item: fn#4 $ sym 0 parity slot 0:0
+  #4 function: fn#4
+  #50 true: bool
+  #53 bind_item: fn#55 $ sym 6 fact slot 6:1
+  #55 function: fn#55
+  #74 bind_item: i64 $ sym 8 r slot 6:2
+  #76 ident: fn#55 sym 6 fact
+  #77 call: i64 -> instance 1
+  #78 number: i64
+  #80 bind_item: bool $ sym 9 p slot 0:3
+  #82 ident: fn#4 sym 0 parity
+  #83 call: bool -> instance 2
+  #84 number: i64
+instance 1 fact(i64) -> i64
+  #56 ident: i64 param sym 7 k slot 7:0
+  #59 ident: i64 sym 7 k
+  #60 number: i64
+  #61 binary: bool
+  #64 number: i64
+  #66 ident: i64 sym 7 k
+  #67 ident: fn#55 sym 6 fact
+  #68 call: i64 -> instance 1
+  #69 ident: i64 sym 7 k
+  #70 number: i64
+  #71 binary: i64
+  #72 binary: i64
+instance 2 parity(i64) -> bool
+  #5 ident: i64 param sym 1 n slot 1:0
+  #8 bind_item: fn#10 $ sym 2 even slot 1:1
+  #10 function: fn#10
+  #27 bind_item: fn#29 $ sym 3 odd slot 1:2
+  #29 function: fn#29
+  #46 ident: fn#10 sym 2 even
+  #47 call: bool -> instance 3
+  #48 ident: i64 sym 1 n
+instance 3 even(i64) -> bool
+  #11 ident: i64 param sym 4 k slot 2:0
+  #14 ident: i64 sym 4 k
+  #15 number: i64
+  #16 binary: bool
+  #19 true: bool
+  #21 ident: fn#29 sym 3 odd
+  #22 call: bool -> instance 4
+  #23 ident: i64 sym 4 k
+  #24 number: i64
+  #25 binary: i64
+instance 4 odd(i64) -> bool
+  #30 ident: i64 param sym 5 k slot 4:0
+  #33 ident: i64 sym 5 k
+  #34 number: i64
+  #35 binary: bool
+  #38 false: bool
+  #40 ident: fn#10 sym 2 even
+  #41 call: bool -> instance 3
+  #42 ident: i64 sym 5 k
+  #43 number: i64
+  #44 binary: i64

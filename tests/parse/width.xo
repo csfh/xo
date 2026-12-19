@@ -1,0 +1,8 @@
+~ n = <i32> 7
+~ neg = <i32> -7
+~ cast = <i32> -n
+~ wide = <i32> n
+~ unk = <foo> 1
+~ u8 = <ui8> 1
+~ byt = <byte> 1
+~ f = <f64> 1.5

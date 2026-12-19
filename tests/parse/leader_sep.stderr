@@ -1,0 +1,36 @@
+tests/parse/leader_sep.xo:1:1: error: missing separator after leader
+tests/parse/leader_sep.xo:2:1: error: missing separator after leader
+tests/parse/leader_sep.xo:3:1: error: missing separator after leader
+tests/parse/leader_sep.xo:4:1: error: missing separator after leader
+tests/parse/leader_sep.xo:4:3: error: expected '{'
+tests/parse/leader_sep.xo:5:1: error: missing separator after leader
+tests/parse/leader_sep.xo:5:3: error: expected '{'
+tests/parse/leader_sep.xo:6:1: error: missing separator after leader
+tests/parse/leader_sep.xo:6:3: error: expected '{'
+tests/parse/leader_sep.xo:7:1: error: missing separator after leader
+tests/parse/leader_sep.xo:7:3: error: expected '{'
+tests/parse/leader_sep.xo:8:1: error: missing separator after leader
+tests/parse/leader_sep.xo:9:1: error: missing separator after leader
+tests/parse/leader_sep.xo:10:1: error: missing separator after leader
+tests/parse/leader_sep.xo:10:3: error: expected '{'
+tests/parse/leader_sep.xo:11:2: error: expected newline between statements
+tests/parse/leader_sep.xo:12:2: error: expected newline between statements
+tests/parse/leader_sep.xo:13:1: error: missing separator after leader
+tests/parse/leader_sep.xo:13:3: error: expected '{'
+tests/parse/leader_sep.xo:14:1: error: missing separator after leader
+tests/parse/leader_sep.xo:14:1: error: spawn expression must be a call
+tests/parse/leader_sep.xo:15:1: error: missing separator after leader
+tests/parse/leader_sep.xo:16:1: error: missing separator after leader
+tests/parse/leader_sep.xo:16:2: error: expected '{'
+tests/parse/leader_sep.xo:17:1: error: missing separator after leader
+tests/parse/leader_sep.xo:18:1: error: missing separator after leader
+tests/parse/leader_sep.xo:19:1: error: missing separator after leader
+tests/parse/leader_sep.xo:20:1: error: missing separator after leader
+tests/parse/leader_sep.xo:21:1: error: missing separator after leader
+tests/parse/leader_sep.xo:22:1: error: missing separator after leader
+tests/parse/leader_sep.xo:23:1: error: missing separator after leader
+tests/parse/leader_sep.xo:24:1: error: missing separator after leader
+tests/parse/leader_sep.xo:25:1: error: missing separator after leader
+tests/parse/leader_sep.xo:26:1: error: missing separator after leader
+tests/parse/leader_sep.xo:27:1: error: missing separator after leader
+tests/parse/leader_sep.xo:27:2: error: unexpected token

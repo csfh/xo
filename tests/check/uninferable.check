@@ -1,0 +1,43 @@
+instance 0 <main>() -> <error>
+  #2 bind_item: fn#4 $ sym 0 f slot 0:0
+  #4 function: fn#4
+  #12 bind_item: fn#14 $ sym 1 g slot 0:1
+  #14 function: fn#14
+  #24 bind_item: <error> $ sym 6 x slot 0:4
+  #26 ident: fn#14 sym 1 g
+  #27 call: <error> -> instance 1
+  #28 number: i64
+  #30 bind_item: fn#32 $ sym 2 spin slot 0:2
+  #32 function: fn#32
+  #45 bind_item: fn#47 $ sym 3 turn slot 0:3
+  #47 function: fn#47
+  #57 bind_item: <error> $ sym 9 y slot 0:5
+  #59 ident: fn#47 sym 3 turn
+  #60 call: <error> -> instance 3
+  #61 number: i64
+  #63 ident: <error> sym 6 x
+instance 1 g(i64) -> <error>
+  #15 ident: i64 param sym 5 n slot 2:0
+  #18 ident: fn#4 sym 0 f
+  #19 call: <error> -> instance 2
+  #20 ident: i64 sym 5 n
+  #21 number: i64
+  #22 binary: <error>
+instance 2 f(i64) -> <error>
+  #5 ident: i64 param sym 4 n slot 1:0
+  #8 ident: fn#4 sym 0 f
+  #9 call: <error> -> instance 2
+  #10 ident: i64 sym 4 n
+instance 3 turn(i64) -> <error>
+  #48 ident: i64 param sym 8 n slot 6:0
+  #51 ident: fn#32 sym 2 spin
+  #52 call: <error> -> instance 4
+  #53 ident: i64 sym 8 n
+  #54 number: i64
+  #55 binary: <error>
+instance 4 spin(i64) -> <error>
+  #33 ident: i64 param sym 7 n slot 3:0
+  #38 false: bool
+  #41 ident: fn#32 sym 2 spin
+  #42 call: <error> -> instance 4
+  #43 ident: i64 sym 7 n

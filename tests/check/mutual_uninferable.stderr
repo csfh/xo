@@ -1,0 +1,5 @@
+tests/check/mutual_uninferable.xo:5:10: error: cannot infer the return type of 'ping': every '^' depends on its own result
+tests/check/mutual_uninferable.xo:11:7: note: in ping(i64), called here
+tests/check/mutual_uninferable.xo:8:10: error: cannot infer the return type of 'pong': every '^' depends on its own result
+tests/check/mutual_uninferable.xo:6:5: note: in pong(i64), called here
+tests/check/mutual_uninferable.xo:11:7: note: in ping(i64), called here

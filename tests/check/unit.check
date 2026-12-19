@@ -1,0 +1,61 @@
+instance 0 <main>() -> unit
+  #2 bind_item: fn#4 $ sym 0 noop slot 0:0
+  #4 function: fn#4
+  #12 bind_item: fn#14 $ sym 1 early slot 0:1
+  #14 function: fn#14
+  #28 bind_item: fn#30 $ sym 2 both slot 0:2
+  #30 function: fn#30
+  #42 bind_item: fn#44 $ sym 3 pass slot 0:3
+  #44 function: fn#44
+  #57 ident: fn#4 sym 0 noop
+  #58 call: unit -> instance 1
+  #59 number: i64
+  #61 ident: fn#14 sym 1 early
+  #62 call: unit -> instance 2
+  #63 number: i64
+  #65 ident: fn#44 sym 3 pass
+  #66 call: <error> -> instance 3
+  #67 number: i64
+  #69 bind_item: <error> $ sym 10 u slot 0:4
+  #71 ident: fn#4 sym 0 noop
+  #72 call: unit -> instance 1
+  #73 number: i64
+  #75 bind_item: i64 ~ sym 11 w slot 0:5
+  #77 number: i64
+  #79 bind_item: i64 assign sym 11 w slot 0:5
+  #81 ident: fn#14 sym 1 early
+  #82 call: unit -> instance 2
+  #83 number: i64
+  #85 ident: fn#4 sym 0 noop
+  #86 call: <error>
+  #87 ident: fn#4 sym 0 noop
+  #88 call: unit -> instance 1
+  #89 number: i64
+  #91 ident: fn#30 sym 2 both
+  #92 call: <error> -> instance 4
+  #93 number: i64
+instance 1 noop(i64) -> unit
+  #5 ident: i64 param sym 4 n slot 1:0
+  #8 bind_item: i64 ~ sym 5 x slot 1:1
+  #10 ident: i64 sym 4 n
+instance 2 early(i64) -> unit
+  #15 ident: i64 param sym 6 n slot 2:0
+  #18 ident: i64 sym 6 n
+  #19 number: i64
+  #20 binary: bool
+  #24 bind_item: i64 ~ sym 7 y slot 2:1
+  #26 ident: i64 sym 6 n
+instance 3 pass(i64) -> <error>
+  #45 ident: i64 param sym 9 n slot 6:0
+  #48 ident: i64 sym 9 n
+  #49 number: i64
+  #50 binary: bool
+  #53 ident: fn#4 sym 0 noop
+  #54 call: unit -> instance 1
+  #55 ident: i64 sym 9 n
+instance 4 both(i64) -> <error>
+  #31 ident: i64 param sym 8 n slot 4:0
+  #34 ident: i64 sym 8 n
+  #35 number: i64
+  #36 binary: bool
+  #40 number: i64

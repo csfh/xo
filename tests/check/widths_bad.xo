@@ -1,0 +1,10 @@
+; Out-of-range literals, unknown tags, and casts that are not numeric.
+$ a = <i8> 128
+$ b = <ui8> -1
+$ c = 9223372036854775808
+$ d = <foo> 1
+$ e = <bar> a
+$ f = <i32> 1.5
+$ g = <i32> |
+$ h = <f32> 1e39
+$ i = <i8> -129

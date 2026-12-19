@@ -1,0 +1,6 @@
+tests/parse/recover_next.xo:1:3: error: unexpected token
+tests/parse/recover_next.xo:3:3: error: expected identifier
+tests/parse/recover_next.xo:5:3: error: unexpected token
+tests/parse/recover_next.xo:7:3: error: unexpected token
+tests/parse/recover_next.xo:9:5: error: expected field name
+tests/parse/recover_next.xo:11:7: error: expected '='

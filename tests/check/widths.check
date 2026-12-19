@@ -1,0 +1,37 @@
+instance 0 <main>() -> unit
+  #2 bind_item: i8 $ sym 0 a slot 0:0
+  #5 tagged: i8
+  #7 bind_item: i8 $ sym 1 b slot 0:1
+  #10 tagged: i8
+  #12 bind_item: ui8 $ sym 2 c slot 0:2
+  #15 tagged: ui8
+  #17 bind_item: ui8 $ sym 3 d slot 0:3
+  #20 tagged: ui8
+  #22 bind_item: ui64 $ sym 4 e slot 0:4
+  #25 tagged: ui64
+  #27 bind_item: i64 $ sym 5 f slot 0:5
+  #30 tagged: i64
+  #32 bind_item: f32 $ sym 6 g slot 0:6
+  #35 tagged: f32
+  #37 bind_item: f64 $ sym 7 h slot 0:7
+  #40 tagged: f64
+  #42 bind_item: i32 $ sym 8 i slot 0:8
+  #45 cast: i32
+  #46 ident: i8 sym 0 a
+  #48 bind_item: f64 $ sym 9 j slot 0:9
+  #51 cast: f64
+  #52 ident: ui64 sym 4 e
+  #54 bind_item: i16 $ sym 10 k slot 0:10
+  #57 cast: i16
+  #58 ident: f32 sym 6 g
+  #60 bind_item: i64 $ sym 11 l slot 0:11
+  #62 number: i64
+  #64 bind_item: i64 $ sym 12 m slot 0:12
+  #66 number: i64
+  #68 bind_item: f64 $ sym 13 n slot 0:13
+  #70 number: f64
+  #72 bind_item: i32 $ sym 14 o slot 0:14
+  #75 tagged: i32
+  #77 cast: i32
+  #78 ident: ui8 sym 2 c
+  #79 binary: i32

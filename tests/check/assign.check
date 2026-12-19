@@ -1,0 +1,36 @@
+instance 0 <main>() -> i64
+  #2 bind_item: i64 ~ sym 1 i slot 0:1
+  #4 number: i64
+  #6 bind_item: i64 ~ sym 2 total slot 0:2
+  #8 number: i64
+  #10 ident: i64 sym 1 i
+  #11 number: i64
+  #12 binary: bool
+  #15 bind_item: i64 assign sym 2 total slot 0:2
+  #17 ident: i64 sym 2 total
+  #18 ident: i64 sym 1 i
+  #19 binary: i64
+  #21 bind_item: i64 assign sym 1 i slot 0:1
+  #23 ident: i64 sym 1 i
+  #24 number: i64
+  #25 binary: i64
+  #27 bind_item: f64 ~ sym 3 f slot 0:3
+  #29 number: f64
+  #31 bind_item: f64 assign sym 3 f slot 0:3
+  #33 ident: f64 sym 3 f
+  #34 number: f64
+  #35 binary: f64
+  #37 bind_item: fn#39 $ sym 0 halve slot 0:0
+  #39 function: fn#39
+  #51 bind_item: i64 $ sym 5 h slot 0:4
+  #53 ident: fn#39 sym 0 halve
+  #54 call: i64 -> instance 1
+  #55 ident: i64 sym 2 total
+  #57 ident: i64 sym 2 total
+instance 1 halve(i64) -> i64
+  #40 ident: i64 param sym 4 n slot 2:0
+  #43 bind_item: i64 assign sym 4 n slot 2:0
+  #45 ident: i64 sym 4 n
+  #46 number: i64
+  #47 binary: i64
+  #49 ident: i64 sym 4 n

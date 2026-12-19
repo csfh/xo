@@ -1,0 +1,44 @@
+; A break after a statement that always leaves the loop body is never
+; reached: it is unreachable code, and the loop does not end there, so the
+; function cannot reach its end, and is not option-shaped either.
+$ f = (n) {
+  * {
+    ^ n
+    <
+  }
+}
+$ a = f(1)
+$ g = (n) {
+  * {
+    ? n > 0 {
+      ^ 1
+    }
+    : {
+      ^ 2
+    }
+    <
+  }
+}
+$ b = g(1)
+$ h = (n) {
+  * {
+    ? n > 0 {
+      >
+    }
+    ^ 3
+    <
+  }
+}
+$ c = h(1)
+
+; A break after a `?` without an else can be reached, and it reaches the
+; end of `k`, which also returns a value: `k` is option-shaped.
+$ k = (n) {
+  * {
+    ? n > 0 {
+      ^ 1
+    }
+    <
+  }
+}
+$ d = k(1)

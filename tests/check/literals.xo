@@ -1,0 +1,66 @@
+; An untagged integer literal is i64 by default, but adopts the integer
+; type its context gives it: the other operand of a binary operator
+; (comparisons included), the matched value of a match arm, the binding a
+; `~` assigns, and the function's return type for a `^`. Parentheses and
+; minuses keep it a literal, and its value must fit the adopted type. Call
+; arguments and `$` initializers give no type, so there it stays i64.
+$ fib = (n) {
+  ? n > 1 {
+    ^ fib(n - 1) + fib(n - 2)
+  }
+  ^ n
+}
+$ f32 = fib(<i32> 10)
+; A literal next to a value still unknown does not decide the type: the
+; recursive branch comes first here, and `count` still returns i8.
+$ count = (n) {
+  ? n > 0 {
+    ^ count(n - 1) + 1
+  }
+  ^ n
+}
+$ c8 = count(<i8> 5)
+; A literal `^` takes the type the other `^` gives.
+$ fact = (n) {
+  ? n < 2 {
+    ^ 1
+  }
+  ^ n * fact(n - 1)
+}
+$ f16 = fact(<i16> 5)
+$ pick = (x) {
+  | x {
+    1 {
+      ^ x
+    }
+    : {
+      ^ -(2)
+    }
+  }
+}
+$ p = pick(<i16> 1)
+$ reset = (x) {
+  ~ y = x
+  ~ y = 255
+  ~ y = 256
+  ^ y
+}
+$ r = reset(<ui8> 1)
+$ wide = (x) {
+  ^ x + 18446744073709551615
+}
+$ w = wide(<ui64> 1)
+; A literal `^` checked before the return type is known reports nothing
+; yet: this one fits the ui64 that `^ x` gives.
+$ top = (x) {
+  ? x > 0 {
+    ^ 18446744073709551615
+  }
+  ^ x
+}
+$ t = top(<ui64> 1)
+$ unsigned = (x) {
+  ^ x - -1
+}
+$ u = unsigned(<ui8> 1)
+$ arg = fib(1)

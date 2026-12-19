@@ -1,0 +1,24 @@
+(file #0 1:1
+  (percent_shape #1 1:1
+    (ident #2 1:3 "Point")
+    (block #3 1:9
+      (tilde_bind #4 2:1
+        (bind_item #5 2:3
+          (ident #6 2:3 "p")
+          (number #7 2:7 "1")
+        )
+      )
+    )
+  )
+  (at_shape #8 4:1
+    (ident #9 4:3 "Widget")
+    (block #10 4:10
+      (tilde_bind #11 5:1
+        (bind_item #12 5:3
+          (ident #13 5:3 "w")
+          (number #14 5:7 "1")
+        )
+      )
+    )
+  )
+)

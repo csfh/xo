@@ -1,0 +1,61 @@
+instance 0 <main>() -> unit
+  #2 bind_item: i64 # sym 1 MAX slot 0:1
+  #4 number: i64
+  #6 bind_item: i64 # sym 2 MIN slot 0:2
+  #8 ident: i64 sym 1 MAX
+  #9 unary: i64
+  #11 bind_item: ui8 # sym 3 MASK slot 0:3
+  #14 tagged: ui8
+  #16 bind_item: i64 # sym 4 SPAN slot 0:4
+  #18 group: i64
+  #19 ident: i64 sym 1 MAX
+  #20 ident: i64 sym 2 MIN
+  #21 binary: i64
+  #22 number: i64
+  #23 binary: i64
+  #25 bind_item: bool # sym 5 ON slot 0:5
+  #27 true: bool
+  #29 bind_item: i64 # sym 6 WIDE slot 0:6
+  #32 cast: i64
+  #33 ident: ui8 sym 3 MASK
+  #35 bind_item: fn#37 # sym 0 FACT slot 0:0
+  #37 function: fn#37
+  #56 bind_item: i64 $ sym 8 f slot 0:7
+  #58 ident: fn#37 sym 0 FACT
+  #59 call: i64 -> instance 1
+  #60 number: i64
+  #62 bind_item: i64 $ sym 9 v slot 0:8
+  #64 number: i64
+  #66 bind_item: i64 # sym 10 bad slot 0:9
+  #68 number: i64
+  #70 bind_item: i64 # sym 11 NOT_CONST slot 0:10
+  #72 ident: i64 sym 9 v
+  #73 number: i64
+  #74 binary: i64
+  #76 bind_item: i64 # sym 12 CALLED slot 0:11
+  #78 ident: fn#37 sym 0 FACT
+  #79 call: i64 -> instance 1
+  #80 number: i64
+  #82 bind_item: i64 # sym 13 Lower_Case slot 0:12
+  #84 number: i64
+  #86 bind_item: i64 # sym 14 ON_BAD slot 0:13
+  #88 ident: i64 sym 11 NOT_CONST
+  #89 number: i64
+  #90 binary: i64
+  #92 bind_item: i64 $ sym 15 on_bad slot 0:14
+  #94 ident: i64 sym 14 ON_BAD
+  #95 number: i64
+  #96 binary: i64
+instance 1 FACT(i64) -> i64
+  #38 ident: i64 param sym 7 n slot 1:0
+  #41 ident: i64 sym 7 n
+  #42 number: i64
+  #43 binary: bool
+  #46 number: i64
+  #48 ident: i64 sym 7 n
+  #49 ident: fn#37 sym 0 FACT
+  #50 call: i64 -> instance 1
+  #51 ident: i64 sym 7 n
+  #52 number: i64
+  #53 binary: i64
+  #54 binary: i64

@@ -1,0 +1,17 @@
+; A `^` that was already diagnosed does not also make `bad` uninferable.
+$ bad = (n) {
+  ? n == 0 {
+    ^ nope
+  }
+  ^ bad(n - 1)
+}
+; Falling off the end returns none in a function that also returns
+; values, so `down` is option-shaped, reported as not supported yet, not
+; as uninferable (its every `^` waits on its own result).
+$ down = (n) {
+  ? n > 0 {
+    ^ down(n - 1)
+  }
+}
+$ r = bad(3)
+down(3)

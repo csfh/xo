@@ -1,0 +1,7 @@
+~ obj.field = 3
+~ obj[i] = 4
+~ obj[] = 5
+~ .recv = 6
+~ .recv.field = 7
+~ a.b[] = 8
+~ a.b[i] = 9

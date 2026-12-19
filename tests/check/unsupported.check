@@ -1,0 +1,47 @@
+instance 0 <main>() -> unit
+  #2 bind_item: <error> $ sym 2 s slot 0:2
+  #4 string: <error>
+  #6 bind_item: <error> $ sym 3 r slot 0:3
+  #8 string: <error>
+  #10 bind_item: <error> $ sym 4 by slot 0:4
+  #12 bytes: <error>
+  #14 bind_item: <error> $ sym 5 loc slot 0:5
+  #16 locator: <error>
+  #18 bind_item: <error> $ sym 6 dur slot 0:6
+  #20 duration: <error>
+  #22 bind_item: <error> $ sym 7 l slot 0:7
+  #24 list: <error>
+  #28 bind_item: <error> $ sym 8 o slot 0:8
+  #30 object: <error>
+  #35 bind_item: <error> $ sym 9 ns slot 0:9
+  #43 named_struct: <error>
+  #45 bind_item: <error> $ sym 10 ix slot 0:10
+  #48 index: <error>
+  #51 bind_item: <error> $ sym 11 fa slot 0:11
+  #54 field: <error>
+  #57 bind_item: <error> $ sym 12 rg slot 0:12
+  #61 binary: <error>
+  #63 bind_item: <error> $ sym 13 uses slot 0:13
+  #65 ident: <error> sym 2 s
+  #66 number: i64
+  #67 binary: <error>
+  #121 bind_item: <error> $ sym 14 m slot 0:14
+  #125 call: <error>
+  #128 ident: <error> sym 2 s
+  #137 bind_item: fn#139 $ sym 0 hidden_loop slot 0:0
+  #139 function: fn#139
+  #149 bind_item: <error> $ sym 16 hl slot 0:15
+  #151 ident: fn#139 sym 0 hidden_loop
+  #152 call: unit -> instance 1
+  #153 number: i64
+  #155 bind_item: fn#157 $ sym 1 hidden_arm slot 0:1
+  #157 function: fn#157
+  #168 bind_item: <error> $ sym 18 ha slot 0:16
+  #170 ident: fn#157 sym 1 hidden_arm
+  #171 call: unit -> instance 2
+  #172 number: i64
+instance 1 hidden_loop(i64) -> unit
+  #140 ident: i64 param sym 15 n slot 1:0
+instance 2 hidden_arm(i64) -> unit
+  #158 ident: i64 param sym 17 n slot 2:0
+  #161 ident: i64 sym 17 n

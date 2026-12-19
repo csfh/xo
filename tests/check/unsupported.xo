@@ -1,0 +1,57 @@
+; Constructs check v0 does not support yet: one clear diagnostic each,
+; and their bindings get an error type without cascading.
+$ s = 'text'
+$ r = "rich"
+$ by = b'raw'
+$ loc = p'here'
+$ dur = 5ms
+$ l = [1, 2]
+$ o = { x: 1 }
+$ ns = point{ x: 1 }
+$ ix = l[0]
+$ fa = o.x
+$ rg = 1..3
+$ uses = s + 1
+% Shape {
+  ~ w = 1
+}
+@ Other {
+  ~ w = 1
+}
+* item: l {
+  ~ z = item
+}
++ t = work()
+- t
+& {
+  ~ q = 1
+}
+/ std/io
+\ s
+! 1
+~ o.x = 2
+~ .recv = 3
+$ m = (f)(1)
+| s {
+  $ Type {
+    ~ u = 1
+  }
+}
+
+; A `^` inside an unsupported construct is never checked, so the function's
+; return type is not known: its instances get an error type, and the
+; binding of its result reports nothing more.
+$ hidden_loop = (n) {
+  * item: n {
+    ^ 1
+  }
+}
+$ hl = hidden_loop(1)
+$ hidden_arm = (n) {
+  | n {
+    $ Type {
+      ^ 1
+    }
+  }
+}
+$ ha = hidden_arm(1)

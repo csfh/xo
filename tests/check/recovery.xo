@@ -1,0 +1,13 @@
+; A syntax error becomes an error node with an error type and no second
+; diagnostic; a type error does not cascade into its uses.
+$ a = (1 + )
+$ b = a * 2
+$ c = 1 + |
+$ d = c * 2
+? d > 1 {
+  $ e = d
+}
+$ g = (x) {
+  ^ x
+}
+$ f = g(c)

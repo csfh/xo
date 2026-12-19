@@ -1,0 +1,1 @@
+tests/check/option_script_end.xo:5:1: error: the script returns values but can also reach its end, which returns none: option-shaped functions are not supported yet in check v0

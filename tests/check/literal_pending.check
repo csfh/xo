@@ -1,0 +1,82 @@
+instance 0 <main>() -> unit
+  #2 bind_item: fn#4 $ sym 0 lf slot 0:0
+  #4 function: fn#4
+  #16 bind_item: fn#18 $ sym 1 lg slot 0:1
+  #18 function: fn#18
+  #26 ident: fn#4 sym 0 lf
+  #27 call: ui64 -> instance 1
+  #29 bind_item: fn#31 $ sym 2 mg slot 0:2
+  #31 function: fn#31
+  #46 bind_item: fn#48 $ sym 3 mf slot 0:3
+  #48 function: fn#48
+  #64 bind_item: ui64 $ sym 8 m slot 0:5
+  #66 ident: fn#31 sym 2 mg
+  #67 call: ui64 -> instance 3
+  #69 tagged: ui64
+  #71 bind_item: i64 $ sym 9 x slot 0:6
+  #73 number: i64
+  #74 unary: i64
+  #75 unary: i64
+  #77 bind_item: i64 ~ sym 10 y2 slot 0:7
+  #79 number: i64
+  #81 bind_item: i64 assign sym 10 y2 slot 0:7
+  #83 number: i64
+  #84 unary: i64
+  #85 unary: i64
+  #87 bind_item: <error> $ sym 11 z slot 0:8
+  #89 group: <error>
+  #90 number: <error>
+  #91 unary: <error>
+  #93 bind_item: i64 assign sym 10 y2 slot 0:7
+  #95 group: <error>
+  #96 number: <error>
+  #97 unary: <error>
+  #99 bind_item: f64 $ sym 12 big slot 0:9
+  #102 tagged: f64
+  #104 bind_item: f32 $ sym 13 small slot 0:10
+  #107 tagged: f32
+  #109 bind_item: <error> $ sym 14 huge slot 0:11
+  #112 tagged: <error>
+  #114 bind_item: fn#116 $ sym 4 un slot 0:4
+  #116 function: fn#116
+  #122 bind_item: <error> $ sym 15 ue slot 0:12
+  #124 ident: fn#116 sym 4 un
+  #125 call: <error> -> instance 5
+  #126 number: i64
+  #127 binary: <error>
+  #129 bind_item: <error> ~ sym 16 uv slot 0:13
+  #131 ident: fn#116 sym 4 un
+  #132 call: <error> -> instance 5
+  #134 bind_item: <error> assign sym 16 uv slot 0:13
+  #136 number: i64
+instance 1 lf() -> ui64
+  #7 false: bool
+  #10 ident: fn#18 sym 1 lg
+  #11 call: ui64 -> instance 2
+  #14 tagged: ui64
+instance 2 lg() -> ui64
+  #21 ident: fn#4 sym 0 lf
+  #22 call: ui64 -> instance 1
+  #23 number: ui64
+  #24 binary: ui64
+instance 3 mg(ui64) -> ui64
+  #32 ident: ui64 param sym 5 n slot 4:0
+  #35 ident: ui64 sym 5 n
+  #36 number: ui64
+  #37 binary: bool
+  #40 ident: fn#48 sym 3 mf
+  #41 call: ui64 -> instance 4
+  #42 ident: ui64 sym 5 n
+  #44 ident: ui64 sym 5 n
+instance 4 mf(ui64) -> ui64
+  #49 ident: ui64 param sym 6 n slot 6:0
+  #52 bind_item: ui64 ~ sym 7 y slot 6:1
+  #54 ident: fn#31 sym 2 mg
+  #55 call: ui64 -> instance 3
+  #56 ident: ui64 sym 6 n
+  #58 bind_item: ui64 assign sym 7 y slot 6:1
+  #60 number: ui64
+  #62 ident: ui64 sym 7 y
+instance 5 un() -> <error>
+  #119 ident: fn#116 sym 4 un
+  #120 call: <error> -> instance 5

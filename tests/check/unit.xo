@@ -1,0 +1,35 @@
+; A value of type unit cannot be bound or passed; a bare `^` returns unit.
+; In a function that also returns values, a bare `^` is "none" instead,
+; which makes the function option-shaped: not supported yet, and its
+; callers see an error type rather than a cascade. Whether a `^` returns
+; a value is read from the source, not its type: `^ noop(n)` does, even
+; though the value is unit, so `pass`, which can also reach its end, is
+; option-shaped too.
+$ noop = (n) {
+  ~ x = n
+}
+$ early = (n) {
+  ? n > 0 {
+    ^
+  }
+  ~ y = n
+}
+$ both = (n) {
+  ? n > 0 {
+    ^
+  }
+  ^ 1
+}
+$ pass = (n) {
+  ? n > 0 {
+    ^ noop(n)
+  }
+}
+noop(1)
+early(1)
+pass(1)
+$ u = noop(1)
+~ w = 1
+~ w = early(2)
+noop(noop(3))
+both(1)

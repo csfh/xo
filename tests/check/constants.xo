@@ -1,0 +1,27 @@
+; `#` binds a compile-time constant: a SCREAMING_SNAKE_CASE name and a
+; value built from literals, `|` / `_`, other constants, function literals,
+; operators, casts, and parentheses. A `#` function is pre-declared like a
+; `$` one, so it can recurse.
+# MAX = 10
+# MIN = -MAX
+# MASK = <ui8> 0xf0
+# SPAN = (MAX - MIN) * 2
+# ON = |
+# WIDE = <i64> MASK
+# FACT = (n) {
+  ? n < 2 {
+    ^ 1
+  }
+  ^ n * FACT(n - 1)
+}
+$ f = FACT(5)
+$ v = 1
+# bad = 1
+# NOT_CONST = v + 1
+# CALLED = FACT(3)
+# Lower_Case = 2
+
+; A constant built on a rejected one is rejected too, without a second
+; message, and reads like it.
+# ON_BAD = NOT_CONST + 1
+$ on_bad = ON_BAD + 1

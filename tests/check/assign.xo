@@ -1,0 +1,17 @@
+; `~ name = value` on a visible `~` binding assigns it; the loop counts.
+~ i = 0
+~ total = 0
+* i < 10 {
+  ~ total = total + i
+  ~ i = i + 1
+}
+; Assignments keep the binding's type.
+~ f = 1.5
+~ f = f * 2.0
+; A parameter is mutable: `~` on it reassigns it.
+$ halve = (n) {
+  ~ n = n / 2
+  ^ n
+}
+$ h = halve(total)
+^ total

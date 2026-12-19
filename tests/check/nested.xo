@@ -1,0 +1,28 @@
+; A function declared in any block is pre-declared there: nested functions
+; can call themselves and their siblings, and naming one from a nested
+; function is not a capture (its value is the literal).
+$ parity = (n) {
+  $ even = (k) {
+    ? k == 0 {
+      ^ |
+    }
+    ^ odd(k - 1)
+  }
+  $ odd = (k) {
+    ? k == 0 {
+      ^ _
+    }
+    ^ even(k - 1)
+  }
+  ^ even(n)
+}
+? | {
+  $ fact = (k) {
+    ? k < 2 {
+      ^ 1
+    }
+    ^ k * fact(k - 1)
+  }
+  $ r = fact(5)
+}
+$ p = parity(4)

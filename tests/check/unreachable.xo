@@ -1,0 +1,102 @@
+; Code after a statement that cannot complete can never run. It is
+; reported once, at its first statement, and not checked: a `^` there adds
+; nothing to the return type, and an undefined name there is not reported.
+$ after_return = (n) {
+  ^ n + 1
+  ^ <i16> 0
+  $ y = nope
+}
+$ a = after_return(1)
+
+; Every branch of a closed if / else chain leaves, here by '^' and '<'.
+$ chain = (n) {
+  * {
+    ? n > 0 {
+      ^ 1
+    }
+    : n < 0 {
+      <
+    }
+    : {
+      ^ 2
+    }
+    $ never = 3
+  }
+  ^ 4
+}
+$ b = chain(1)
+
+; A '?' without a bare ':' may run none of its blocks, so nothing after it
+; is unreachable, and neither is anything after `? _`: conditions are not
+; evaluated.
+$ open = (n) {
+  ? n > 0 {
+    ^ 1
+  }
+  ? _ {
+    ^ 2
+  }
+  ^ 3
+}
+$ c = open(1)
+
+; A match with a ':' arm whose arms all return, then '>' and '<' in loops.
+$ arms = (n) {
+  * n > 0 {
+    >
+    ~ n = 0
+  }
+  * {
+    <
+    ~ n = 1
+  }
+  | n {
+    1 {
+      ^ 10
+    }
+    : {
+      ^ 20
+    }
+  }
+  ^ 30
+}
+$ d = arms(1)
+
+; A loop with no condition and no '<' never ends; one with a '<' or a
+; condition can. Every `^ value` of spin is then unreachable, so its calls
+; get an error type without another message.
+$ spin = (n) {
+  * n > 0 {
+  }
+  * {
+    ? n > 0 {
+      <
+    }
+  }
+  * {
+  }
+  ^ n
+}
+$ e = spin(1)
+
+; Unreachable code inside unreachable code is reported once.
+$ nested = (n) {
+  ^ n
+  ? n > 0 {
+    ^ 1
+    ^ 2
+  }
+}
+$ f = nested(1)
+
+; A function bound in unreachable code can still be called from a body,
+; and its own body is checked as usual. The binding statement itself, like
+; every unreachable statement of the script, is not checked as one.
+$ caller = (n) {
+  ^ late(n)
+}
+$ g = caller(1)
+^ 0
+$ late = (n) {
+  ^ n + 2.5
+}

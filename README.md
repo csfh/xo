@@ -1,0 +1,165 @@
+# xo
+
+xo is a small programming language with a compiler written in C23 that uses
+LLVM as its backend. The grammar has significant newlines and statements that
+start with a sigil: `$`, `#`, and `~` bindings/assignments, `?` conditionals,
+`*` loops, `|` matches, and `+` / `-` to spawn and join tasks. The full grammar
+is in [`docs/grammar.md`](docs/grammar.md).
+
+The compiler is written in clean-room C23 with arena allocation and LLVM-C as
+the backend. The base library, lexer, parser, and checker (`xo check`: name
+resolution and per-specialization type inference into side tables keyed by AST
+node id) are in place.
+
+## Architecture
+
+- **Dynamic feel:** no type annotations required everywhere; return types and
+  untagged integer literals are inferred.
+- **Julia-style specialization:** each function is checked and compiled on
+  first call for the concrete argument types it receives.
+- **Single LLVM-C backend:** powers both `xo run` (in-process ORC LLJIT) and
+  `xo build` (ahead-of-time object emission linked with `cc`/`lld`).
+- **Pipeline:**
+  - **v0:** `lex` → `parse` → `check` → `llvmgen` straight to LLVM-C so
+    [`examples/fib.xo`](examples/fib.xo) runs end-to-end.
+  - **Later:** add a typed CFG (`src/ir/`) between `check` and `llvmgen` once
+    strings and lists arrive, enabling per-scope arena region inference (with
+    refcount fallback for escapes), BLAKE3 content-addressed caching keyed by
+    `(content hash, argument types)`, and Erlang-style live hot swap through a
+    function-pointer table.
+
+## Usage
+
+```sh
+xo run <file>     # compile and run a program (not implemented yet)
+xo build <file>   # compile a program to a native binary (not implemented yet)
+xo lex <file>     # print tokens for a source file
+xo parse <file>   # print the syntax tree of a source file
+xo check <file>   # resolve names, infer types, and print each function instance
+xo version        # print the xo and LLVM versions
+```
+
+`xo check` treats the file's top-level statements as an implicit `<main>`
+function and checks each function when it is first called, once per
+distinct tuple of argument types (a *specialization*). It prints every
+instance with the type of each expression it checked; the format is
+documented at the top of `src/types/check.c`. Today the checker covers
+integers (`i8`..`i64`, `ui8`..`ui64`, `byte`), floats (`f32`, `f64`), `bool`,
+bindings, conditionals, loops, value matches, and direct calls, with no
+implicit conversions. Other constructs (strings, lists, objects, tasks,
+imports, `!` error returns, option-shaped functions, and so on) are
+reported as not supported yet.
+
+The rules it enforces:
+
+- `^ value` returns. A bare `^` returns unit, and so does reaching the
+  end of the body, except in a function that also returns values, where
+  either would be "none" (option-shaped functions are not supported yet
+  and are reported once). At the top level `^` gives the script's result.
+- A return type is inferred from the `^` values using a simple fixpoint
+  pass. The first concrete `^` sets the type and every other `^` must
+  match it; untagged integer literals adopt that type (defaulting to
+  `i64` if no concrete `^` decides it). If a function's return type
+  still cannot be determined after the fixpoint settles (for example
+  `^ f()`), it is reported once as "cannot infer" and gets an error type
+  so callers do not cascade. A call to an option-shaped function is an
+  error whatever its arguments.
+- Functions are closed. A body may use its parameters and locals, `#`
+  constants, and functions bound in any block around it. Any other outer
+  binding, a top-level `$` or `~` included, is a capture: pass the value
+  in as an argument. A function cannot assign a global.
+- A name is bound before it is used. Function bodies may call each other
+  in any order, so recursion and mutual recursion work, but the code
+  around a function sees it only from its binding on: `$ a = b()` before
+  `$ b = ...` is "used before its definition", and an inner block that
+  ends before the binding may use the name for its own.
+- Nothing is shadowed. Within one function, parameters included, `$` or
+  `#` on a name already bound there is an error, in an inner block too,
+  and `~` on it reassigns it (only a `~` binding or a parameter, and only
+  with a value of the same type). A local may reuse the name of an outer
+  `$` or `~`, which the body cannot see; `$` or `#` on an outer function or
+  constant is an error. A parameter may reuse any name.
+- `#` binds a compile-time constant: a `SCREAMING_SNAKE_CASE` name and a
+  value made of literals, other constants, function literals, operators,
+  and casts.
+- An untagged integer literal adopts the integer type of the other
+  operand, the matched value, the `~` target, or the return type, and must
+  fit it: with `n` an `i8`, `n + 1` is fine and `n + 200` is not. A minus
+  directly on the literal is part of its value (`n + -128` fits); one
+  further out negates at run time (`-(128)` does not). Two explicit widths
+  never mix, and a width tag carries the sign (`<i32> -32`, not
+  `-<i32> 32`).
+- A value of type unit cannot be bound or passed.
+- Code that can never run is an error: anything after a `^`, a `!`, a `<`
+  or a `>` in the same block, after an if / else chain or a match none of
+  whose branches reaches its end, or after a `*` loop with no condition
+  and no `<` that can run. Conditions are not evaluated, so `? _ { ... }` can run. The
+  unreachable code is reported once and not checked further.
+
+An error the type check finds inside a function is followed by one note
+per call that led to it, innermost first, back to the call in the
+script:
+
+```
+add.xo:2:5: error: mismatched operand types for '+': i64 and f64 (no implicit conversion)
+add.xo:5:9: note: in add(i64, f64), called here
+```
+
+Calls with the same argument types share one instance, so the note names
+the first of them. A chain of more than 8 calls shows the first 7 and the
+outermost, and says how many it leaves out. Errors reported by the resolve
+pass (such as unreachable code) have no notes.
+
+## Requirements
+
+- A C23 compiler (GCC or Clang)
+- LLVM, with `llvm-config` on your `PATH` (developed against LLVM 23)
+- GNU Make
+- [`just`](https://github.com/casey/just) (optional)
+
+If `llvm-config` isn't on your `PATH`, point the build at it:
+`make LLVM_CONFIG=/path/to/llvm-config`.
+
+## Building
+
+```sh
+make          # release build: build/xo
+make debug    # -g -O0 with ASan and UBSan: build/debug/xo
+make test     # unit tests, CLI smoke tests, and lexer, parser, and checker golden tests
+make clean    # remove build/
+```
+
+Release and debug builds use separate object trees (`build/obj` and
+`build/debug/obj`), so you can switch between them without a clean.
+
+With `just`:
+
+```sh
+just build    # make
+just debug    # make debug
+just test     # make test
+just clean    # make clean
+just run version   # build, then run build/xo with the given arguments
+```
+
+## Layout
+
+```
+src/main.c     command-line driver
+src/base/      arena allocator, string slices, growable arrays, hash map
+src/syntax/    lexer and parser
+src/types/     checker: interned types, scopes and symbols, specialization
+src/ir/        intermediate representation (planned)
+src/llvmgen/   LLVM code generation (planned)
+runtime/       runtime library linked into compiled programs (planned)
+tests/         unit tests, one program per file
+docs/          language grammar
+```
+
+All compiler data is allocated from arenas (`src/base/arena.h`) and released
+together, so there are no per-object frees. The exceptions are scratch
+buffers that grow with `realloc()`: the lexer's tokens and the parser's
+nodes and child lists. Each is copied into the arena once, at its exact
+size, and freed before the lexer or parser returns. The checker also
+copies a float literal of 128 bytes or more into a `malloc()` buffer, to
+drop its `_` separators before `strtod()`, and frees it at once.

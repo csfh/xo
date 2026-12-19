@@ -1,0 +1,5 @@
+; A bare receiver ends an expression, so an operator after it continues.
+~ y = . +
+-1
+~ z = . <
+-2

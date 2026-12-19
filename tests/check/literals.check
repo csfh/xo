@@ -1,0 +1,148 @@
+instance 0 <main>() -> unit
+  #2 bind_item: fn#4 $ sym 0 fib slot 0:0
+  #4 function: fn#4
+  #27 bind_item: i32 $ sym 9 f32 slot 0:8
+  #29 ident: fn#4 sym 0 fib
+  #30 call: i32 -> instance 1
+  #32 tagged: i32
+  #34 bind_item: fn#36 $ sym 1 count slot 0:1
+  #36 function: fn#36
+  #55 bind_item: i8 $ sym 11 c8 slot 0:9
+  #57 ident: fn#36 sym 1 count
+  #58 call: i8 -> instance 2
+  #60 tagged: i8
+  #62 bind_item: fn#64 $ sym 2 fact slot 0:2
+  #64 function: fn#64
+  #83 bind_item: i16 $ sym 13 f16 slot 0:10
+  #85 ident: fn#64 sym 2 fact
+  #86 call: i16 -> instance 3
+  #88 tagged: i16
+  #90 bind_item: fn#92 $ sym 3 pick slot 0:3
+  #92 function: fn#92
+  #109 bind_item: i16 $ sym 15 p slot 0:11
+  #111 ident: fn#92 sym 3 pick
+  #112 call: i16 -> instance 4
+  #114 tagged: i16
+  #116 bind_item: fn#118 $ sym 4 reset slot 0:4
+  #118 function: fn#118
+  #136 bind_item: ui8 $ sym 18 r slot 0:12
+  #138 ident: fn#118 sym 4 reset
+  #139 call: ui8 -> instance 5
+  #141 tagged: ui8
+  #143 bind_item: fn#145 $ sym 5 wide slot 0:5
+  #145 function: fn#145
+  #153 bind_item: ui64 $ sym 20 w slot 0:13
+  #155 ident: fn#145 sym 5 wide
+  #156 call: ui64 -> instance 6
+  #158 tagged: ui64
+  #160 bind_item: fn#162 $ sym 6 top slot 0:6
+  #162 function: fn#162
+  #175 bind_item: ui64 $ sym 22 t slot 0:14
+  #177 ident: fn#162 sym 6 top
+  #178 call: ui64 -> instance 7
+  #180 tagged: ui64
+  #182 bind_item: fn#184 $ sym 7 unsigned slot 0:7
+  #184 function: fn#184
+  #193 bind_item: <error> $ sym 24 u slot 0:15
+  #195 ident: fn#184 sym 7 unsigned
+  #196 call: <error> -> instance 8
+  #198 tagged: ui8
+  #200 bind_item: i64 $ sym 25 arg slot 0:16
+  #202 ident: fn#4 sym 0 fib
+  #203 call: i64 -> instance 9
+  #204 number: i64
+instance 1 fib(i32) -> i32
+  #5 ident: i32 param sym 8 n slot 1:0
+  #8 ident: i32 sym 8 n
+  #9 number: i32
+  #10 binary: bool
+  #13 ident: fn#4 sym 0 fib
+  #14 call: i32 -> instance 1
+  #15 ident: i32 sym 8 n
+  #16 number: i32
+  #17 binary: i32
+  #18 ident: fn#4 sym 0 fib
+  #19 call: i32 -> instance 1
+  #20 ident: i32 sym 8 n
+  #21 number: i32
+  #22 binary: i32
+  #23 binary: i32
+  #25 ident: i32 sym 8 n
+instance 2 count(i8) -> i8
+  #37 ident: i8 param sym 10 n slot 3:0
+  #40 ident: i8 sym 10 n
+  #41 number: i8
+  #42 binary: bool
+  #45 ident: fn#36 sym 1 count
+  #46 call: i8 -> instance 2
+  #47 ident: i8 sym 10 n
+  #48 number: i8
+  #49 binary: i8
+  #50 number: i8
+  #51 binary: i8
+  #53 ident: i8 sym 10 n
+instance 3 fact(i16) -> i16
+  #65 ident: i16 param sym 12 n slot 5:0
+  #68 ident: i16 sym 12 n
+  #69 number: i16
+  #70 binary: bool
+  #73 number: i16
+  #75 ident: i16 sym 12 n
+  #76 ident: fn#64 sym 2 fact
+  #77 call: i16 -> instance 3
+  #78 ident: i16 sym 12 n
+  #79 number: i16
+  #80 binary: i16
+  #81 binary: i16
+instance 4 pick(i16) -> i16
+  #93 ident: i16 param sym 14 x slot 7:0
+  #96 ident: i16 sym 14 x
+  #98 number: i16
+  #101 ident: i16 sym 14 x
+  #105 group: i16
+  #106 number: i16
+  #107 unary: i16
+instance 5 reset(ui8) -> ui8
+  #119 ident: ui8 param sym 16 x slot 10:0
+  #122 bind_item: ui8 ~ sym 17 y slot 10:1
+  #124 ident: ui8 sym 16 x
+  #126 bind_item: ui8 assign sym 17 y slot 10:1
+  #128 number: ui8
+  #130 bind_item: ui8 assign sym 17 y slot 10:1
+  #132 number: <error>
+  #134 ident: ui8 sym 17 y
+instance 6 wide(ui64) -> ui64
+  #146 ident: ui64 param sym 19 x slot 11:0
+  #149 ident: ui64 sym 19 x
+  #150 number: ui64
+  #151 binary: ui64
+instance 7 top(ui64) -> ui64
+  #163 ident: ui64 param sym 21 x slot 12:0
+  #166 ident: ui64 sym 21 x
+  #167 number: ui64
+  #168 binary: bool
+  #171 number: ui64
+  #173 ident: ui64 sym 21 x
+instance 8 unsigned(ui8) -> <error>
+  #185 ident: ui8 param sym 23 x slot 14:0
+  #188 ident: ui8 sym 23 x
+  #189 number: <error>
+  #190 unary: <error>
+  #191 binary: <error>
+instance 9 fib(i64) -> i64
+  #5 ident: i64 param sym 8 n slot 1:0
+  #8 ident: i64 sym 8 n
+  #9 number: i64
+  #10 binary: bool
+  #13 ident: fn#4 sym 0 fib
+  #14 call: i64 -> instance 9
+  #15 ident: i64 sym 8 n
+  #16 number: i64
+  #17 binary: i64
+  #18 ident: fn#4 sym 0 fib
+  #19 call: i64 -> instance 9
+  #20 ident: i64 sym 8 n
+  #21 number: i64
+  #22 binary: i64
+  #23 binary: i64
+  #25 ident: i64 sym 8 n

@@ -1,0 +1,263 @@
+(file #0 1:1
+  (expr_stmt #1 1:1
+    (binary #6 1:1 "||"
+      (binary #4 1:1 "||"
+        (ident #2 1:1 "a")
+        (ident #3 1:6 "b")
+      )
+      (ident #5 1:11 "c")
+    )
+  )
+  (expr_stmt #7 2:1
+    (binary #12 2:1 "&&"
+      (binary #10 2:1 "&&"
+        (ident #8 2:1 "a")
+        (ident #9 2:6 "b")
+      )
+      (ident #11 2:11 "c")
+    )
+  )
+  (expr_stmt #13 3:1
+    (binary #18 3:1 "|"
+      (binary #16 3:1 "|"
+        (ident #14 3:1 "a")
+        (ident #15 3:5 "b")
+      )
+      (ident #17 3:9 "c")
+    )
+  )
+  (expr_stmt #19 4:1
+    (binary #24 4:1 "^"
+      (binary #22 4:1 "^"
+        (ident #20 4:1 "a")
+        (ident #21 4:5 "b")
+      )
+      (ident #23 4:9 "c")
+    )
+  )
+  (expr_stmt #25 5:1
+    (binary #30 5:1 "&"
+      (binary #28 5:1 "&"
+        (ident #26 5:1 "a")
+        (ident #27 5:5 "b")
+      )
+      (ident #29 5:9 "c")
+    )
+  )
+  (expr_stmt #31 6:1
+    (binary #34 6:1 "=="
+      (ident #32 6:1 "a")
+      (ident #33 6:6 "b")
+    )
+  )
+  (expr_stmt #35 7:1
+    (binary #38 7:1 "!=="
+      (ident #36 7:1 "a")
+      (ident #37 7:7 "b")
+    )
+  )
+  (expr_stmt #39 8:1
+    (binary #42 8:1 "==="
+      (ident #40 8:1 "a")
+      (ident #41 8:7 "c")
+    )
+  )
+  (expr_stmt #43 9:1
+    (binary #46 9:1 "!="
+      (ident #44 9:1 "a")
+      (ident #45 9:6 "d")
+    )
+  )
+  (expr_stmt #47 10:1
+    (binary #50 10:1 "<="
+      (ident #48 10:1 "a")
+      (ident #49 10:6 "e")
+    )
+  )
+  (expr_stmt #51 11:1
+    (binary #54 11:1 ">="
+      (ident #52 11:1 "a")
+      (ident #53 11:6 "f")
+    )
+  )
+  (expr_stmt #55 12:1
+    (binary #58 12:1 "<"
+      (ident #56 12:1 "a")
+      (ident #57 12:5 "g")
+    )
+  )
+  (expr_stmt #59 13:1
+    (binary #62 13:1 ">"
+      (ident #60 13:1 "a")
+      (ident #61 13:5 "h")
+    )
+  )
+  (expr_stmt #63 14:1
+    (binary #66 14:1 ".."
+      (ident #64 14:1 "a")
+      (ident #65 14:6 "b")
+    )
+  )
+  (expr_stmt #67 15:1
+    (binary #72 15:1 ">>"
+      (binary #70 15:1 "<<"
+        (ident #68 15:1 "a")
+        (ident #69 15:6 "b")
+      )
+      (ident #71 15:11 "c")
+    )
+  )
+  (expr_stmt #73 16:1
+    (binary #78 16:1 "-"
+      (binary #76 16:1 "+"
+        (ident #74 16:1 "a")
+        (ident #75 16:5 "b")
+      )
+      (ident #77 16:9 "c")
+    )
+  )
+  (expr_stmt #79 17:1
+    (binary #86 17:1 "%"
+      (binary #84 17:1 "/"
+        (binary #82 17:1 "*"
+          (ident #80 17:1 "a")
+          (ident #81 17:5 "b")
+        )
+        (ident #83 17:9 "c")
+      )
+      (ident #85 17:13 "d")
+    )
+  )
+  (expr_stmt #87 18:1
+    (binary #108 18:1 "||"
+      (ident #88 18:1 "a")
+      (binary #107 18:6 "&&"
+        (ident #89 18:6 "b")
+        (binary #106 18:11 "|"
+          (ident #90 18:11 "c")
+          (binary #105 18:15 "^"
+            (ident #91 18:15 "d")
+            (binary #104 18:19 "&"
+              (ident #92 18:19 "e")
+              (binary #103 18:23 "=="
+                (ident #93 18:23 "f")
+                (binary #102 18:28 ".."
+                  (ident #94 18:28 "g")
+                  (binary #101 18:33 "<<"
+                    (ident #95 18:33 "h")
+                    (binary #100 18:38 "+"
+                      (ident #96 18:38 "i")
+                      (binary #99 18:42 "*"
+                        (ident #97 18:42 "j")
+                        (ident #98 18:46 "k")
+                      )
+                    )
+                  )
+                )
+              )
+            )
+          )
+        )
+      )
+    )
+  )
+  (expr_stmt #109 19:1
+    (binary #114 19:1 "||"
+      (binary #112 19:1 "&&"
+        (ident #110 19:1 "a")
+        (ident #111 19:6 "b")
+      )
+      (ident #113 19:11 "c")
+    )
+  )
+  (expr_stmt #115 20:1
+    (binary #120 20:1 "+"
+      (ident #116 20:1 "a")
+      (binary #119 20:5 "*"
+        (ident #117 20:5 "b")
+        (ident #118 20:9 "c")
+      )
+    )
+  )
+  (expr_stmt #121 21:1
+    (binary #126 21:1 "+"
+      (binary #124 21:1 "*"
+        (ident #122 21:1 "a")
+        (ident #123 21:5 "b")
+      )
+      (ident #125 21:9 "c")
+    )
+  )
+  (expr_stmt #127 22:1
+    (binary #132 22:1 "<<"
+      (ident #128 22:1 "a")
+      (binary #131 22:6 "+"
+        (ident #129 22:6 "b")
+        (ident #130 22:10 "c")
+      )
+    )
+  )
+  (expr_stmt #133 23:1
+    (binary #138 23:1 "<<"
+      (binary #136 23:1 "+"
+        (ident #134 23:1 "a")
+        (ident #135 23:5 "b")
+      )
+      (ident #137 23:10 "c")
+    )
+  )
+  (expr_stmt #139 24:1
+    (binary #144 24:1 "=="
+      (ident #140 24:1 "a")
+      (binary #143 24:6 ".."
+        (ident #141 24:6 "b")
+        (ident #142 24:11 "c")
+      )
+    )
+  )
+  (expr_stmt #145 25:1
+    (binary #150 25:1 "=="
+      (binary #148 25:1 ".."
+        (ident #146 25:1 "a")
+        (ident #147 25:6 "b")
+      )
+      (ident #149 25:11 "c")
+    )
+  )
+  (expr_stmt #151 26:1
+    (binary #156 26:1 "&"
+      (ident #152 26:1 "a")
+      (binary #155 26:5 "=="
+        (ident #153 26:5 "b")
+        (ident #154 26:10 "c")
+      )
+    )
+  )
+  (expr_stmt #157 27:1
+    (binary #162 27:1 "&"
+      (binary #160 27:1 "=="
+        (ident #158 27:1 "a")
+        (ident #159 27:6 "b")
+      )
+      (ident #161 27:10 "c")
+    )
+  )
+  (expr_stmt #163 28:1
+    (group #164 28:1
+      (unary #167 28:2 "-"
+        (unary #166 28:4 "-"
+          (number #165 28:6 "1")
+        )
+      )
+    )
+  )
+  (expr_stmt #168 29:1
+    (group #169 29:1
+      (unary #172 29:2 "!"
+        (unary #171 29:4 "~"
+          (ident #170 29:6 "a")
+        )
+      )
+    )
+  )
+)

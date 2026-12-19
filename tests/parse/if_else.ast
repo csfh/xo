@@ -1,0 +1,39 @@
+(file #0 1:1
+  (if #1 1:1
+    (ident #2 1:3 "ready")
+    (block #3 1:9
+      (if #4 2:1
+        (ident #5 2:3 "inner")
+        (block #6 2:9
+          (tilde_bind #7 3:1
+            (bind_item #8 3:3
+              (ident #9 3:3 "t")
+              (number #10 3:7 "1")
+            )
+          )
+        )
+      )
+    )
+  )
+  (else #11 6:1
+    (block #12 6:3
+      (tilde_bind #13 7:1
+        (bind_item #14 7:3
+          (ident #15 7:3 "e")
+          (number #16 7:7 "1")
+        )
+      )
+    )
+  )
+  (else #17 9:1
+    (ident #18 9:3 "other")
+    (block #19 9:9
+      (tilde_bind #20 10:1
+        (bind_item #21 10:3
+          (ident #22 10:3 "ei")
+          (number #23 10:8 "1")
+        )
+      )
+    )
+  )
+)

@@ -1,0 +1,27 @@
+; Arm conditions start with ordinary -, ~, and <.
+| x {
+-1 {
+~ y = 1
+}
+~mask {
+~ y = 2
+}
+<i32> 7 {
+~ y = 3
+}
+$ T {
+- z
+}
+! E {
+< 
+}
+: {
+~ w = 4
+}
+}
+? !{ a: 1 } {
+- z
+}
+* -{ a: 1 } {
+~ v = 5
+}

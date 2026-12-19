@@ -1,0 +1,87 @@
+(file #0 1:1
+  (match #1 1:1
+    (ident #2 1:3 "x")
+    (arm_cond #3 2:1
+      (unary #5 2:1 "-"
+        (number #4 2:2 "1")
+      )
+      (block #6 2:4
+        (tilde_bind #7 3:1
+          (bind_item #8 3:3
+            (ident #9 3:3 "y")
+            (number #10 3:7 "1")
+          )
+        )
+      )
+    )
+    (arm_cond #11 5:1
+      (unary #13 5:1 "~"
+        (ident #12 5:2 "mask")
+      )
+      (block #14 5:7
+        (tilde_bind #15 6:1
+          (bind_item #16 6:3
+            (ident #17 6:3 "y")
+            (number #18 6:7 "2")
+          )
+        )
+      )
+    )
+    (arm_cond #19 8:1
+      (tagged #21 8:1 "7"
+        (ident #20 8:2 "i32")
+      )
+      (block #22 8:9
+        (tilde_bind #23 9:1
+          (bind_item #24 9:3
+            (ident #25 9:3 "y")
+            (number #26 9:7 "3")
+          )
+        )
+      )
+    )
+    (arm_cond #27 11:1
+      (number #28 11:1 "1")
+      (unary #30 11:4 "-"
+        (number #29 11:5 "2")
+      )
+      (block #31 11:7
+        (tilde_bind #32 12:1
+          (bind_item #33 12:3
+            (ident #34 12:3 "y")
+            (number #35 12:7 "4")
+          )
+        )
+      )
+    )
+    (arm_dollar #36 14:1
+      (ident #37 14:3 "T")
+      (block #38 14:5
+        (join #39 15:1
+          (ident #40 15:3 "z")
+        )
+      )
+    )
+    (arm_bang #41 17:1
+      (ident #42 17:3 "E")
+      (block #43 17:5
+        (break #44 18:1)
+      )
+    )
+    (arm_false #45 20:1
+      (block #46 20:3
+        (continue #47 21:1)
+      )
+    )
+    (arm_colon #48 23:1
+      (block #49 23:3
+        (tilde_bind #50 24:1
+          (bind_item #51 24:3
+            (ident #52 24:3 "w")
+            (number #53 24:7 "5")
+          )
+        )
+      )
+    )
+  )
+)

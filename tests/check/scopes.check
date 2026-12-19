@@ -1,0 +1,27 @@
+instance 0 <main>() -> unit
+  #2 bind_item: i64 $ sym 2 a slot 0:2
+  #4 number: i64
+  #6 bind_item: i64 $ sym 3 a slot 0:3
+  #8 number: i64
+  #10 bind_item: i64 ~ sym 4 b slot 0:4
+  #12 number: i64
+  #14 bind_item: i64 $ sym 5 b slot 0:5
+  #16 number: i64
+  #18 bind_item: i64 $ sym 6 s slot 0:6
+  #20 number: i64
+  #22 ident: i64 sym 6 s
+  #23 number: i64
+  #24 binary: bool
+  #27 bind_item: bool $ sym 7 s slot 1:7
+  #29 true: bool
+  #31 ident: bool sym 7 s
+  #34 bind_item: f64 $ sym 8 s slot 2:8
+  #36 number: f64
+  #38 bind_item: i64 $ sym 9 t slot 0:9
+  #40 ident: i64 sym 6 s
+  #41 number: i64
+  #42 binary: i64
+  #44 bind_item: fn#46 $ sym 0 g slot 0:0
+  #46 function: fn#46
+  #53 bind_item: fn#55 $ sym 1 h slot 0:1
+  #55 function: fn#55

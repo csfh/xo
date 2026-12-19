@@ -1,0 +1,56 @@
+(file #0 1:1
+  (assign #1 1:1
+    (field #3 1:3
+      (ident #2 1:3 "obj")
+      (ident #4 1:7 "field")
+    )
+    (number #5 1:15 "3")
+  )
+  (assign #6 2:1
+    (index #8 2:3
+      (ident #7 2:3 "obj")
+      (ident #9 2:7 "i")
+    )
+    (number #10 2:12 "4")
+  )
+  (assign #11 3:1
+    (index #13 3:3 :append
+      (ident #12 3:3 "obj")
+    )
+    (number #14 3:11 "5")
+  )
+  (assign #15 4:1
+    (receiver #16 4:3
+      (ident #17 4:4 "recv")
+    )
+    (number #18 4:11 "6")
+  )
+  (assign #19 5:1
+    (field #22 5:3
+      (receiver #20 5:3
+        (ident #21 5:4 "recv")
+      )
+      (ident #23 5:9 "field")
+    )
+    (number #24 5:17 "7")
+  )
+  (assign #25 6:1
+    (index #29 6:3 :append
+      (field #27 6:3
+        (ident #26 6:3 "a")
+        (ident #28 6:5 "b")
+      )
+    )
+    (number #30 6:11 "8")
+  )
+  (assign #31 7:1
+    (index #35 7:3
+      (field #33 7:3
+        (ident #32 7:3 "a")
+        (ident #34 7:5 "b")
+      )
+      (ident #36 7:7 "i")
+    )
+    (number #37 7:12 "9")
+  )
+)

@@ -1,0 +1,13 @@
+; Two functions that only return each other's result: neither can ever
+; return (nor could its return type be inferred). Each function on the
+; cycle is reported once, and the callers see an error type instead of a
+; cascade.
+$ ping = (n) {
+  ^ pong(n)
+}
+$ pong = (n) {
+  ^ ping(n)
+}
+$ r = ping(1)
+$ s = r + 1
+^ s

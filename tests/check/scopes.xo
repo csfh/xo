@@ -1,0 +1,22 @@
+; Nothing is shadowed within one function's namespace: a name bound again
+; in the same block or an inner one is an error, and the new binding is
+; still used so its uses do not cascade. Parameters share the namespace.
+$ a = 1
+$ a = 2
+~ b = 1
+$ b = 2
+$ s = 1
+? s == 1 {
+  $ s = |
+  ? s {
+    $ s = 2.5
+  }
+}
+$ t = s + 1
+$ g = (p, p) {
+  ^ 0
+}
+$ h = (q) {
+  $ q = 1
+  ^ q
+}

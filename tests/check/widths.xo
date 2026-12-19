@@ -1,0 +1,16 @@
+; Width tags, tagged literals, and explicit numeric casts.
+$ a = <i8> -128
+$ b = <i8> 127
+$ c = <ui8> 255
+$ d = <byte> 0xff
+$ e = <ui64> 0xffff_ffff_ffff_ffff
+$ f = <i64> -9223372036854775808
+$ g = <f32> 1.5
+$ h = <f64> 1
+$ i = <i32> a
+$ j = <f64> e
+$ k = <i16> g
+$ l = 1_000
+$ m = 0b1010
+$ n = 2.5e3
+$ o = <i32> -7 + <i32> c

@@ -1,0 +1,50 @@
+; Once any `^` returns a value, a path that reaches the end returns none,
+; which makes the function option-shaped: not supported yet in check v0,
+; and reported once, at the function. A loop that never ends does not
+; reach the end, and a function with no `^ value` returns unit.
+$ missing = (n) {
+  ? n > 0 {
+    ^ 1
+  }
+}
+$ chain = (n) {
+  ? n > 0 {
+    ^ 1
+  }
+  : n < 0 {
+    ^ 2
+  }
+}
+$ full = (n) {
+  ? n > 0 {
+    ^ 1
+  }
+  : n < 0 {
+    ^ 2
+  }
+  : {
+    ^ 0
+  }
+}
+$ forever = (n) {
+  * {
+    ? n > 0 {
+      ^ n
+    }
+  }
+}
+$ none = (n) {
+  ~ x = n
+}
+$ mixed = (n) {
+  ? n > 0 {
+    ^ 1
+  }
+  ^ |
+}
+$ a = missing(1)
+$ b = chain(1)
+$ c = full(1)
+$ d = forever(1)
+none(1)
+$ g = mixed(1)

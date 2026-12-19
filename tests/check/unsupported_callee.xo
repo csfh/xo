@@ -1,0 +1,30 @@
+; Every specialization of a function whose return the resolve pass could
+; not support starts with an error type: `opt` is option-shaped (it can
+; reach its end after `^ value`) and `stuck` can never return. So a call
+; to one of them is an error whatever its argument types are, and `g` and
+; `h`, which pass their own still-unknown result, learn that at once:
+; each gets an error type quietly, with no "cannot infer" for a function
+; that only waits on itself. With a concrete argument the call still
+; specializes, so the body of `opt(i64)` is checked and its own mistake
+; (an i64 next to an i8) is reported.
+$ opt = (x) {
+  ? _ {
+    ^ x + <i8> 1
+  }
+}
+$ stuck = (x) {
+  ^ stuck(x)
+}
+$ g = () {
+  * _ {
+  }
+  ^ opt(g())
+}
+$ h = () {
+  * _ {
+  }
+  ^ stuck(h())
+}
+g()
+h()
+opt(1)

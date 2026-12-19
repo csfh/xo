@@ -1,0 +1,40 @@
+; Value matching: arm values must have the matched value's type, and `|` /
+; `_` arms need a bool.
+$ classify = (n) {
+  | n {
+    0 {
+      ^ 0
+    }
+    1, 2 {
+      ^ 1
+    }
+    : {
+      ^ 2
+    }
+  }
+}
+$ flag = (b) {
+  | b {
+    | {
+      ^ 1
+    }
+    _ {
+      ^ 0
+    }
+  }
+}
+$ a = classify(5)
+$ c = flag(|)
+| a {
+  2.5 {
+    $ x = 1
+  }
+  | {
+    $ y = 1
+  }
+}
+| classify {
+  : {
+    $ z = 1
+  }
+}

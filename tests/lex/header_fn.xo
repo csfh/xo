@@ -1,0 +1,25 @@
+; A function literal inside a condition does not end the header.
+? { a: () {
+} } {
+~ y = 1
+}
+? f(() {}) && ok {
+! done
+}
+? any(xs, (x) {
+^ x > 0
+}) && ready {
+~ y = 1
+}
+| pick((a) {
+~ x = a
+}) + 1 {
+$ T {
+~ y = 1
+}
+}
+* ((a) {
+~ x = a
+}) == b {
+~ y = 1
+}

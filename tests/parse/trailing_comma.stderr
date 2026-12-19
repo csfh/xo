@@ -1,0 +1,4 @@
+tests/parse/trailing_comma.xo:1:12: error: trailing comma
+tests/parse/trailing_comma.xo:2:13: error: trailing comma
+tests/parse/trailing_comma.xo:3:10: error: trailing comma
+tests/parse/trailing_comma.xo:4:7: error: trailing comma

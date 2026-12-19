@@ -1,0 +1,79 @@
+instance 0 <main>() -> unit
+  #2 bind_item: fn#4 $ sym 0 add slot 0:0
+  #4 function: fn#4
+  #13 bind_item: fn#15 $ sym 1 wrap slot 0:1
+  #15 function: fn#15
+  #24 bind_item: i64 $ sym 8 one slot 0:5
+  #26 ident: fn#4 sym 0 add
+  #27 call: i64 -> instance 1
+  #28 number: i64
+  #29 number: i64
+  #31 bind_item: <error> $ sym 9 two slot 0:6
+  #33 ident: fn#15 sym 1 wrap
+  #34 call: <error> -> instance 2
+  #35 number: i64
+  #37 bind_item: <error> $ sym 10 three slot 0:7
+  #39 ident: fn#4 sym 0 add
+  #40 call: <error> -> instance 3
+  #41 number: i64
+  #42 number: f64
+  #44 bind_item: fn#46 $ sym 2 pick slot 0:2
+  #46 function: fn#46
+  #58 bind_item: i8 $ sym 13 p1 slot 0:8
+  #60 ident: fn#46 sym 2 pick
+  #61 call: i8 -> instance 4
+  #63 tagged: i8
+  #64 number: i64
+  #66 bind_item: i16 $ sym 14 p2 slot 0:9
+  #68 ident: fn#46 sym 2 pick
+  #69 call: i16 -> instance 5
+  #71 tagged: i16
+  #72 number: i64
+  #74 bind_item: fn#76 $ sym 3 loop slot 0:3
+  #76 function: fn#76
+  #84 bind_item: fn#86 $ sym 4 start slot 0:4
+  #86 function: fn#86
+  #94 bind_item: <error> $ sym 17 l slot 0:10
+  #96 ident: fn#86 sym 4 start
+  #97 call: <error> -> instance 6
+  #98 number: i64
+instance 1 add(i64, i64) -> i64
+  #5 ident: i64 param sym 5 a slot 1:0
+  #6 ident: i64 param sym 6 b slot 1:1
+  #9 ident: i64 sym 5 a
+  #10 ident: i64 sym 6 b
+  #11 binary: i64
+instance 2 wrap(i64) -> <error>
+  #16 ident: i64 param sym 7 x slot 2:0
+  #19 ident: fn#4 sym 0 add
+  #20 call: <error> -> instance 3
+  #21 ident: i64 sym 7 x
+  #22 number: f64
+instance 3 add(i64, f64) -> <error>
+  #5 ident: i64 param sym 5 a slot 1:0
+  #6 ident: f64 param sym 6 b slot 1:1
+  #9 ident: i64 sym 5 a
+  #10 ident: f64 sym 6 b
+  #11 binary: <error>
+instance 4 pick(i8, i64) -> i8
+  #47 ident: i8 param sym 11 a slot 3:0
+  #48 ident: i64 param sym 12 b slot 3:1
+  #51 ident: i64 sym 12 b
+  #54 ident: i8 sym 11 a
+  #56 ident: i8 sym 11 a
+instance 5 pick(i16, i64) -> i16
+  #47 ident: i16 param sym 11 a slot 3:0
+  #48 ident: i64 param sym 12 b slot 3:1
+  #51 ident: i64 sym 12 b
+  #54 ident: i16 sym 11 a
+  #56 ident: i16 sym 11 a
+instance 6 start(i64) -> <error>
+  #87 ident: i64 param sym 16 n slot 6:0
+  #90 ident: fn#76 sym 3 loop
+  #91 call: <error> -> instance 7
+  #92 ident: i64 sym 16 n
+instance 7 loop(i64) -> <error>
+  #77 ident: i64 param sym 15 n slot 5:0
+  #80 ident: fn#76 sym 3 loop
+  #81 call: <error> -> instance 7
+  #82 ident: i64 sym 15 n

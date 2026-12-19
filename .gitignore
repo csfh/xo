@@ -1,0 +1,20 @@
+# Build artifacts
+/xo
+*.o
+*.d
+*.a
+*.so
+*.dylib
+*.out
+build/
+
+# Debug / editor / OS
+*.dSYM/
+.idea/
+.vscode/
+*.swp
+*~
+.DS_Store
+
+# Git worktrees for in-progress branches
+/.worktrees/

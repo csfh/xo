@@ -1,0 +1,8 @@
+; The script is option-shaped the same way a function is: it returns a
+; value with `^ x`, and when `x` is 2 or less it reaches its end, which
+; returns none. Reported once, at the script's first statement, and with
+; no note, since no call made it.
+$ x = 1 + 2
+? x > 2 {
+  ^ x
+}

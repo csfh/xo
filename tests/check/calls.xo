@@ -1,0 +1,13 @@
+; Calls: arity must match, and only function values can be called.
+$ add = (a, b) {
+  ^ a + b
+}
+$ n = 1
+$ x = add(1)
+$ y = add(1, 2, 3)
+$ z = n(1)
+$ w = add(1, 2)
+$ h = add
+$ v = h(3, 4)
+$ u = add(1, 2.5)
+$ t = nothing()
