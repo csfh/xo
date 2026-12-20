@@ -4,13 +4,13 @@
  *
  * Overview
  * --------
- * llvmgen_emit() lowers the result of check_file() directly to an LLVM IR
- * module without mutating ast_t or check_t. It runs only when the check
- * succeeded with no diagnostics and no allocation failure.
+ * llvmgen_emit() lowers a verified `ir_module_t` (from `ir_lower()` and
+ * `ir_verify()`) mechanically to an LLVM IR module without walking the AST or
+ * mutating `ast_t` or `check_t`. It runs only when `ir->ok && !ir->oom`.
  *
- * Each fn_instance_t in check->instances becomes one LLVM function named
- * `xo.<id>`, with `<main>` as `xo.0`. Calls target the specialized instance
- * returned by check_call_target(); no runtime dispatch or boxing is used.
+ * Each `ir_fn_t` in `ir->fns` becomes one LLVM function named `xo.<id>`,
+ * with `<main>` as `xo.0`. Calls target the specialized function id directly;
+ * lexical scope markers (`IR_SCOPE_ENTER` / `IR_SCOPE_EXIT`) emit no LLVM IR.
  *
  * Type mapping
  * ------------
@@ -54,7 +54,7 @@
 #include <llvm-c/Core.h>
 
 #include "base/arena.h"
-#include "types/check.h"
+#include "ir/ir.h"
 
 /* Arena-owned field descriptor for shape result printing (decoupled from check_t). */
 typedef struct llvmgen_shape_field_t {
@@ -107,11 +107,11 @@ typedef struct llvmgen_result_t {
 } llvmgen_result_t;
 
 /*
- * Generates and verifies an LLVM IR module for `check`.
+ * Generates and verifies an LLVM IR module for a verified `ir_module_t`.
  *
  * Parameters:
  *   arena       - Arena for temporary tables and error messages.
- *   check       - Result of check_file(); must have !oom && !has_errors.
+ *   ir          - Verified result of ir_lower(); must have `ok && !oom`.
  *   module_name - Name passed to LLVMModuleCreateWithNameInContext()
  *                 (defaults to "xo" when NULL).
  *
@@ -119,7 +119,7 @@ typedef struct llvmgen_result_t {
  *   A llvmgen_result_t. On success `mod` has passed LLVMVerifyModule() and
  *   is unoptimized, suitable for `xo emit-ir` or llvmgen_optimize().
  */
-[[nodiscard]] llvmgen_result_t llvmgen_emit(arena_t *arena, const check_t *check,
+[[nodiscard]] llvmgen_result_t llvmgen_emit(arena_t *arena, const ir_module_t *ir,
                                             const char *module_name);
 
 /*

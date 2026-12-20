@@ -362,6 +362,9 @@ typedef struct resolve_t {
     /* Per node. Member index inside the owning shape for shape bind items; else UINT32_MAX. */
     uint32_t *member_of;
 
+    /* Per node. Lexical scope id for AST_BLOCK and file node 0; else UINT32_MAX. */
+    uint32_t *scope_of;
+
     /* Per node. RESOLVE_F_* bits. */
     uint8_t *flags;
 

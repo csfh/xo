@@ -436,6 +436,9 @@ static scope_t *push_scope(resolver_t *r, node_id_t block, bool file) {
     scope->block = block;
     scope->id = r->out->nscopes++;
     scope->file = file;
+    if (block != NODE_NONE && block < r->ast->nodes.len) {
+        r->out->scope_of[block] = scope->id;
+    }
     r->scope = scope;
     return scope;
 }
@@ -2197,12 +2200,13 @@ resolve_t resolve_file(arena_t *arena, const ast_t *ast, diag_array_t *diags) {
     out.fn_index = alloc_filled(arena, n, sizeof *out.fn_index, 0xFF);
     out.shape_of = alloc_filled(arena, n, sizeof *out.shape_of, 0xFF);
     out.member_of = alloc_filled(arena, n, sizeof *out.member_of, 0xFF);
+    out.scope_of = alloc_filled(arena, n, sizeof *out.scope_of, 0xFF);
     out.flags = alloc_filled(arena, n, sizeof *out.flags, 0);
     uint8_t *predeclared = alloc_filled(arena, n, 1, 0);
     uint8_t *reach = alloc_filled(arena, n, 1, 0);
     if (out.symbol_of == nullptr || out.fn_index == nullptr || out.shape_of == nullptr ||
-        out.member_of == nullptr || out.flags == nullptr || predeclared == nullptr ||
-        reach == nullptr) {
+        out.member_of == nullptr || out.scope_of == nullptr || out.flags == nullptr ||
+        predeclared == nullptr || reach == nullptr) {
         out.oom = true;
         return out;
     }

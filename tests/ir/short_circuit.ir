@@ -1,0 +1,64 @@
+fn 0 <main>() -> bool
+  slot 0 scope 0 fn#4 $ f
+  slot 1 scope 0 fn#15 $ g
+  slot 2 scope 0 bool ~
+  block 0 (entry):
+    scope.enter 0
+    %0 = const.bool |
+    %1 = const.bool _
+    %2 = call fn 1(%0, %1)
+    cond_br %2, block 1, block 2
+  block 1 (or.short):
+    %3 = const.bool |
+    store slot 2, %3
+    br block 3
+  block 2 (or.rhs):
+    %4 = const.bool _
+    %5 = const.bool |
+    %6 = call fn 2(%4, %5)
+    store slot 2, %6
+    br block 3
+  block 3 (or.end):
+    %7 = load bool slot 2
+    scope.exit 0
+    ret %7
+fn 1 f(bool, bool) -> bool
+  slot 0 scope 1 bool param a
+  slot 1 scope 1 bool param b
+  slot 2 scope 1 bool ~
+  block 0 (entry):
+    scope.enter 1
+    %0 = load bool slot 0
+    cond_br %0, block 2, block 1
+  block 1 (and.short):
+    %1 = const.bool _
+    store slot 2, %1
+    br block 3
+  block 2 (and.rhs):
+    %2 = load bool slot 1
+    store slot 2, %2
+    br block 3
+  block 3 (and.end):
+    %3 = load bool slot 2
+    scope.exit 1
+    ret %3
+fn 2 g(bool, bool) -> bool
+  slot 0 scope 2 bool param a
+  slot 1 scope 2 bool param b
+  slot 2 scope 2 bool ~
+  block 0 (entry):
+    scope.enter 2
+    %0 = load bool slot 0
+    cond_br %0, block 1, block 2
+  block 1 (or.short):
+    %1 = const.bool |
+    store slot 2, %1
+    br block 3
+  block 2 (or.rhs):
+    %2 = load bool slot 1
+    store slot 2, %2
+    br block 3
+  block 3 (or.end):
+    %3 = load bool slot 2
+    scope.exit 2
+    ret %3

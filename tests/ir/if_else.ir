@@ -1,0 +1,39 @@
+fn 0 <main>() -> i64
+  slot 0 scope 0 fn#4 $ classify
+  block 0 (entry):
+    scope.enter 0
+    %0 = const.int i64 5
+    %1 = call fn 1(%0)
+    scope.exit 0
+    ret %1
+fn 1 classify(i64) -> i64
+  slot 0 scope 1 i64 param n
+  block 0 (entry):
+    scope.enter 1
+    %0 = load i64 slot 0
+    %1 = const.int i64 0
+    %2 = binop < i64 %0, %1
+    cond_br %2, block 1, block 2
+  block 1 (if.then):
+    scope.enter 2
+    %3 = const.int i64 -1
+    scope.exit 2
+    scope.exit 1
+    ret %3
+  block 2 (if.next):
+    %4 = load i64 slot 0
+    %5 = const.int i64 0
+    %6 = binop == i64 %4, %5
+    cond_br %6, block 3, block 4
+  block 3 (if.then):
+    scope.enter 3
+    %7 = const.int i64 0
+    scope.exit 3
+    scope.exit 1
+    ret %7
+  block 4 (if.next):
+    scope.enter 4
+    %8 = const.int i64 1
+    scope.exit 4
+    scope.exit 1
+    ret %8

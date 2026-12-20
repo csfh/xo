@@ -1,0 +1,29 @@
+fn 0 <main>() -> i64
+  slot 0 scope 0 fn#4 $ pick
+  block 0 (entry):
+    scope.enter 0
+    %0 = const.bool _
+    %1 = call fn 1(%0)
+    scope.exit 0
+    ret %1
+fn 1 pick(bool) -> i64
+  slot 0 scope 1 bool param b
+  slot 1 scope 1 bool ~
+  block 0 (entry):
+    scope.enter 1
+    %0 = load bool slot 0
+    store slot 1, %0
+    %1 = load bool slot 1
+    cond_br %1, block 1, block 2
+  block 1 (match.arm):
+    scope.enter 2
+    %2 = const.int i64 1
+    scope.exit 2
+    scope.exit 1
+    ret %2
+  block 2 (match.next):
+    scope.enter 3
+    %3 = const.int i64 2
+    scope.exit 3
+    scope.exit 1
+    ret %3

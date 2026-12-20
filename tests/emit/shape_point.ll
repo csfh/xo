@@ -33,18 +33,18 @@ entry:
   store %xo.shape.0 %0, ptr %slot.0, align 4
   store i64 %1, ptr %slot.1, align 4
   store i64 %2, ptr %slot.2, align 4
-  %fgep = getelementptr inbounds nuw %xo.shape.0, ptr %slot.0, i32 0, i32 0
   %self = load %xo.shape.0, ptr %slot.0, align 4
   %rfld = extractvalue %xo.shape.0 %self, 0
   %load = load i64, ptr %slot.1, align 4
   %add = add i64 %rfld, %load
+  %fgep = getelementptr inbounds nuw %xo.shape.0, ptr %slot.0, i32 0, i32 0
   store i64 %add, ptr %fgep, align 4
-  %fgep1 = getelementptr inbounds nuw %xo.shape.0, ptr %slot.0, i32 0, i32 1
-  %self2 = load %xo.shape.0, ptr %slot.0, align 4
-  %rfld3 = extractvalue %xo.shape.0 %self2, 1
-  %load4 = load i64, ptr %slot.2, align 4
-  %add5 = add i64 %rfld3, %load4
-  store i64 %add5, ptr %fgep1, align 4
+  %self1 = load %xo.shape.0, ptr %slot.0, align 4
+  %rfld2 = extractvalue %xo.shape.0 %self1, 1
+  %load3 = load i64, ptr %slot.2, align 4
+  %add4 = add i64 %rfld2, %load3
+  %fgep5 = getelementptr inbounds nuw %xo.shape.0, ptr %slot.0, i32 0, i32 1
+  store i64 %add4, ptr %fgep5, align 4
   %self6 = load %xo.shape.0, ptr %slot.0, align 4
   ret %xo.shape.0 %self6
 }

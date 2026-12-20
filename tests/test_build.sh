@@ -120,7 +120,9 @@ for name in \
     str_match \
     str_shapes \
     str_return \
-    print_builtin; do
+    print_builtin \
+    print_and_return \
+    print_and_return_bool; do
     build_and_compare "$name" "tests/run/${name}.xo" "tests/run/${name}.stdout"
 done
 

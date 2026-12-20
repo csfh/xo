@@ -1,0 +1,95 @@
+fn 0 <main>() -> i64
+  slot 0 scope 0 fn#4 $ id
+  slot 1 scope 0 fn#12 $ fib
+  slot 2 scope 0 i64 $ a
+  slot 3 scope 0 f64 $ b
+  slot 4 scope 0 bool $ c
+  slot 5 scope 0 bool ~
+  block 0 (entry):
+    scope.enter 0
+    %0 = const.int i64 6
+    %1 = call fn 1(%0)
+    %2 = call fn 2(%1)
+    store slot 2, %2
+    %3 = const.float f64 2.5
+    %4 = call fn 3(%3)
+    store slot 3, %4
+    %5 = const.bool |
+    %6 = call fn 4(%5)
+    store slot 4, %6
+    %7 = load bool slot 4
+    cond_br %7, block 3, block 2
+  block 1 (if.end):
+    %14 = const.int i64 0
+    scope.exit 0
+    ret %14
+  block 2 (and.short):
+    %8 = const.bool _
+    store slot 5, %8
+    br block 4
+  block 3 (and.rhs):
+    %9 = load f64 slot 3
+    %10 = const.float f64 1
+    %11 = binop > f64 %9, %10
+    store slot 5, %11
+    br block 4
+  block 4 (and.end):
+    %12 = load bool slot 5
+    cond_br %12, block 5, block 6
+  block 5 (if.then):
+    scope.enter 4
+    %13 = load i64 slot 2
+    scope.exit 4
+    scope.exit 0
+    ret %13
+  block 6 (if.next):
+    br block 1
+fn 1 fib(i64) -> i64
+  slot 0 scope 2 i64 param n
+  block 0 (entry):
+    scope.enter 2
+    %0 = load i64 slot 0
+    %1 = const.int i64 2
+    %2 = binop < i64 %0, %1
+    cond_br %2, block 2, block 3
+  block 1 (if.end):
+    %4 = load i64 slot 0
+    %5 = const.int i64 1
+    %6 = binop - i64 %4, %5
+    %7 = call fn 1(%6)
+    %8 = load i64 slot 0
+    %9 = const.int i64 2
+    %10 = binop - i64 %8, %9
+    %11 = call fn 1(%10)
+    %12 = binop + i64 %7, %11
+    scope.exit 2
+    ret %12
+  block 2 (if.then):
+    scope.enter 3
+    %3 = load i64 slot 0
+    scope.exit 3
+    scope.exit 2
+    ret %3
+  block 3 (if.next):
+    br block 1
+fn 2 id(i64) -> i64
+  slot 0 scope 1 i64 param x
+  block 0 (entry):
+    scope.enter 1
+    %0 = load i64 slot 0
+    scope.exit 1
+    ret %0
+fn 3 id(f64) -> f64
+  slot 0 scope 1 f64 param x
+  block 0 (entry):
+    scope.enter 1
+    %0 = load f64 slot 0
+    scope.exit 1
+    ret %0
+fn 4 id(bool) -> bool
+  slot 0 scope 1 bool param x
+  block 0 (entry):
+    scope.enter 1
+    %0 = load bool slot 0
+    scope.exit 1
+    ret %0

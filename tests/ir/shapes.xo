@@ -1,0 +1,21 @@
+% inner {
+  ~ v = 0
+}
+% point {
+  ~ x
+  ~ y = 10
+  ~ i
+}
+@ point {
+  $ shift = (dx, dy) {
+    ~ .x = .x + dx
+    ~ .y = .y + dy
+    ~ .i.v = .i.v + dx
+  }
+  $ get_x = () {
+    ^ .x
+  }
+}
+~ p = point{ x: 1, i: inner{} }
+~ p = p.shift(2, 3)
+^ p.get_x() + p.y + p.i.v

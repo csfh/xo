@@ -57,12 +57,15 @@ check_case "version"       0 '^xo 0\.1\.0 \(LLVM [0-9]+\.[0-9]+\.[0-9]+\)$' '' v
 check_case "run_missing"   1 '' "xo run: cannot open 'tests/run/no-such-file.xo'" run tests/run/no-such-file.xo
 check_case "emit_missing"  1 '' "xo emit-ir: cannot open 'tests/emit/no-such-file.xo'" emit-ir tests/emit/no-such-file.xo
 check_case "build_missing" 1 '' "xo build: cannot open 'tests/run/no-such-file.xo'" build tests/run/no-such-file.xo
+check_case "ir_missing"    1 '' "xo ir: cannot open 'tests/ir/no-such-file.xo'" ir tests/ir/no-such-file.xo
 check_case "help"          0 'usage: xo <command> \[args\]' '' help
 check_case "help_lists"    0 '  help[[:space:]]+show this help message' '' help
 check_case "flag_h"        0 'usage: xo <command> \[args\]' '' -h
 check_case "flag_help"     0 'usage: xo <command> \[args\]' '' --help
 check_case "no_args"       2 '' 'usage: xo <command> \[args\]'
 check_case "run_no_file"   2 '' 'xo run: expected exactly one <file>' run
+check_case "ir_no_file"    2 '' 'xo ir: expected exactly one <file>' ir
+check_case "ir_two_files"  2 '' 'xo ir: expected exactly one <file>' ir a b
 check_case "build_no_file" 2 '' 'xo build: expected exactly one <file>' build
 check_case "build_bad_opt" 2 '' "xo build: unknown option '-x'" build -x examples/fib.xo
 check_case "run_two_files" 2 '' 'xo run: expected exactly one <file>' run a b
@@ -74,6 +77,7 @@ check_case "lex_dir"       1 '' "xo lex: cannot read 'tests/lex'" lex tests/lex
 check_case "parse_dir"     1 '' "xo parse: cannot read 'tests/parse'" parse tests/parse
 check_case "check_dir"     1 '' "xo check: cannot read 'tests/check'" check tests/check
 check_case "help_check"    0 '  check <file>[[:space:]]+infer types' '' help
+check_case "help_ir"       0 '  ir <file>[[:space:]]+print verified typed xo IR' '' help
 check_case "help_emit_ir"  0 '  emit-ir <file>[[:space:]]+print verified LLVM IR' '' help
 check_case "emit_no_file"  2 '' 'xo emit-ir: expected exactly one <file>' emit-ir
 check_case "emit_two"      2 '' 'xo emit-ir: expected exactly one <file>' emit-ir a b

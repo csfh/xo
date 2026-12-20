@@ -1,0 +1,65 @@
+fn 0 <main>() -> i64
+  slot 0 scope 0 i64 ~ i
+  slot 1 scope 0 i64 ~ acc
+  block 0 (entry):
+    scope.enter 0
+    %0 = const.int i64 0
+    store slot 0, %0
+    %1 = const.int i64 0
+    store slot 1, %1
+    br block 1
+  block 1 (loop.cond):
+    %2 = load i64 slot 0
+    %3 = const.int i64 5
+    %4 = binop < i64 %2, %3
+    cond_br %4, block 2, block 3
+  block 2 (loop.body):
+    scope.enter 1
+    %5 = load i64 slot 0
+    %6 = const.int i64 1
+    %7 = binop + i64 %5, %6
+    store slot 0, %7
+    %8 = load i64 slot 0
+    %9 = const.int i64 2
+    %10 = binop == i64 %8, %9
+    cond_br %10, block 5, block 6
+  block 3 (loop.end):
+    br block 7
+  block 4 (if.end):
+    %11 = load i64 slot 1
+    %12 = load i64 slot 0
+    %13 = binop + i64 %11, %12
+    store slot 1, %13
+    scope.exit 1
+    br block 1
+  block 5 (if.then):
+    scope.enter 2
+    scope.exit 2
+    scope.exit 1
+    br block 1
+  block 6 (if.next):
+    br block 4
+  block 7 (loop.body):
+    scope.enter 3
+    %14 = load i64 slot 1
+    %15 = const.int i64 10
+    %16 = binop > i64 %14, %15
+    cond_br %16, block 10, block 11
+  block 8 (loop.end):
+    %20 = load i64 slot 1
+    scope.exit 0
+    ret %20
+  block 9 (if.end):
+    %17 = load i64 slot 1
+    %18 = const.int i64 1
+    %19 = binop + i64 %17, %18
+    store slot 1, %19
+    scope.exit 3
+    br block 7
+  block 10 (if.then):
+    scope.enter 4
+    scope.exit 4
+    scope.exit 3
+    br block 8
+  block 11 (if.next):
+    br block 9

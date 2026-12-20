@@ -1,0 +1,29 @@
+fn 0 <main>() -> i32
+  slot 0 scope 0 i8 $ a
+  slot 1 scope 0 i64 $ b
+  slot 2 scope 0 ui16 $ c
+  slot 3 scope 0 f64 $ d
+  slot 4 scope 0 f32 $ e
+  slot 5 scope 0 i32 $ f
+  block 0 (entry):
+    scope.enter 0
+    %0 = const.int i8 -5
+    store slot 0, %0
+    %1 = load i8 slot 0
+    %2 = cast i8 -> i64 %1
+    store slot 1, %2
+    %3 = load i64 slot 1
+    %4 = cast i64 -> ui16 %3
+    store slot 2, %4
+    %5 = load ui16 slot 2
+    %6 = cast ui16 -> f64 %5
+    store slot 3, %6
+    %7 = load f64 slot 3
+    %8 = cast f64 -> f32 %7
+    store slot 4, %8
+    %9 = load f32 slot 4
+    %10 = cast f32 -> i32 %9
+    store slot 5, %10
+    %11 = load i32 slot 5
+    scope.exit 0
+    ret %11

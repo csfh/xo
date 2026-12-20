@@ -8,6 +8,8 @@
 
 #include "base/arena.h"
 #include "base/str.h"
+#include "ir/ir.h"
+#include "ir/lower.h"
 #include "llvmgen/llvmgen.h"
 #include "syntax/lexer.h"
 #include "syntax/parser.h"
@@ -41,7 +43,9 @@ static void test_llvmgen_rejects_errors(void) {
     check_t check = check_file(arena, &ast, &diags);
     CHECK(check.has_errors);
 
-    llvmgen_result_t gen = llvmgen_emit(arena, &check, "bad.xo");
+    ir_module_t ir = ir_lower(arena, &check);
+    CHECK(!ir.ok);
+    llvmgen_result_t gen = llvmgen_emit(arena, &ir, "bad.xo");
     CHECK(!gen.ok);
     CHECK(gen.mod == NULL);
     CHECK(gen.ctx == NULL);

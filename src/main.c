@@ -4,6 +4,7 @@
  *   xo run <file>              compile and run a program via ORC LLJIT
  *   xo emit-ir <file>          compile a program and print its verified LLVM IR
  *   xo build <file> [-o <out>] compile a program to a native executable
+ *   xo ir <file>               lower, verify, and dump typed xo IR
  *   xo lex <file>              print the tokens of a source file
  *   xo parse <file>            print the syntax tree of a source file
  *   xo check <file>            resolve names and infer types, and print the instances
@@ -22,6 +23,8 @@
 
 #include "base/arena.h"
 #include "base/str.h"
+#include "ir/ir.h"
+#include "ir/lower.h"
 #include "llvmgen/llvmgen.h"
 #include "syntax/lexer.h"
 #include "syntax/parser.h"
@@ -39,6 +42,7 @@ static void print_usage(FILE *out) {
           "  run <file>              compile and run a program\n"
           "  emit-ir <file>          print verified LLVM IR for a program\n"
           "  build <file> [-o <out>] compile a program to a native executable\n"
+          "  ir <file>               print verified typed xo IR for a program\n"
           "  lex <file>              print tokens for a source file\n"
           "  parse <file>            print the syntax tree of a source file\n"
           "  check <file>            infer types and print each function instance\n"
@@ -508,13 +512,14 @@ static int cmd_check(int argc, char **argv) {
 }
 
 /*
- * Shared compile pipeline through `check_file()` and `llvmgen_emit()`.
+ * Shared compile pipeline through `check_file()`, `ir_lower()`, and
+ * `ir_verify()`.
  *
- * Returns 0 on success with `*out_gen` populated. On read failure, OOM,
- * diagnostics, or LLVM error prints to stderr and returns 1.
+ * Returns 0 on success with `*out_ir` populated. On read failure, OOM,
+ * diagnostics, or IR verification failure prints to stderr and returns 1.
  */
-static int compile_to_llvm(arena_t *arena, const char *command, const char *path,
-                           llvmgen_result_t *out_gen) {
+static int compile_to_ir(arena_t *arena, const char *command, const char *path,
+                         ir_module_t *out_ir) {
     str_t src = {0};
     if (read_source(arena, command, path, &src) != 0) {
         return 1;
@@ -549,7 +554,45 @@ static int compile_to_llvm(arena_t *arena, const char *command, const char *path
         return 1;
     }
 
-    *out_gen = llvmgen_emit(arena, &check, path);
+    *out_ir = ir_lower(arena, &check);
+    if (!out_ir->ok) {
+        if (out_ir->oom) {
+            fprintf(stderr, "xo %s: out of memory\n", command);
+        } else {
+            fprintf(stderr, "xo %s: %s\n", command,
+                    out_ir->error != nullptr ? out_ir->error : "IR lowering error");
+        }
+        return 1;
+    }
+
+    diag_array_t ir_diags = {};
+    if (!ir_verify(out_ir, &ir_diags)) {
+        for (size_t i = 0; i < ir_diags.len; i++) {
+            fprintf(stderr, "%s: %s\n", path, ir_diags.items[i].message);
+        }
+        if (ir_diags.len == 0) {
+            fprintf(stderr, "xo %s: IR verification failed\n", command);
+        }
+        return 1;
+    }
+    return 0;
+}
+
+/*
+ * Shared compile pipeline through `ir_verify()` and `llvmgen_emit()`.
+ *
+ * Returns 0 on success with `*out_gen` populated. On read failure, OOM,
+ * diagnostics, IR verification failure, or LLVM error prints to stderr and
+ * returns 1.
+ */
+static int compile_to_llvm(arena_t *arena, const char *command, const char *path,
+                           llvmgen_result_t *out_gen) {
+    ir_module_t ir = {0};
+    if (compile_to_ir(arena, command, path, &ir) != 0) {
+        return 1;
+    }
+
+    *out_gen = llvmgen_emit(arena, &ir, path);
     if (!out_gen->ok) {
         if (out_gen->oom) {
             fprintf(stderr, "xo %s: out of memory\n", command);
@@ -560,6 +603,40 @@ static int compile_to_llvm(arena_t *arena, const char *command, const char *path
         return 1;
     }
     return 0;
+}
+
+/*
+ * Lowers, verifies, and dumps typed xo IR for one source file.
+ *
+ * Exit codes: 0 clean, 1 on read/OOM/check/verify error, 2 on bad args.
+ */
+static int cmd_ir(int argc, char **argv) {
+    if (argc != 1) {
+        fprintf(stderr, "xo ir: expected exactly one <file>\n\n");
+        print_usage(stderr);
+        return 2;
+    }
+
+    arena_t *arena = arena_create(64 * 1024);
+    if (arena == NULL) {
+        fprintf(stderr, "xo ir: out of memory\n");
+        return 1;
+    }
+
+    ir_module_t ir = {0};
+    if (compile_to_ir(arena, "ir", argv[0], &ir) != 0) {
+        arena_destroy(arena);
+        return 1;
+    }
+
+    int status = 0;
+    if (!ir_print(&ir, stdout)) {
+        fflush(stdout);
+        fprintf(stderr, "xo ir: failed to write output\n");
+        status = 1;
+    }
+    arena_destroy(arena);
+    return status;
 }
 
 /*
@@ -738,6 +815,9 @@ int main(int argc, char **argv) {
     }
     if (strcmp(command, "build") == 0) {
         return cmd_build(rest_argc, rest_argv);
+    }
+    if (strcmp(command, "ir") == 0) {
+        return cmd_ir(rest_argc, rest_argv);
     }
     if (strcmp(command, "lex") == 0) {
         return cmd_lex(rest_argc, rest_argv);

@@ -9,8 +9,8 @@ is in [`NORTHSTAR.md`](NORTHSTAR.md#grammar).
 The compiler is written in clean-room C23 with arena allocation and LLVM-C as
 the backend. The base library, lexer, parser, checker (`xo check`: name
 resolution and per-specialization type inference into side tables keyed by AST
-node id), and v0 LLVM code generator/ORC LLJIT runner (`xo run`, `xo emit-ir`)
-are in place.
+node id), typed CFG IR (`xo ir`), and LLVM code generator/ORC LLJIT runner
+(`xo run`, `xo emit-ir`, `xo build`) are in place.
 
 ## Architecture
 
@@ -21,13 +21,12 @@ are in place.
 - **Single LLVM-C backend:** powers both `xo run` (in-process ORC LLJIT) and
   `xo build` (ahead-of-time object emission linked with `cc`/`lld`).
 - **Pipeline:**
-  - **v0:** `lex` → `parse` → `check` → `llvmgen` straight to LLVM-C so
-    [`examples/fib.xo`](examples/fib.xo) runs end-to-end.
-  - **Later:** add a typed CFG (`src/ir/`) between `check` and `llvmgen` once
-    strings and lists arrive, enabling per-scope arena region inference (with
-    refcount fallback for escapes), BLAKE3 content-addressed caching keyed by
-    `(content hash, argument types)`, and Erlang-style live hot swap through a
-    function-pointer table.
+  - **Current:** `lex` → `parse` → `check` → `ir` → `llvmgen` straight to LLVM-C
+    (typed non-SSA CFG with lexical scope markers, ready for region inference).
+  - **Later:** per-scope arena region inference (with refcount fallback for
+    escapes), BLAKE3 content-addressed caching keyed by `(content hash,
+    argument types)`, and Erlang-style live hot swap through a function-pointer
+    table.
 
 ## Usage
 
@@ -35,13 +34,21 @@ are in place.
 xo run <file>              # compile and run a program via ORC LLJIT
 xo emit-ir <file>          # print verified LLVM IR for a program
 xo build <file> [-o <out>] # compile a program to a native executable
+xo ir <file>               # lower, verify, and dump typed xo IR
 xo lex <file>              # print tokens for a source file
 xo parse <file>            # print the syntax tree of a source file
 xo check <file>            # resolve names, infer types, and print each function instance
 xo version                 # print the xo and LLVM versions
 ```
 
-`xo run` runs the full v0 pipeline (`lex` -> `parse` -> `check` -> `llvmgen`
+`xo ir` runs `lex` -> `parse` -> `check` -> `ir_lower` -> `ir_verify` and
+prints a deterministic text dump of the typed CFG (deduplicated string pool
+entries with unambiguous `\xHH` escapes including NUL, function headers, typed
+frame slots with owning `scope` ids, basic blocks with `scope.enter` /
+`scope.exit` markers, block-local `%val` instructions, and terminators; the
+format is documented in `src/ir/ir.h`).
+
+`xo run` runs the full pipeline (`lex` -> `parse` -> `check` -> `ir` -> `llvmgen`
 -> `LLVMVerifyModule` -> `default<O2>` -> ORC LLJIT) and
 prints the script's result (nothing for `unit`, `|` / `_` for `bool`, decimal
 for integers, round-trip precision for floats, raw bytes for `str`, and
@@ -170,7 +177,7 @@ If `llvm-config` isn't on your `PATH`, point the build at it:
 ```sh
 make          # release build: build/xo and build/runtime/xo_rt.o
 make debug    # -g -O0 with ASan and UBSan: build/debug/xo and build/runtime/xo_rt.o
-make test     # unit tests, CLI smoke tests, and lexer, parser, checker, run/emit-ir, and build golden tests
+make test     # unit tests, CLI smoke tests, and lexer, parser, checker, IR, run/emit-ir, and build golden tests
 make clean    # remove build/
 ```
 
@@ -194,7 +201,7 @@ src/main.c     command-line driver
 src/base/      arena allocator, string slices, growable arrays, hash map
 src/syntax/    lexer and parser
 src/types/     checker: interned types, scopes and symbols, specialization
-src/ir/        intermediate representation (planned)
+src/ir/        typed CFG (xo IR), verifier, deterministic dump, and lowering from check_t
 src/llvmgen/   LLVM-C code generation, verification, optimization, ORC LLJIT, and AOT object emission
 runtime/       standalone C23 runtime (value formatting and string equality linked into AOT executables)
 tests/         unit tests, one program per file

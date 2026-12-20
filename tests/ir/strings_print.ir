@@ -1,0 +1,24 @@
+str 0 "hi"
+str 1 "a\x00b\n"
+fn 0 <main>() -> unit
+  slot 0 scope 0 str $ a
+  slot 1 scope 0 str $ b
+  slot 2 scope 0 str $ c
+  block 0 (entry):
+    scope.enter 0
+    %0 = const.str 0
+    store slot 0, %0
+    %1 = const.str 0
+    store slot 1, %1
+    %2 = const.str 1
+    store slot 2, %2
+    %3 = load str slot 0
+    print str %3
+    %4 = load str slot 1
+    %5 = load str slot 0
+    %6 = binop == str %4, %5
+    print bool %6
+    %7 = load str slot 2
+    print str %7
+    scope.exit 0
+    ret

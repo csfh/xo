@@ -2,7 +2,6 @@
 source_filename = "tests/emit/strings.xo"
 
 @.str.0 = private unnamed_addr constant [2 x i8] c"hi"
-@.str.1 = private unnamed_addr constant [2 x i8] c"hi"
 
 define i1 @xo.0() {
 entry:
@@ -10,7 +9,7 @@ entry:
   %slot.1 = alloca { ptr, i64 }, align 8
   %main.result = alloca i1, align 1
   store { ptr, i64 } { ptr @.str.0, i64 2 }, ptr %slot.0, align 8
-  store { ptr, i64 } { ptr @.str.1, i64 2 }, ptr %slot.1, align 8
+  store { ptr, i64 } { ptr @.str.0, i64 2 }, ptr %slot.1, align 8
   %load = load { ptr, i64 }, ptr %slot.0, align 8
   %load1 = load { ptr, i64 }, ptr %slot.1, align 8
   %aptr = extractvalue { ptr, i64 } %load, 0

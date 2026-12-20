@@ -1,0 +1,6 @@
+$ a = "hi"
+$ b = 'hi'
+$ c = "a\x00b\n"
+print(a)
+print(b == a)
+print(c)
