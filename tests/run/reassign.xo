@@ -1,0 +1,13 @@
+; ~ reassignment and parameter reassignment.
+$ countdown = (n) {
+  ~ acc = 0
+  * n > 0 {
+    ~ acc = acc + n
+    ~ n = n - 1
+  }
+  ^ acc
+}
+
+~ x = 10
+~ x = x + countdown(5)
+^ x

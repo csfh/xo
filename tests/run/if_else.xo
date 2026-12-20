@@ -1,0 +1,30 @@
+; If / else-if / else chains.
+$ classify = (n) {
+  ? n < 0 {
+    ^ -1
+  }
+  : n == 0 {
+    ^ 0
+  }
+  : n < 10 {
+    ^ 1
+  }
+  : {
+    ^ 2
+  }
+}
+
+~ acc = 0
+? classify(-5) == -1 {
+  ~ acc = acc + 1
+}
+? classify(0) == 0 {
+  ~ acc = acc + 2
+}
+? classify(7) == 1 {
+  ~ acc = acc + 4
+}
+? classify(42) == 2 {
+  ~ acc = acc + 8
+}
+^ acc

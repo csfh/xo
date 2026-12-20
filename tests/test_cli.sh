@@ -54,7 +54,8 @@ check_case() {
 }
 
 check_case "version"       0 '^xo 0\.1\.0 \(LLVM [0-9]+\.[0-9]+\.[0-9]+\)$' '' version
-check_case "run_file"      1 '' 'xo run foo: not implemented' run foo
+check_case "run_missing"   1 '' "xo run: cannot open 'tests/run/no-such-file.xo'" run tests/run/no-such-file.xo
+check_case "emit_missing"  1 '' "xo emit-ir: cannot open 'tests/emit/no-such-file.xo'" emit-ir tests/emit/no-such-file.xo
 check_case "build_file"    1 '' 'xo build foo: not implemented' build foo
 check_case "help"          0 'usage: xo <command> \[args\]' '' help
 check_case "help_lists"    0 '  help[[:space:]]+show this help message' '' help
@@ -72,6 +73,11 @@ check_case "lex_dir"       1 '' "xo lex: cannot read 'tests/lex'" lex tests/lex
 check_case "parse_dir"     1 '' "xo parse: cannot read 'tests/parse'" parse tests/parse
 check_case "check_dir"     1 '' "xo check: cannot read 'tests/check'" check tests/check
 check_case "help_check"    0 '  check <file>[[:space:]]+infer types' '' help
+check_case "help_emit_ir"  0 '  emit-ir <file>[[:space:]]+print verified LLVM IR' '' help
+check_case "emit_no_file"  2 '' 'xo emit-ir: expected exactly one <file>' emit-ir
+check_case "emit_two"      2 '' 'xo emit-ir: expected exactly one <file>' emit-ir a b
+check_case "run_dir"       1 '' "xo run: cannot read 'tests/run'" run tests/run
+check_case "emit_dir"      1 '' "xo emit-ir: cannot read 'tests/emit'" emit-ir tests/emit
 
 # A directory opens and seeks like a file but cannot be read. It must be a
 # read error, never a giant allocation reported as "out of memory".

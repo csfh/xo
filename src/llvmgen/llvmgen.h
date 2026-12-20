@@ -1,0 +1,125 @@
+/*
+ * llvmgen/llvmgen.h - LLVM-C code generation, verification, optimization,
+ * and ORC LLJIT execution for checked xo programs (v0).
+ *
+ * Overview
+ * --------
+ * llvmgen_emit() lowers the result of check_file() directly to an LLVM IR
+ * module without mutating ast_t or check_t. It runs only when the check
+ * succeeded with no diagnostics and no allocation failure.
+ *
+ * Each fn_instance_t in check->instances becomes one LLVM function named
+ * `xo.<id>`, with `<main>` as `xo.0`. Calls target the specialized instance
+ * returned by check_call_target(); no runtime dispatch or boxing is used.
+ *
+ * Type mapping
+ * ------------
+ *   i8..i64, ui8..ui64 -> LLVM integer of the matching bit width
+ *   f32, f64           -> LLVM float, double
+ *   bool               -> i1
+ *   unit               -> void
+ *   fn#<node>          -> opaque ptr (placeholder; function-typed parameters
+ *                         are never called indirectly in v0)
+ *
+ * Runtime behavior for partial integer operations
+ * -----------------------------------------------
+ * - Division and remainder by zero (and signed INT_MIN / -1, INT_MIN % -1)
+ *   branch to a trap block calling @llvm.trap().
+ * - Shift counts >= bit width are masked with (bit_width - 1), matching
+ *   two's-complement hardware wrapping shifts without introducing poison.
+ */
+
+#ifndef XO_LLVMGEN_LLVMGEN_H
+#define XO_LLVMGEN_LLVMGEN_H
+
+#include <stdio.h>
+
+#include <llvm-c/Core.h>
+
+#include "base/arena.h"
+#include "types/check.h"
+
+/*
+ * Result of llvmgen_emit().
+ *
+ * On success (`ok == true`), `ctx` and `mod` are owned by the caller until
+ * disposed with llvmgen_dispose() or transferred to ORC LLJIT by
+ * llvmgen_jit_run(). On failure (`ok == false`), `ctx` and `mod` are NULL,
+ * `oom` reports allocation failure, and `error` holds a message in `arena`
+ * when non-NULL.
+ */
+typedef struct llvmgen_result_t {
+    /* LLVM context owning `mod`. NULL after dispose or transfer. */
+    LLVMContextRef ctx;
+
+    /* Verified LLVM module. NULL after dispose or transfer. */
+    LLVMModuleRef mod;
+
+    /* Return type of `<main>` (`xo.0`), used when printing script output. */
+    type_id_t main_return_type;
+
+    /* True when generation and LLVMVerifyModule() both succeeded. */
+    bool ok;
+
+    /* True when a compiler arena allocation failed. */
+    bool oom;
+
+    /* Arena-allocated error message when !ok && !oom, or NULL. */
+    const char *error;
+} llvmgen_result_t;
+
+/*
+ * Generates and verifies an LLVM IR module for `check`.
+ *
+ * Parameters:
+ *   arena       - Arena for temporary tables and error messages.
+ *   check       - Result of check_file(); must have !oom && !has_errors.
+ *   module_name - Name passed to LLVMModuleCreateWithNameInContext()
+ *                 (defaults to "xo" when NULL).
+ *
+ * Returns:
+ *   A llvmgen_result_t. On success `mod` has passed LLVMVerifyModule() and
+ *   is unoptimized, suitable for `xo emit-ir` or llvmgen_optimize().
+ */
+[[nodiscard]] llvmgen_result_t llvmgen_emit(arena_t *arena, const check_t *check,
+                                            const char *module_name);
+
+/*
+ * Runs the optimization pass pipeline ("mem2reg,instcombine,simplifycfg")
+ * on `res->mod` before JIT execution.
+ *
+ * Returns true on success. On failure writes an arena-allocated message to
+ * `res->error` (when `arena` is non-NULL), sets `res->ok = false`, and
+ * returns false.
+ */
+[[nodiscard]] bool llvmgen_optimize(arena_t *arena, llvmgen_result_t *res);
+
+/*
+ * Writes the textual LLVM IR of `res->mod` to `out`.
+ *
+ * Returns true when the complete module was written to `out`.
+ */
+[[nodiscard]] bool llvmgen_print_ir(const llvmgen_result_t *res, FILE *out);
+
+/*
+ * Optimizes `res->mod`, compiles it with ORC LLJIT, looks up `xo.0`, calls
+ * it, and prints the script result to `out` followed by a newline:
+ *   - signed ints as decimal
+ *   - unsigned ints as decimal
+ *   - floats with enough digits to round-trip (FLT_DECIMAL_DIG / DBL_DECIMAL_DIG)
+ *   - bool as `|` (true) or `_` (false)
+ *   - unit (and function values) print nothing
+ *
+ * Ownership of `res->mod` and `res->ctx` is always consumed by this call
+ * (whether it succeeds or fails), and both fields are set to NULL.
+ *
+ * Returns true on success. On failure writes an arena-allocated error
+ * message to `*err` (when non-NULL) and returns false.
+ */
+[[nodiscard]] bool llvmgen_jit_run(arena_t *arena, llvmgen_result_t *res, FILE *out,
+                                   const char **err);
+
+/* Disposes `res->mod` and `res->ctx` if still owned, and nulls both fields. */
+void llvmgen_dispose(llvmgen_result_t *res);
+
+#endif

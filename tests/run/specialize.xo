@@ -1,0 +1,12 @@
+; One function specialized at i64, f64, and bool.
+$ id = (x) {
+  ^ x
+}
+
+$ a = id(42)
+$ b = id(2.5)
+$ c = id(|)
+? c && (a == 42) && (b === 2.5) && (id(7) == 7) {
+  ^ b + 0.5
+}
+^ 0.0

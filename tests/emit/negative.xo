@@ -1,0 +1,2 @@
+; Direct unary minus on untagged integer literal folds into the constant.
+^ -9223372036854775808

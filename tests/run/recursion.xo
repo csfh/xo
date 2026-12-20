@@ -1,0 +1,25 @@
+; Direct recursion and mutual recursion (even/odd).
+$ even = (n) {
+  ? n == 0 {
+    ^ |
+  }
+  ^ odd(n - 1)
+}
+$ odd = (n) {
+  ? n == 0 {
+    ^ _
+  }
+  ^ even(n - 1)
+}
+
+$ fact = (n) {
+  ? n < 2 {
+    ^ 1
+  }
+  ^ n * fact(n - 1)
+}
+
+? even(10) && odd(9) && !even(7) && fact(6) == 720 {
+  ^ 1
+}
+^ 0

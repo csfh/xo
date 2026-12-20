@@ -7,9 +7,10 @@ start with a sigil: `$`, `#`, and `~` bindings/assignments, `?` conditionals,
 is in [`NORTHSTAR.md`](NORTHSTAR.md#grammar).
 
 The compiler is written in clean-room C23 with arena allocation and LLVM-C as
-the backend. The base library, lexer, parser, and checker (`xo check`: name
+the backend. The base library, lexer, parser, checker (`xo check`: name
 resolution and per-specialization type inference into side tables keyed by AST
-node id) are in place.
+node id), and v0 LLVM code generator/ORC LLJIT runner (`xo run`, `xo emit-ir`)
+are in place.
 
 ## Architecture
 
@@ -31,13 +32,23 @@ node id) are in place.
 ## Usage
 
 ```sh
-xo run <file>     # compile and run a program (not implemented yet)
+xo run <file>     # compile and run a program via ORC LLJIT
+xo emit-ir <file> # print verified LLVM IR for a program
 xo build <file>   # compile a program to a native binary (not implemented yet)
 xo lex <file>     # print tokens for a source file
 xo parse <file>   # print the syntax tree of a source file
 xo check <file>   # resolve names, infer types, and print each function instance
 xo version        # print the xo and LLVM versions
 ```
+
+`xo run` runs the full v0 pipeline (`lex` -> `parse` -> `check` -> `llvmgen`
+-> `LLVMVerifyModule` -> `mem2reg,instcombine,simplifycfg` -> ORC LLJIT) and
+prints the script's result (nothing for `unit`, `|` / `_` for `bool`, decimal
+for integers, and round-trip precision for floats). `xo emit-ir` prints the
+verified LLVM IR module before optimization. Both print diagnostics with notes
+exactly as `xo check` does and exit 1 on any error. Integer division and
+remainder trap on zero (and signed `INT_MIN / -1`, `INT_MIN % -1`); shift
+counts are masked to `bit_width - 1`.
 
 `xo check` treats the file's top-level statements as an implicit `<main>`
 function and checks each function when it is first called, once per
@@ -125,7 +136,7 @@ If `llvm-config` isn't on your `PATH`, point the build at it:
 ```sh
 make          # release build: build/xo
 make debug    # -g -O0 with ASan and UBSan: build/debug/xo
-make test     # unit tests, CLI smoke tests, and lexer, parser, and checker golden tests
+make test     # unit tests, CLI smoke tests, and lexer, parser, checker, and run/emit-ir golden tests
 make clean    # remove build/
 ```
 
@@ -150,7 +161,7 @@ src/base/      arena allocator, string slices, growable arrays, hash map
 src/syntax/    lexer and parser
 src/types/     checker: interned types, scopes and symbols, specialization
 src/ir/        intermediate representation (planned)
-src/llvmgen/   LLVM code generation (planned)
+src/llvmgen/   LLVM-C code generation, verification, optimization, and ORC LLJIT
 runtime/       runtime library linked into compiled programs (planned)
 tests/         unit tests, one program per file
 NORTHSTAR.md   design direction and language grammar

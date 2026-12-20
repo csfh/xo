@@ -3,7 +3,8 @@
 #   make         release build: build/xo
 #   make debug   ASan/UBSan build: build/debug/xo
 #   make test    build and run tests/*.c, tests/test_cli.sh, tests/test_lex.sh,
-#                tests/test_parse.sh, and tests/test_check.sh, in parallel
+#                tests/test_parse.sh, tests/test_check.sh, and tests/test_run.sh,
+#                in parallel
 #   make clean   remove build/
 #
 # Release, debug, and test-hooked objects live in separate trees (build/obj,
@@ -131,15 +132,16 @@ $(TEST_BINS): $(BUILD)/debug/tests/%: $(BUILD)/debug/tests/%.o $(TEST_LIB_OBJS) 
 	$(CC) $(CFLAGS) $(LDFLAGS) -o $@ $(filter-out Makefile %/.flags,$^) $(LDLIBS)
 
 # Runs every unit-test binary, the CLI smoke tests, and the lexer, parser,
-# and checker golden tests, all at once (tests/run_suites.sh), then prints
-# each suite's output in this order. Parser and checker goldens use the
+# checker, and run/emit-ir golden tests, all at once (tests/run_suites.sh),
+# then prints each suite's output in this order. Golden tests use the
 # sanitized binary.
 test: $(TEST_BINS) $(BUILD)/debug/xo
 	@./tests/run_suites.sh $(TEST_BINS) \
 		'./tests/test_cli.sh $(BUILD)/debug/xo' \
 		'./tests/test_lex.sh $(BUILD)/debug/xo' \
 		'./tests/test_parse.sh $(BUILD)/debug/xo' \
-		'./tests/test_check.sh $(BUILD)/debug/xo'
+		'./tests/test_check.sh $(BUILD)/debug/xo' \
+		'./tests/test_run.sh $(BUILD)/debug/xo'
 
 clean:
 	rm -rf $(BUILD)

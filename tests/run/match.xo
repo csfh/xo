@@ -1,0 +1,38 @@
+; Match with value arms, multi-value arms, : default, float, and | / _ arms.
+$ kind = (n) {
+  | n {
+    -1 {
+      ^ 10
+    }
+    0, 1 {
+      ^ 20
+    }
+    : {
+      ^ 30
+    }
+  }
+}
+
+$ bool_val = (b) {
+  | b {
+    | {
+      ^ 7
+    }
+    _ {
+      ^ 3
+    }
+  }
+}
+
+$ flt_val = (x) {
+  | x {
+    1.5 {
+      ^ 100
+    }
+    : {
+      ^ 200
+    }
+  }
+}
+
+^ kind(-1) + kind(1) + kind(9) + bool_val(|) + bool_val(_) + flt_val(1.5) + flt_val(2.0)

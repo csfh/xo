@@ -1,0 +1,25 @@
+; # constants used at top level and inside functions and nested functions.
+# BASE = 10
+# NEG = -BASE
+# MASK = <ui8> 0xf0
+# WIDE = <i64> MASK
+# SPAN = (BASE - NEG) * 2
+# FLAG = |
+# FACT = (n) {
+  ? n < 2 {
+    ^ 1
+  }
+  ^ n * FACT(n - 1)
+}
+
+$ add_base = (x) {
+  $ inner = (y) {
+    ^ y + SPAN + WIDE
+  }
+  ^ inner(x) + BASE
+}
+
+? FLAG {
+  ^ add_base(FACT(5))
+}
+^ 0

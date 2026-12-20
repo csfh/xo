@@ -1,12 +1,13 @@
 /*
  * main.c - Command-line driver for the `xo` executable.
  *
- *   xo run <file>    compile and run a program (not implemented yet)
- *   xo build <file>  compile a program to a native binary (not implemented yet)
- *   xo lex <file>    print the tokens of a source file
- *   xo parse <file>  print the syntax tree of a source file
- *   xo check <file>  resolve names and infer types, and print the instances
- *   xo version       print the xo and LLVM versions
+ *   xo run <file>      compile and run a program via ORC LLJIT
+ *   xo emit-ir <file>  compile a program and print its verified LLVM IR
+ *   xo build <file>    compile a program to a native binary (not implemented yet)
+ *   xo lex <file>      print the tokens of a source file
+ *   xo parse <file>    print the syntax tree of a source file
+ *   xo check <file>    resolve names and infer types, and print the instances
+ *   xo version         print the xo and LLVM versions
  */
 
 #include <errno.h>
@@ -19,6 +20,7 @@
 
 #include "base/arena.h"
 #include "base/str.h"
+#include "llvmgen/llvmgen.h"
 #include "syntax/lexer.h"
 #include "syntax/parser.h"
 #include "types/check.h"
@@ -32,13 +34,14 @@ static void print_usage(FILE *out) {
     fputs("usage: xo <command> [args]\n"
           "\n"
           "commands:\n"
-          "  run <file>    compile and run a program\n"
-          "  build <file>  compile a program to a native binary\n"
-          "  lex <file>    print tokens for a source file\n"
-          "  parse <file>  print the syntax tree of a source file\n"
-          "  check <file>  infer types and print each function instance\n"
-          "  version       print the xo and LLVM versions\n"
-          "  help          show this help message\n",
+          "  run <file>      compile and run a program\n"
+          "  emit-ir <file>  print verified LLVM IR for a program\n"
+          "  build <file>    compile a program to a native binary\n"
+          "  lex <file>      print tokens for a source file\n"
+          "  parse <file>    print the syntax tree of a source file\n"
+          "  check <file>    infer types and print each function instance\n"
+          "  version         print the xo and LLVM versions\n"
+          "  help            show this help message\n",
           out);
 }
 
@@ -459,6 +462,102 @@ static int cmd_check(int argc, char **argv) {
     return status;
 }
 
+/*
+ * Shared driver for `xo run <file>` and `xo emit-ir <file>`.
+ *
+ * Lexes, parses, and checks `argv[0]`. If any diagnostic was emitted, prints
+ * diagnostics (with check notes) exactly as `xo check` does and exits 1.
+ * Otherwise generates and verifies the LLVM IR module:
+ *   - `emit-ir` prints the verified module to stdout.
+ *   - `run` optimizes it, executes `xo.0` via ORC LLJIT, and prints the
+ *     script result (nothing for unit).
+ *
+ * Exit codes: 0 on success, 1 on read error, OOM, diagnostics, or LLVM error,
+ * and 2 on wrong arguments.
+ */
+static int cmd_llvm(const char *command, bool run, int argc, char **argv) {
+    if (argc != 1) {
+        fprintf(stderr, "xo %s: expected exactly one <file>\n\n", command);
+        print_usage(stderr);
+        return 2;
+    }
+
+    arena_t *arena = arena_create(64 * 1024);
+    if (arena == NULL) {
+        fprintf(stderr, "xo %s: out of memory\n", command);
+        return 1;
+    }
+
+    str_t src = {0};
+    if (read_source(arena, command, argv[0], &src) != 0) {
+        arena_destroy(arena);
+        return 1;
+    }
+
+    diag_array_t diags = {};
+    token_array_t tokens = lex_file(arena, src, &diags);
+    if (tokens.len == 0) {
+        fprintf(stderr, "xo %s: out of memory\n", command);
+        print_diags(arena, argv[0], &diags, nullptr);
+        arena_destroy(arena);
+        return 1;
+    }
+
+    ast_t ast = parse_tokens(arena, src, &tokens, &diags);
+    if (ast.oom) {
+        fprintf(stderr, "xo %s: out of memory\n", command);
+        print_diags(arena, argv[0], &diags, nullptr);
+        arena_destroy(arena);
+        return 1;
+    }
+
+    check_t check = check_file(arena, &ast, &diags);
+    if (check.oom) {
+        fprintf(stderr, "xo %s: out of memory\n", command);
+        print_diags(arena, argv[0], &diags, nullptr);
+        arena_destroy(arena);
+        return 1;
+    }
+    if (!print_diags(arena, argv[0], &diags, &check.notes)) {
+        fprintf(stderr, "xo %s: out of memory\n", command);
+        arena_destroy(arena);
+        return 1;
+    }
+    if (diags.len > 0 || check.has_errors) {
+        arena_destroy(arena);
+        return 1;
+    }
+
+    llvmgen_result_t gen = llvmgen_emit(arena, &check, argv[0]);
+    if (!gen.ok) {
+        if (gen.oom) {
+            fprintf(stderr, "xo %s: out of memory\n", command);
+        } else {
+            fprintf(stderr, "xo %s: %s\n", command, gen.error != nullptr ? gen.error : "LLVM error");
+        }
+        arena_destroy(arena);
+        return 1;
+    }
+
+    int status = 0;
+    if (run) {
+        const char *err = nullptr;
+        if (!llvmgen_jit_run(arena, &gen, stdout, &err)) {
+            fprintf(stderr, "xo %s: %s\n", command, err != nullptr ? err : "LLVM JIT error");
+            status = 1;
+        }
+    } else {
+        if (!llvmgen_print_ir(&gen, stdout)) {
+            fprintf(stderr, "xo %s: failed to write output\n", command);
+            status = 1;
+        }
+        llvmgen_dispose(&gen);
+    }
+
+    arena_destroy(arena);
+    return status;
+}
+
 int main(int argc, char **argv) {
     if (argc < 2) {
         print_usage(stderr);
@@ -469,7 +568,13 @@ int main(int argc, char **argv) {
     int rest_argc = argc - 2;
     char **rest_argv = argv + 2;
 
-    if (strcmp(command, "run") == 0 || strcmp(command, "build") == 0) {
+    if (strcmp(command, "run") == 0) {
+        return cmd_llvm("run", true, rest_argc, rest_argv);
+    }
+    if (strcmp(command, "emit-ir") == 0) {
+        return cmd_llvm("emit-ir", false, rest_argc, rest_argv);
+    }
+    if (strcmp(command, "build") == 0) {
         return cmd_file_stub(command, rest_argc, rest_argv);
     }
     if (strcmp(command, "lex") == 0) {

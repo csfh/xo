@@ -1,0 +1,19 @@
+; Signed vs unsigned division, remainder, shifts, and comparisons.
+$ sd = (<i8> -7) / 2
+$ sr = (<i8> -7) % 2
+$ ud = (<ui8> 250) / 10
+$ ur = (<ui8> 250) % 7
+$ sar = (<i8> -128) >> 1
+$ slr = (<ui8> 128) >> 1
+$ wrap = (<i64> 1) << 64
+$ uwrap = (<ui8> 1) << 8
+$ scmp = (<i8> -1) < 1
+$ ucmp = (<ui8> 255) > 1
+
+? sd == -3 && sr == -1 && ud == 25 && ur == 5 &&
+  sar == -64 && slr == 64 &&
+  wrap == 1 && uwrap == 1 &&
+  scmp && ucmp {
+  ^ 1
+}
+^ 0

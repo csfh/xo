@@ -1,0 +1,2 @@
+tests/run/check_error.xo:3:5: error: mismatched operand types for '+': i64 and f64 (no implicit conversion)
+tests/run/check_error.xo:5:3: note: in add(i64, f64), called here

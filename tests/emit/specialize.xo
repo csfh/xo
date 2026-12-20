@@ -1,0 +1,9 @@
+; One function specialized at i64, f64, and bool.
+$ id = (x) {
+  ^ x
+}
+
+$ a = id(1)
+$ b = id(2.5)
+$ c = id(|)
+^ a

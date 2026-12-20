@@ -1,0 +1,3 @@
+; Unit script prints nothing.
+$ x = 1 + 2
+^

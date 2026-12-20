@@ -1,0 +1,8 @@
+; Function literal passed as an argument (placeholder representation in v0).
+$ apply = (f, x) {
+  ^ x + 1
+}
+$ id = (n) {
+  ^ n
+}
+^ apply(id, 41)
