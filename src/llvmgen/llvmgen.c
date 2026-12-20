@@ -72,12 +72,19 @@ typedef struct gen_t {
     LLVMValueRef trap_fn;
     LLVMTypeRef trap_ty;
 
+    /* Lazily created host data layout for IR_ALLOC size/align (never mutates mod). */
+    LLVMTargetMachineRef alloc_tm;
+    LLVMTargetDataRef alloc_dl;
+
     /* Current function being emitted. */
     const ir_fn_t *fn;
     LLVMValueRef cur_fn;
     LLVMValueRef *slots;         /* alloca per frame slot (or NULL if unused) */
+    bool *slot_is_ptr;           /* true for slots holding IR_ALLOC pointers */
     LLVMValueRef *vals;          /* LLVMValueRef per ir_val_t in current function */
     LLVMBasicBlockRef *blocks;   /* one LLVM basic block per ir_block_t */
+    array_t(uint32_t) region_ids;
+    array_t(LLVMValueRef) region_allocas;
     LLVMValueRef main_result;    /* `<main>` result alloca when non-unit */
     LLVMBasicBlockRef main_exit;
     bool main_has_return;
@@ -571,6 +578,76 @@ static void emit_print_value(arena_t *arena, LLVMContextRef ctx, LLVMModuleRef m
     }
 }
 
+static constexpr size_t XO_REGION_ABI_SIZE =
+    ((sizeof(xo_region_t) + alignof(max_align_t) - 1) / alignof(max_align_t)) *
+    alignof(max_align_t);
+
+static_assert(XO_REGION_ABI_SIZE >= sizeof(xo_region_t),
+              "opaque LLVM region byte array must cover xo_region_t");
+
+/* Looks up or declares a runtime helper with arbitrary return type. */
+static LLVMValueRef get_rt_fn(LLVMModuleRef mod, LLVMContextRef ctx, const char *name,
+                              LLVMTypeRef ret_ty, LLVMTypeRef *params, unsigned nparams,
+                              LLVMTypeRef *ty_out) {
+    (void)ctx;
+    LLVMValueRef fn = LLVMGetNamedFunction(mod, name);
+    LLVMTypeRef fn_ty = LLVMFunctionType(ret_ty, params, nparams, 0);
+    if (fn == nullptr) {
+        fn = LLVMAddFunction(mod, name, fn_ty);
+    }
+    *ty_out = fn_ty;
+    return fn;
+}
+
+/* Looks up the entry-block `xo_region_t` alloca for scope `scope_id`. */
+static LLVMValueRef find_region_alloca(const gen_t *g, uint32_t scope_id) {
+    for (size_t i = 0; i < g->region_ids.len; i++) {
+        if (g->region_ids.items[i] == scope_id) {
+            return g->region_allocas.items[i];
+        }
+    }
+    return nullptr;
+}
+
+/* Lazily creates a host target data layout for computing IR_ALLOC sizes/alignments. */
+static LLVMTargetDataRef get_alloc_datalayout(gen_t *g) {
+    if (g->alloc_dl != nullptr) {
+        return g->alloc_dl;
+    }
+    LLVMInitializeNativeTarget();
+    char *triple = LLVMGetDefaultTargetTriple();
+    char *cpu = LLVMGetHostCPUName();
+    char *features = LLVMGetHostCPUFeatures();
+    LLVMTargetRef target = nullptr;
+    char *msg = nullptr;
+    if (LLVMGetTargetFromTriple(triple, &target, &msg) != 0) {
+        fail(g, "failed to get target for IR_ALLOC layout '%s': %s", triple,
+             msg != nullptr ? msg : "unknown error");
+        if (msg != nullptr) {
+            LLVMDisposeMessage(msg);
+        }
+        LLVMDisposeMessage(features);
+        LLVMDisposeMessage(cpu);
+        LLVMDisposeMessage(triple);
+        return nullptr;
+    }
+    if (msg != nullptr) {
+        LLVMDisposeMessage(msg);
+    }
+    g->alloc_tm = LLVMCreateTargetMachine(target, triple, cpu, features,
+                                          LLVMCodeGenLevelDefault, LLVMRelocPIC,
+                                          LLVMCodeModelDefault);
+    LLVMDisposeMessage(features);
+    LLVMDisposeMessage(cpu);
+    LLVMDisposeMessage(triple);
+    if (g->alloc_tm == nullptr) {
+        fail(g, "failed to create target machine for IR_ALLOC layout");
+        return nullptr;
+    }
+    g->alloc_dl = LLVMCreateTargetDataLayout(g->alloc_tm);
+    return g->alloc_dl;
+}
+
 /* Declares the LLVM function header for one ir_fn_t. */
 static bool declare_fn(gen_t *g, const ir_fn_t *fn) {
     LLVMTypeRef ret_ty = llvm_type_of(g, fn->return_type);
@@ -640,8 +717,58 @@ static void emit_ir_inst(gen_t *g, const ir_inst_t *in) {
     case IR_CONST_FN:
         out = LLVMConstNull(LLVMPointerTypeInContext(g->ctx, 0));
         break;
-    case IR_LOAD_SLOT: {
+    case IR_ALLOC: {
+        LLVMTypeRef obj_ty = llvm_type_of(g, in->type);
+        LLVMTargetDataRef dl = get_alloc_datalayout(g);
+        if (obj_ty == nullptr || dl == nullptr) {
+            return;
+        }
+        uint64_t size = LLVMABISizeOfType(dl, obj_ty);
+        uint64_t align = LLVMABIAlignmentOfType(dl, obj_ty);
+        if (align == 0) {
+            align = 1;
+        }
+        LLVMTypeRef ptr_ty = LLVMPointerTypeInContext(g->ctx, 0);
+        LLVMTypeRef i64_ty = LLVMInt64TypeInContext(g->ctx);
+        LLVMValueRef sz_val = LLVMConstInt(i64_ty, size, 0);
+        LLVMValueRef al_val = LLVMConstInt(i64_ty, align, 0);
+        if (in->alloc.kind == IR_ALLOC_REGION) {
+            LLVMValueRef reg = find_region_alloca(g, in->alloc.scope_id);
+            if (reg == nullptr) {
+                fail(g, "IR_ALLOC references missing region %" PRIu32, in->alloc.scope_id);
+                return;
+            }
+            LLVMTypeRef params[3] = {ptr_ty, i64_ty, i64_ty};
+            LLVMTypeRef fn_ty = nullptr;
+            LLVMValueRef rfn = get_rt_fn(g->mod, g->ctx, "xo_region_alloc", ptr_ty, params, 3,
+                                         &fn_ty);
+            LLVMValueRef args[3] = {reg, sz_val, al_val};
+            out = LLVMBuildCall2(g->builder, fn_ty, rfn, args, 3, "ralloc");
+        } else {
+            LLVMTypeRef params[3] = {i64_ty, i64_ty, ptr_ty};
+            LLVMTypeRef fn_ty = nullptr;
+            LLVMValueRef rfn = get_rt_fn(g->mod, g->ctx, "xo_rc_alloc", ptr_ty, params, 3,
+                                         &fn_ty);
+            LLVMValueRef args[3] = {sz_val, al_val, LLVMConstNull(ptr_ty)};
+            out = LLVMBuildCall2(g->builder, fn_ty, rfn, args, 3, "rcalloc");
+        }
+        break;
+    }
+    case IR_PTR_LOAD: {
         LLVMTypeRef load_ty = llvm_type_of(g, in->type);
+        if (load_ty == nullptr) {
+            return;
+        }
+        out = LLVMBuildLoad2(g->builder, load_ty, g->vals[in->unop.operand], "hload");
+        break;
+    }
+    case IR_PTR_STORE:
+        LLVMBuildStore(g->builder, g->vals[in->binop.rhs], g->vals[in->binop.lhs]);
+        return;
+    case IR_LOAD_SLOT: {
+        LLVMTypeRef load_ty = (g->slot_is_ptr != nullptr && g->slot_is_ptr[in->slot_op.slot])
+                                  ? LLVMPointerTypeInContext(g->ctx, 0)
+                                  : llvm_type_of(g, in->type);
         if (load_ty == nullptr) {
             return;
         }
@@ -718,8 +845,34 @@ static void emit_ir_inst(gen_t *g, const ir_inst_t *in) {
         return;
     case IR_SCOPE_ENTER:
     case IR_SCOPE_EXIT:
-        /* Scope markers are metadata for future region inference; no LLVM IR. */
+        /* Scope markers are metadata for region inference; no LLVM IR. */
         return;
+    case IR_REGION_ENTER: {
+        LLVMValueRef reg = find_region_alloca(g, in->scope_id);
+        if (reg == nullptr) {
+            fail(g, "IR_REGION_ENTER missing entry alloca for scope %" PRIu32, in->scope_id);
+            return;
+        }
+        LLVMTypeRef ptr_ty = LLVMPointerTypeInContext(g->ctx, 0);
+        LLVMTypeRef fn_ty = nullptr;
+        LLVMValueRef rfn = get_rt_helper(g->mod, g->ctx, "xo_region_init", &ptr_ty, 1, &fn_ty);
+        LLVMValueRef args[1] = {reg};
+        LLVMBuildCall2(g->builder, fn_ty, rfn, args, 1, "");
+        return;
+    }
+    case IR_REGION_EXIT: {
+        LLVMValueRef reg = find_region_alloca(g, in->scope_id);
+        if (reg == nullptr) {
+            fail(g, "IR_REGION_EXIT missing entry alloca for scope %" PRIu32, in->scope_id);
+            return;
+        }
+        LLVMTypeRef ptr_ty = LLVMPointerTypeInContext(g->ctx, 0);
+        LLVMTypeRef fn_ty = nullptr;
+        LLVMValueRef rfn = get_rt_helper(g->mod, g->ctx, "xo_region_destroy", &ptr_ty, 1, &fn_ty);
+        LLVMValueRef args[1] = {reg};
+        LLVMBuildCall2(g->builder, fn_ty, rfn, args, 1, "");
+        return;
+    }
     }
 
     if (in->result != IR_VAL_NONE) {
@@ -738,14 +891,56 @@ static void emit_fn(gen_t *g, const ir_fn_t *fn) {
     g->slots = fn->slots.len > 0
                    ? arena_alloc_zeroed(g->arena, fn->slots.len * sizeof *g->slots)
                    : nullptr;
+    g->slot_is_ptr = fn->slots.len > 0
+                         ? arena_alloc_zeroed(g->arena, fn->slots.len * sizeof *g->slot_is_ptr)
+                         : nullptr;
     g->vals = fn->nvalues > 0
                   ? arena_alloc_zeroed(g->arena, (size_t)fn->nvalues * sizeof *g->vals)
                   : nullptr;
     g->blocks = arena_alloc_zeroed(g->arena, fn->blocks.len * sizeof *g->blocks);
-    if ((fn->slots.len > 0 && g->slots == nullptr) ||
+    g->region_ids.len = 0;
+    g->region_allocas.len = 0;
+    if ((fn->slots.len > 0 && (g->slots == nullptr || g->slot_is_ptr == nullptr)) ||
         (fn->nvalues > 0 && g->vals == nullptr) || g->blocks == nullptr) {
         g->oom = true;
         return;
+    }
+
+    /* Identify slots that directly hold IR_ALLOC pointers (vs stack structs). */
+    bool has_alloc = false;
+    for (size_t i = 0; i < fn->insts.len; i++) {
+        if (fn->insts.items[i].op == IR_ALLOC) {
+            has_alloc = true;
+            break;
+        }
+    }
+    if (has_alloc && fn->slots.len > 0 && fn->nvalues > 0) {
+        bool *val_is_ptr = arena_alloc_zeroed(g->arena, (size_t)fn->nvalues * sizeof *val_is_ptr);
+        if (val_is_ptr == nullptr) {
+            g->oom = true;
+            return;
+        }
+        bool changed = true;
+        while (changed) {
+            changed = false;
+            for (size_t i = 0; i < fn->insts.len; i++) {
+                const ir_inst_t *in = &fn->insts.items[i];
+                if (in->op == IR_ALLOC && in->result < fn->nvalues && !val_is_ptr[in->result]) {
+                    val_is_ptr[in->result] = true;
+                    changed = true;
+                } else if (in->op == IR_STORE_SLOT && in->slot_op.val < fn->nvalues &&
+                           in->slot_op.slot < fn->slots.len && val_is_ptr[in->slot_op.val] &&
+                           !g->slot_is_ptr[in->slot_op.slot]) {
+                    g->slot_is_ptr[in->slot_op.slot] = true;
+                    changed = true;
+                } else if (in->op == IR_LOAD_SLOT && in->result < fn->nvalues &&
+                           in->slot_op.slot < fn->slots.len && g->slot_is_ptr[in->slot_op.slot] &&
+                           !val_is_ptr[in->result]) {
+                    val_is_ptr[in->result] = true;
+                    changed = true;
+                }
+            }
+        }
     }
 
     /* Create one LLVM basic block per IR block up front. */
@@ -763,13 +958,32 @@ static void emit_fn(gen_t *g, const ir_fn_t *fn) {
         if (st == TYPE_NONE || st == TYPE_UNIT || type_is_sentinel(st)) {
             continue;
         }
-        LLVMTypeRef alloca_ty = llvm_type_of(g, st);
+        LLVMTypeRef alloca_ty = g->slot_is_ptr[s] ? LLVMPointerTypeInContext(g->ctx, 0)
+                                                  : llvm_type_of(g, st);
         if (alloca_ty == nullptr) {
             return;
         }
         char slot_name[32];
         snprintf(slot_name, sizeof slot_name, "slot.%zu", s);
         g->slots[s] = LLVMBuildAlloca(g->builder, alloca_ty, slot_name);
+    }
+
+    /* Allocate one entry-block xo_region_t header per region scope in this function. */
+    for (size_t i = 0; i < fn->insts.len; i++) {
+        const ir_inst_t *in = &fn->insts.items[i];
+        if (in->op != IR_REGION_ENTER || find_region_alloca(g, in->scope_id) != nullptr) {
+            continue;
+        }
+        LLVMTypeRef reg_ty = LLVMArrayType2(LLVMInt8TypeInContext(g->ctx), XO_REGION_ABI_SIZE);
+        char rname[32];
+        snprintf(rname, sizeof rname, "region.%" PRIu32, in->scope_id);
+        LLVMValueRef ra = LLVMBuildAlloca(g->builder, reg_ty, rname);
+        LLVMSetAlignment(ra, (unsigned)alignof(max_align_t));
+        if (!array_push(g->arena, &g->region_ids, in->scope_id) ||
+            !array_push(g->arena, &g->region_allocas, ra)) {
+            g->oom = true;
+            return;
+        }
     }
 
     bool is_main = fn->id == 0;
@@ -963,6 +1177,12 @@ llvmgen_result_t llvmgen_emit(arena_t *arena, const ir_module_t *ir, const char 
     }
 
     LLVMDisposeBuilder(builder);
+    if (g.alloc_dl != nullptr) {
+        LLVMDisposeTargetData(g.alloc_dl);
+    }
+    if (g.alloc_tm != nullptr) {
+        LLVMDisposeTargetMachine(g.alloc_tm);
+    }
 
     if (g.oom || g.error != nullptr) {
         LLVMDisposeModule(mod);
@@ -1391,6 +1611,12 @@ bool llvmgen_jit_run(arena_t *arena, llvmgen_result_t *res, FILE *out, const cha
             {"xo_print_bool", (void (*)(void))(uintptr_t)&xo_print_bool},
             {"xo_print_bytes", (void (*)(void))(uintptr_t)&xo_print_bytes},
             {"xo_str_eq", (void (*)(void))(uintptr_t)&xo_str_eq},
+            {"xo_region_init", (void (*)(void))(uintptr_t)&xo_region_init},
+            {"xo_region_alloc", (void (*)(void))(uintptr_t)&xo_region_alloc},
+            {"xo_region_destroy", (void (*)(void))(uintptr_t)&xo_region_destroy},
+            {"xo_rc_alloc", (void (*)(void))(uintptr_t)&xo_rc_alloc},
+            {"xo_rc_retain", (void (*)(void))(uintptr_t)&xo_rc_retain},
+            {"xo_rc_release", (void (*)(void))(uintptr_t)&xo_rc_release},
         };
         constexpr size_t nrt = sizeof rt_syms / sizeof rt_syms[0];
         LLVMOrcCSymbolMapPair pairs[nrt];

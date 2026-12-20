@@ -223,6 +223,8 @@ static ir_slot_id_t alloc_temp_slot(lower_t *l, type_id_t ty) {
         .scope_id = cur_scope,
         .kind = BIND_TILDE,
         .is_receiver = false,
+        .alloc_kind = IR_ALLOC_NONE,
+        .alloc_scope = UINT32_MAX,
     };
     if (!array_push(l->arena, &l->fn->slots, slot)) {
         l->oom = true;
@@ -1603,6 +1605,8 @@ static void lower_fn(lower_t *l, const fn_instance_t *inst, ir_fn_t *fn) {
                 .type = inst->slot_types[s],
                 .scope_id = UINT32_MAX,
                 .kind = BIND_DOLLAR,
+                .alloc_kind = IR_ALLOC_NONE,
+                .alloc_scope = UINT32_MAX,
             };
             (void)array_push(l->arena, &fn->slots, sl);
         }

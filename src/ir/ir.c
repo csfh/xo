@@ -114,9 +114,47 @@ static bool check_val_use(const ir_module_t *mod, const ir_fn_t *fn, ir_block_id
     return true;
 }
 
+bool ir_type_needs_heap(const ir_module_t *mod, type_id_t tid) {
+    (void)mod;
+    (void)tid;
+    /* Step 3c will return true for lists and computed (non-literal) strings. */
+    return false;
+}
+
+bool ir_inst_allocates(const ir_inst_t *in) {
+    /* Step 3c will extend this to list constructors/growth and computed strings. */
+    return in != nullptr && in->op == IR_ALLOC;
+}
+
+/* Validates placement enum/scope consistency. */
+static bool verify_alloc_placement(ir_alloc_kind_t kind, uint32_t scope_id) {
+    switch (kind) {
+    case IR_ALLOC_NONE:
+        return true;
+    case IR_ALLOC_REGION:
+        return scope_id != UINT32_MAX;
+    case IR_ALLOC_RC:
+        return scope_id == UINT32_MAX;
+    default:
+        return false;
+    }
+}
+
+/* True when `scope_id` appears in `stk[0..len-1]`. */
+static bool stack_contains(const uint32_t *stk, size_t len, uint32_t scope_id) {
+    for (size_t i = 0; i < len; i++) {
+        if (stk[i] == scope_id) {
+            return true;
+        }
+    }
+    return false;
+}
+
 typedef struct scope_snap_t {
     uint32_t *items;
     uint32_t len;
+    uint32_t *regions;
+    uint32_t rlen;
     bool set;
 } scope_snap_t;
 
@@ -130,6 +168,14 @@ static bool verify_fn(const ir_module_t *mod, const ir_fn_t *fn, diag_array_t *d
         if (fn->params == nullptr || fn->params[i] >= fn->slots.len) {
             ir_report(mod->arena, diags, "ir verify: fn %" PRIu32 " param %" PRIu32
                       " has invalid slot", fn->id, i);
+            ok = false;
+        }
+    }
+    for (size_t s = 0; s < fn->slots.len; s++) {
+        const ir_slot_t *sl = &fn->slots.items[s];
+        if (!verify_alloc_placement(sl->alloc_kind, sl->alloc_scope)) {
+            ir_report(mod->arena, diags, "ir verify: fn %" PRIu32 " slot %zu"
+                      " has invalid alloc placement", fn->id, s);
             ok = false;
         }
     }
@@ -203,6 +249,46 @@ static bool verify_fn(const ir_module_t *mod, const ir_fn_t *fn, diag_array_t *d
                 }
                 break;
             }
+            case IR_ALLOC:
+                if (in->type == TYPE_NONE || in->type == TYPE_UNIT ||
+                    type_is_sentinel(in->type)) {
+                    ir_report(mod->arena, diags, "ir verify: fn %" PRIu32
+                              " alloc has invalid type", fn->id);
+                    ok = false;
+                }
+                if (!verify_alloc_placement(in->alloc.kind, in->alloc.scope_id)) {
+                    ir_report(mod->arena, diags, "ir verify: fn %" PRIu32
+                              " alloc has invalid placement", fn->id);
+                    ok = false;
+                }
+                break;
+            case IR_PTR_LOAD:
+                if (in->type == TYPE_NONE || in->type == TYPE_UNIT ||
+                    type_is_sentinel(in->type)) {
+                    ir_report(mod->arena, diags, "ir verify: fn %" PRIu32
+                              " ptr.load has invalid type", fn->id);
+                    ok = false;
+                }
+                if (!check_val_use(mod, fn, b, def_bb, val_ty, in->unop.operand, in->type, diags,
+                                   "ptr.load")) {
+                    ok = false;
+                }
+                break;
+            case IR_PTR_STORE:
+                produces_val = false;
+                if (in->aux_type == TYPE_NONE || in->aux_type == TYPE_UNIT ||
+                    type_is_sentinel(in->aux_type)) {
+                    ir_report(mod->arena, diags, "ir verify: fn %" PRIu32
+                              " ptr.store has invalid type", fn->id);
+                    ok = false;
+                }
+                if (!check_val_use(mod, fn, b, def_bb, val_ty, in->binop.lhs, in->aux_type, diags,
+                                   "ptr.store ptr") ||
+                    !check_val_use(mod, fn, b, def_bb, val_ty, in->binop.rhs, in->aux_type, diags,
+                                   "ptr.store val")) {
+                    ok = false;
+                }
+                break;
             case IR_LOAD_SLOT:
                 if (in->slot_op.slot >= fn->slots.len) {
                     ir_report(mod->arena, diags, "ir verify: fn %" PRIu32
@@ -406,6 +492,8 @@ static bool verify_fn(const ir_module_t *mod, const ir_fn_t *fn, diag_array_t *d
             }
             case IR_SCOPE_ENTER:
             case IR_SCOPE_EXIT:
+            case IR_REGION_ENTER:
+            case IR_REGION_EXIT:
                 produces_val = false;
                 break;
             default:
@@ -484,11 +572,12 @@ static bool verify_fn(const ir_module_t *mod, const ir_fn_t *fn, diag_array_t *d
         ok = false;
     }
 
-    /* Verify scope enter/exit balance along every reachable CFG path. */
+    /* Verify scope and region enter/exit balance along every reachable CFG path. */
     if (ok) {
         scope_snap_t *entry = arena_alloc_zeroed(mod->arena, fn->blocks.len * sizeof *entry);
         ir_block_id_t *queue = arena_alloc(mod->arena, fn->blocks.len * sizeof *queue);
         array_t(uint32_t) stk = {0};
+        array_t(uint32_t) rstk = {0};
         if (entry == nullptr || queue == nullptr) {
             ir_report(mod->arena, diags, "ir verify: out of memory");
             return false;
@@ -502,6 +591,7 @@ static bool verify_fn(const ir_module_t *mod, const ir_fn_t *fn, diag_array_t *d
             ir_block_id_t b = queue[head++];
             const ir_block_t *blk = &fn->blocks.items[b];
             stk.len = 0;
+            rstk.len = 0;
             if (entry[b].len > 0) {
                 if (!array_reserve(mod->arena, &stk, entry[b].len)) {
                     ir_report(mod->arena, diags, "ir verify: out of memory");
@@ -509,6 +599,14 @@ static bool verify_fn(const ir_module_t *mod, const ir_fn_t *fn, diag_array_t *d
                 }
                 memcpy(stk.items, entry[b].items, entry[b].len * sizeof(uint32_t));
                 stk.len = entry[b].len;
+            }
+            if (entry[b].rlen > 0) {
+                if (!array_reserve(mod->arena, &rstk, entry[b].rlen)) {
+                    ir_report(mod->arena, diags, "ir verify: out of memory");
+                    return false;
+                }
+                memcpy(rstk.items, entry[b].regions, entry[b].rlen * sizeof(uint32_t));
+                rstk.len = entry[b].rlen;
             }
             for (uint32_t i = 0; i < blk->inst_count; i++) {
                 const ir_inst_t *in = &fn->insts.items[blk->first_inst + i];
@@ -518,19 +616,76 @@ static bool verify_fn(const ir_module_t *mod, const ir_fn_t *fn, diag_array_t *d
                         return false;
                     }
                 } else if (in->op == IR_SCOPE_EXIT) {
+                    if (stack_contains(rstk.items, rstk.len, in->scope_id)) {
+                        ir_report(mod->arena, diags, "ir verify: fn %" PRIu32 " block %" PRIu32
+                                  " scope.exit %" PRIu32 " before region.exit %" PRIu32,
+                                  fn->id, b, in->scope_id, in->scope_id);
+                        return false;
+                    }
                     if (stk.len == 0 || stk.items[stk.len - 1] != in->scope_id) {
                         ir_report(mod->arena, diags, "ir verify: fn %" PRIu32 " block %" PRIu32
                                   " unbalanced scope.exit %" PRIu32, fn->id, b, in->scope_id);
                         return false;
                     }
                     stk.len--;
+                } else if (in->op == IR_REGION_ENTER) {
+                    if (!stack_contains(stk.items, stk.len, in->scope_id)) {
+                        ir_report(mod->arena, diags, "ir verify: fn %" PRIu32 " block %" PRIu32
+                                  " region.enter %" PRIu32 " outside scope %" PRIu32,
+                                  fn->id, b, in->scope_id, in->scope_id);
+                        return false;
+                    }
+                    if (stack_contains(rstk.items, rstk.len, in->scope_id)) {
+                        ir_report(mod->arena, diags, "ir verify: fn %" PRIu32 " block %" PRIu32
+                                  " duplicate region.enter %" PRIu32, fn->id, b, in->scope_id);
+                        return false;
+                    }
+                    if (!array_push(mod->arena, &rstk, in->scope_id)) {
+                        ir_report(mod->arena, diags, "ir verify: out of memory");
+                        return false;
+                    }
+                } else if (in->op == IR_REGION_EXIT) {
+                    if (!stack_contains(stk.items, stk.len, in->scope_id)) {
+                        ir_report(mod->arena, diags, "ir verify: fn %" PRIu32 " block %" PRIu32
+                                  " region.exit %" PRIu32 " outside scope %" PRIu32,
+                                  fn->id, b, in->scope_id, in->scope_id);
+                        return false;
+                    }
+                    if (rstk.len == 0 || rstk.items[rstk.len - 1] != in->scope_id) {
+                        ir_report(mod->arena, diags, "ir verify: fn %" PRIu32 " block %" PRIu32
+                                  " unbalanced region.exit %" PRIu32, fn->id, b, in->scope_id);
+                        return false;
+                    }
+                    rstk.len--;
+                } else if (in->op == IR_ALLOC && in->alloc.kind == IR_ALLOC_REGION) {
+                    if (!stack_contains(rstk.items, rstk.len, in->alloc.scope_id)) {
+                        ir_report(mod->arena, diags, "ir verify: fn %" PRIu32 " block %" PRIu32
+                                  " alloc references inactive region %" PRIu32,
+                                  fn->id, b, in->alloc.scope_id);
+                        return false;
+                    }
                 }
             }
             if (blk->term.kind == IR_TERM_RET) {
+                if (rstk.len != 0) {
+                    ir_report(mod->arena, diags, "ir verify: fn %" PRIu32 " block %" PRIu32
+                              " ret with %" PRIu32 " unclosed region(s)",
+                              fn->id, b, (uint32_t)rstk.len);
+                    return false;
+                }
                 if (stk.len != 0) {
                     ir_report(mod->arena, diags, "ir verify: fn %" PRIu32 " block %" PRIu32
                               " ret with %" PRIu32 " unclosed scope(s)",
                               fn->id, b, (uint32_t)stk.len);
+                    return false;
+                }
+                continue;
+            }
+            if (blk->term.kind == IR_TERM_UNREACHABLE) {
+                if (rstk.len != 0) {
+                    ir_report(mod->arena, diags, "ir verify: fn %" PRIu32 " block %" PRIu32
+                              " unreachable with %" PRIu32 " unclosed region(s)",
+                              fn->id, b, (uint32_t)rstk.len);
                     return false;
                 }
                 continue;
@@ -548,6 +703,7 @@ static bool verify_fn(const ir_module_t *mod, const ir_fn_t *fn, diag_array_t *d
                 if (!entry[t].set) {
                     entry[t].set = true;
                     entry[t].len = (uint32_t)stk.len;
+                    entry[t].rlen = (uint32_t)rstk.len;
                     if (stk.len > 0) {
                         entry[t].items = arena_alloc(mod->arena, stk.len * sizeof(uint32_t));
                         if (entry[t].items == nullptr) {
@@ -556,12 +712,28 @@ static bool verify_fn(const ir_module_t *mod, const ir_fn_t *fn, diag_array_t *d
                         }
                         memcpy(entry[t].items, stk.items, stk.len * sizeof(uint32_t));
                     }
+                    if (rstk.len > 0) {
+                        entry[t].regions = arena_alloc(mod->arena, rstk.len * sizeof(uint32_t));
+                        if (entry[t].regions == nullptr) {
+                            ir_report(mod->arena, diags, "ir verify: out of memory");
+                            return false;
+                        }
+                        memcpy(entry[t].regions, rstk.items, rstk.len * sizeof(uint32_t));
+                    }
                     queue[tail++] = t;
                 } else if (entry[t].len != stk.len ||
                            (stk.len > 0 &&
                             memcmp(entry[t].items, stk.items, stk.len * sizeof(uint32_t)) != 0)) {
                     ir_report(mod->arena, diags, "ir verify: fn %" PRIu32 " block %" PRIu32
                               " scope stack mismatch on edge to block %" PRIu32,
+                              fn->id, b, t);
+                    return false;
+                } else if (entry[t].rlen != rstk.len ||
+                           (rstk.len > 0 &&
+                            memcmp(entry[t].regions, rstk.items,
+                                   rstk.len * sizeof(uint32_t)) != 0)) {
+                    ir_report(mod->arena, diags, "ir verify: fn %" PRIu32 " block %" PRIu32
+                              " region stack mismatch on edge to block %" PRIu32,
                               fn->id, b, t);
                     return false;
                 }
@@ -694,6 +866,11 @@ bool ir_print(const ir_module_t *mod, FILE *out) {
             if (sl->name.len > 0) {
                 fprintf(out, " %.*s", STR_ARG(sl->name));
             }
+            if (sl->alloc_kind == IR_ALLOC_REGION) {
+                fprintf(out, " region %" PRIu32, sl->alloc_scope);
+            } else if (sl->alloc_kind == IR_ALLOC_RC) {
+                fputs(" rc", out);
+            }
             fputc('\n', out);
         }
 
@@ -730,6 +907,24 @@ bool ir_print(const ir_module_t *mod, FILE *out) {
                 case IR_CONST_FN:
                     fprintf(out, "%%%" PRIu32 " = const.fn %s", in->result,
                             type_name(mod->types, in->type, a, sizeof a));
+                    break;
+                case IR_ALLOC:
+                    fprintf(out, "%%%" PRIu32 " = alloc %s", in->result,
+                            type_name(mod->types, in->type, a, sizeof a));
+                    if (in->alloc.kind == IR_ALLOC_REGION) {
+                        fprintf(out, " region %" PRIu32, in->alloc.scope_id);
+                    } else if (in->alloc.kind == IR_ALLOC_RC) {
+                        fputs(" rc", out);
+                    }
+                    break;
+                case IR_PTR_LOAD:
+                    fprintf(out, "%%%" PRIu32 " = ptr.load %s %%%" PRIu32, in->result,
+                            type_name(mod->types, in->type, a, sizeof a), in->unop.operand);
+                    break;
+                case IR_PTR_STORE:
+                    fprintf(out, "ptr.store %s %%%" PRIu32 ", %%%" PRIu32,
+                            type_name(mod->types, in->aux_type, a, sizeof a),
+                            in->binop.lhs, in->binop.rhs);
                     break;
                 case IR_LOAD_SLOT:
                     fprintf(out, "%%%" PRIu32 " = load %s slot %" PRIu32, in->result,
@@ -819,6 +1014,12 @@ bool ir_print(const ir_module_t *mod, FILE *out) {
                     break;
                 case IR_SCOPE_EXIT:
                     fprintf(out, "scope.exit %" PRIu32, in->scope_id);
+                    break;
+                case IR_REGION_ENTER:
+                    fprintf(out, "region.enter %" PRIu32, in->scope_id);
+                    break;
+                case IR_REGION_EXIT:
+                    fprintf(out, "region.exit %" PRIu32, in->scope_id);
                     break;
                 }
                 fputc('\n', out);

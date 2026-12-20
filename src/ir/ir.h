@@ -4,8 +4,9 @@
  * Overview
  * --------
  * xo IR sits between `check` and `llvmgen` (`lex -> parse -> check -> ir ->
- * llvmgen`). It is NOT SSA: locals and parameters live in typed frame slots
- * (`ir_fn_t.slots`), and LLVM `mem2reg`/SROA builds SSA during codegen.
+ * region -> verify -> llvmgen`). It is NOT SSA: locals and parameters live in
+ * typed frame slots (`ir_fn_t.slots`), and LLVM `mem2reg`/SROA builds SSA during
+ * codegen.
  *
  * Layout choices
  * --------------
@@ -39,12 +40,16 @@
  *     slot <id> scope <scope_id> <type> <kind> <name>
  *     block <id> (<label>):
  *       scope.enter <scope_id>
+ *       region.enter <scope_id>
  *       %<val> = const.int <type> <decimal>
  *       %<val> = const.float <type> <round-trip>
  *       %<val> = const.bool <`|` or `_`>
  *       %<val> = const.str <str_id>
  *       %<val> = const.unit
  *       %<val> = const.fn <type>
+ *       %<val> = alloc <type> [region <scope_id> | rc]
+ *       %<val> = ptr.load <type> %<ptr>
+ *       ptr.store <type> %<ptr>, %<val>
  *       %<val> = load <type> slot <slot_id>
  *       store slot <slot_id>, %<val>
  *       %<val> = struct.init <shape>(%<v0>, ...)
@@ -55,11 +60,17 @@
  *       %<val> = cast <src_type> -> <dst_type> %<operand>
  *       %<val> = call fn <fn_id>(%<a0>, ...)
  *       print <type> %<val>
+ *       region.exit <scope_id>
  *       scope.exit <scope_id>
  *       br block <target>
  *       cond_br %<cond>, block <then_bb>, block <else_bb>
  *       ret [%<val>]
  *       unreachable
+ *
+ * `region.enter`/`region.exit` and `alloc` placement suffixes are printed only
+ * when present; slot placement (`region <scope_id>` or `rc`) is printed only
+ * when not `IR_ALLOC_NONE`. Existing programs with no heap allocations omit
+ * all region annotations.
  *
  * String pool bytes are escaped unambiguously (`\\`, `\"`, `\n`, `\r`, `\t`,
  * and `\xHH` for every byte `< 0x20` including NUL or `> 0x7e`), so lengths
@@ -91,6 +102,13 @@ typedef uint32_t ir_block_id_t;
 /* Function-local frame slot id. */
 typedef uint32_t ir_slot_id_t;
 
+/* Placement decision assigned by region inference (`ir_infer_regions`). */
+typedef enum : uint8_t {
+    IR_ALLOC_NONE,   /* unplaced (before inference, or non-heap slot/value) */
+    IR_ALLOC_REGION, /* allocated in the bump arena for `alloc_scope` */
+    IR_ALLOC_RC,     /* allocated on the refcount fallback heap */
+} ir_alloc_kind_t;
+
 /* Instruction opcodes. */
 typedef enum : uint8_t {
     IR_CONST_INT,
@@ -99,6 +117,20 @@ typedef enum : uint8_t {
     IR_CONST_STR,
     IR_CONST_UNIT,
     IR_CONST_FN,
+    /*
+     * Single allocation hook for heap objects (`%v = alloc <type>`).
+     * Returns a pointer-like value whose IR type is `<type>` (lowered to an
+     * opaque `ptr` in LLVM). Lowering never emits `IR_ALLOC` in Step 3b; unit
+     * tests build it directly. Step 3c will emit `IR_ALLOC` for list literals,
+     * list growth, and computed (non-literal) strings.
+     */
+    IR_ALLOC,
+    /*
+     * Low-level typed dereference helpers for `IR_ALLOC` pointers (used by
+     * Step 3b end-to-end tests and available to Step 3c container lowering).
+     */
+    IR_PTR_LOAD,
+    IR_PTR_STORE,
     IR_LOAD_SLOT,
     IR_STORE_SLOT,
     IR_STRUCT_INIT,
@@ -111,6 +143,8 @@ typedef enum : uint8_t {
     IR_PRINT,
     IR_SCOPE_ENTER,
     IR_SCOPE_EXIT,
+    IR_REGION_ENTER,
+    IR_REGION_EXIT,
 } ir_op_t;
 
 /* Terminator opcodes. Every basic block ends with exactly one. */
@@ -143,7 +177,11 @@ typedef struct ir_inst_t {
         double fval;   /* IR_CONST_FLOAT: value (type distinguishes f32/f64) */
         bool bval;     /* IR_CONST_BOOL */
         uint32_t str_id; /* IR_CONST_STR: index in ir_module_t.strings */
-        uint32_t scope_id; /* IR_SCOPE_ENTER / IR_SCOPE_EXIT */
+        uint32_t scope_id; /* IR_SCOPE_{ENTER,EXIT}, IR_REGION_{ENTER,EXIT} */
+        struct {
+            ir_alloc_kind_t kind;
+            uint32_t scope_id; /* valid only when kind == IR_ALLOC_REGION; else UINT32_MAX */
+        } alloc;               /* IR_ALLOC */
         struct {
             ir_slot_id_t slot;
             ir_val_t val; /* IR_STORE_SLOT only */
@@ -224,6 +262,12 @@ typedef struct ir_slot_t {
 
     /* True when this slot is the implicit receiver `.` of a method. */
     bool is_receiver;
+
+    /* Placement of any heap object(s) held in this slot (`IR_ALLOC_NONE` if none). */
+    ir_alloc_kind_t alloc_kind;
+
+    /* Owning region scope when `alloc_kind == IR_ALLOC_REGION`, else UINT32_MAX. */
+    uint32_t alloc_scope;
 } ir_slot_t;
 
 typedef array_t(ir_slot_t) ir_slot_array_t;
@@ -310,6 +354,23 @@ typedef struct ir_module_t {
 
 /* Looks up the resolved type of field `field_index` on shape `sid`. */
 type_id_t ir_field_type(const ir_module_t *mod, shape_id_t sid, uint32_t field_index);
+
+/*
+ * Step 3c seam: true when values of type `tid` live on the heap.
+ *
+ * Today returns false for every type, including literal strings (`str` is a
+ * static `{ ptr, i64 }` slice in Step 3b). In Step 3c, lists and computed
+ * (non-literal) strings become heap types here.
+ */
+bool ir_type_needs_heap(const ir_module_t *mod, type_id_t tid);
+
+/*
+ * Step 3c seam: true when instruction `in` allocates a heap object.
+ *
+ * Today returns true only for `IR_ALLOC`. In Step 3c, list constructors, list
+ * growth operations, and computed-string constructors return true here.
+ */
+bool ir_inst_allocates(const ir_inst_t *in);
 
 /*
  * Verifies structural, SSA-local def-before-use, typing, and CFG scope-stack

@@ -21,12 +21,13 @@ node id), typed CFG IR (`xo ir`), and LLVM code generator/ORC LLJIT runner
 - **Single LLVM-C backend:** powers both `xo run` (in-process ORC LLJIT) and
   `xo build` (ahead-of-time object emission linked with `cc`/`lld`).
 - **Pipeline:**
-  - **Current:** `lex` → `parse` → `check` → `ir` → `llvmgen` straight to LLVM-C
-    (typed non-SSA CFG with lexical scope markers, ready for region inference).
-  - **Later:** per-scope arena region inference (with refcount fallback for
-    escapes), BLAKE3 content-addressed caching keyed by `(content hash,
-    argument types)`, and Erlang-style live hot swap through a function-pointer
-    table.
+  - **Current:** `lex` → `parse` → `check` → `ir` → `region` → `verify` → `llvmgen`
+    straight to LLVM-C (typed non-SSA CFG with lexical scope markers, region
+    inference/escape analysis, per-scope bump arenas, and refcount fallback).
+  - **Later:** connect lists and computed strings in Step 3c through
+    `ir_type_needs_heap()` and `ir_inst_allocates()`, add BLAKE3
+    content-addressed caching keyed by `(content hash, argument types)`, and
+    Erlang-style live hot swap through a function-pointer table.
 
 ## Usage
 
@@ -41,14 +42,16 @@ xo check <file>            # resolve names, infer types, and print each function
 xo version                 # print the xo and LLVM versions
 ```
 
-`xo ir` runs `lex` -> `parse` -> `check` -> `ir_lower` -> `ir_verify` and
+`xo ir` runs `lex` -> `parse` -> `check` -> `ir_lower` -> `ir_infer_regions` ->
+`ir_verify` and
 prints a deterministic text dump of the typed CFG (deduplicated string pool
 entries with unambiguous `\xHH` escapes including NUL, function headers, typed
-frame slots with owning `scope` ids, basic blocks with `scope.enter` /
-`scope.exit` markers, block-local `%val` instructions, and terminators; the
+frame slots with owning `scope` ids and optional `region`/`rc` placement, basic
+blocks with `scope.enter` / `scope.exit` and optional `region.enter` /
+`region.exit` markers, block-local `%val` instructions, and terminators; the
 format is documented in `src/ir/ir.h`).
 
-`xo run` runs the full pipeline (`lex` -> `parse` -> `check` -> `ir` -> `llvmgen`
+`xo run` runs the full pipeline (`lex` -> `parse` -> `check` -> `ir` -> `region` -> `verify` -> `llvmgen`
 -> `LLVMVerifyModule` -> `default<O2>` -> ORC LLJIT) and
 prints the script's result (nothing for `unit`, `|` / `_` for `bool`, decimal
 for integers, round-trip precision for floats, raw bytes for `str`, and
@@ -201,9 +204,9 @@ src/main.c     command-line driver
 src/base/      arena allocator, string slices, growable arrays, hash map
 src/syntax/    lexer and parser
 src/types/     checker: interned types, scopes and symbols, specialization
-src/ir/        typed CFG (xo IR), verifier, deterministic dump, and lowering from check_t
+src/ir/        typed CFG (xo IR), verifier, dump, lowering, and region inference (`region.{h,c}`)
 src/llvmgen/   LLVM-C code generation, verification, optimization, ORC LLJIT, and AOT object emission
-runtime/       standalone C23 runtime (value formatting and string equality linked into AOT executables)
+runtime/       standalone C23 runtime (value formatting, string equality, per-scope bump arenas, and RC fallback heap)
 tests/         unit tests, one program per file
 NORTHSTAR.md   design direction and language grammar
 ```

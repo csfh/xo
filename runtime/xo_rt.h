@@ -23,6 +23,7 @@
 #ifndef XO_RUNTIME_XO_RT_H
 #define XO_RUNTIME_XO_RT_H
 
+#include <stddef.h>
 #include <stdint.h>
 #include <stdio.h>
 
@@ -54,5 +55,73 @@ void xo_print_bytes(const char *ptr, int64_t len);
 
 /* Byte-wise equality for `{ ptr, i64 }` string slices (no NUL requirement). */
 bool xo_str_eq(const char *a, int64_t alen, const char *b, int64_t blen);
+
+/*
+ * Per-scope bump arena (`xo_region_t`).
+ *
+ * ABI contract
+ * ------------
+ * The header is caller-owned storage (LLVM stack-allocates it in the function
+ * entry block as an opaque byte array of `XO_REGION_ABI_SIZE` bytes aligned to
+ * `alignof(max_align_t)`), so a region header needs no heap allocation and has
+ * a stable address.
+ *
+ *   offset  field       description
+ *   0       head        linked list head of heap-allocated chunks (NULL if none)
+ *   8       cur         current bump pointer inside the active chunk (or NULL)
+ *   16      end         one-past-end pointer of the active chunk (or NULL)
+ *   24      next_size   size (including header) of the next default chunk
+ *
+ * Chunk strategy
+ * --------------
+ * - First default chunk is 4 KiB including its `xo_region_chunk_t` header.
+ * - Subsequent default chunks double geometrically up to 1 MiB.
+ * - An allocation that does not fit in a fresh default chunk receives a
+ *   dedicated chunk inserted behind `head` so bumping continues inside the
+ *   current chunk (or as `head` with `cur == end == NULL` if no default chunk
+ *   exists yet).
+ *
+ * Edge cases
+ * ----------
+ * - `align` must be a power of two (`0` is treated as `1`). Supports 1, 8, 16,
+ *   32, and larger powers of two.
+ * - Zero-size allocations (`size == 0`) return NULL without allocating a chunk.
+ * - Out of memory, integer overflow, or invalid alignment prints a short
+ *   message to stderr and aborts with exit status 1.
+ * - `xo_region_destroy` frees every chunk and zeroes the header; it is safe on
+ *   an initialized region that never allocated. Re-use requires `xo_region_init`.
+ * - Nested regions are independent; each owns its own chunks.
+ */
+typedef struct xo_region_chunk_t xo_region_chunk_t;
+
+typedef struct xo_region_t {
+    xo_region_chunk_t *head;
+    uint8_t *cur;
+    uint8_t *end;
+    size_t next_size;
+} xo_region_t;
+
+static_assert(sizeof(xo_region_t) == 4 * sizeof(void *),
+              "xo_region_t ABI layout changed; update llvmgen region type");
+
+void xo_region_init(xo_region_t *r);
+void *xo_region_alloc(xo_region_t *r, uint64_t size, uint64_t align);
+void xo_region_destroy(xo_region_t *r);
+
+/*
+ * Refcount fallback heap for values that escape their creating region.
+ *
+ * A header (`count`, `drop_fn`, `raw_alloc`) sits immediately before the
+ * returned payload pointer so over-aligned payloads can still be freed cleanly.
+ * - `count` starts at 1.
+ * - `xo_rc_retain` and `xo_rc_release` are no-ops on NULL.
+ * - When `xo_rc_release` decrements `count` to 0, it calls `drop_fn(payload)`
+ *   (if non-NULL) and then frees the underlying block.
+ * - Refcount overflow, double-release, invalid alignment, or out of memory
+ *   prints a short message to stderr and aborts with exit status 1.
+ */
+void *xo_rc_alloc(uint64_t size, uint64_t align, void (*drop_fn)(void *payload));
+void xo_rc_retain(void *payload);
+void xo_rc_release(void *payload);
 
 #endif

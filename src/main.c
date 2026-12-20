@@ -25,6 +25,7 @@
 #include "base/str.h"
 #include "ir/ir.h"
 #include "ir/lower.h"
+#include "ir/region.h"
 #include "llvmgen/llvmgen.h"
 #include "syntax/lexer.h"
 #include "syntax/parser.h"
@@ -561,6 +562,16 @@ static int compile_to_ir(arena_t *arena, const char *command, const char *path,
         } else {
             fprintf(stderr, "xo %s: %s\n", command,
                     out_ir->error != nullptr ? out_ir->error : "IR lowering error");
+        }
+        return 1;
+    }
+
+    if (!ir_infer_regions(out_ir)) {
+        if (out_ir->oom) {
+            fprintf(stderr, "xo %s: out of memory\n", command);
+        } else {
+            fprintf(stderr, "xo %s: %s\n", command,
+                    out_ir->error != nullptr ? out_ir->error : "region inference error");
         }
         return 1;
     }
