@@ -28,7 +28,7 @@
       (ident #17 6:15 "ok")
     )
     (block #19 6:18
-      (return #20 7:1
+      (err_return #20 7:1
         (ident #21 7:3 "done")
       )
     )
@@ -41,7 +41,7 @@
         (function #26 9:11
           (ident #27 9:12 "x")
           (block #28 9:15
-            (jump #29 10:1
+            (return #29 10:1
               (binary #32 10:3 ">"
                 (ident #30 10:3 "x")
                 (number #31 10:7 "0")

@@ -1,18 +1,18 @@
 /*
- * syntax/lexer.h - Lexer for the lexical grammar in docs/grammar.md section 2.
+ * syntax/lexer.h - Lexer for the lexical grammar in NORTHSTAR.md section 2.
  *
  * Overview
  * --------
- * The lexer walks a whole source file once and produces a flat array of
+ * The lexer walks a whole source slice once and produces a flat array of
  * tokens. Token text is a pointer and length into that buffer; nothing is
  * copied. Trivia (spaces, tabs, and `;` line comments) is skipped. Newlines
- * are tokens. A trailing NUL after the file bytes is a sentinel, not a token.
+ * are tokens. `src` does not need to be NUL-terminated.
  *
  * The scan has no context: the same bytes always make the same tokens, and
  * the longest match wins. A leader character is lexed as its ordinary token
  * ("-" is TOK_MINUS, "$" is TOK_DOLLAR); whether it starts a statement is
  * decided by the parser, which also reports a leader that is missing its
- * separator. See docs/grammar.md section 1.
+ * separator. See NORTHSTAR.md section 1.
  *
  * Errors do not stop the scan. A bad byte or a malformed string becomes a
  * TOK_ERROR token covering the bad span, a diagnostic is appended, and
@@ -67,10 +67,16 @@ typedef enum : uint8_t {
 #define XO_TOKEN_ENUM(kind, name) TOK_##kind,
     XO_TOKEN_KINDS(XO_TOKEN_ENUM)
 #undef XO_TOKEN_ENUM
+    TOK_KIND_COUNT,
 } token_kind_t;
 
 /* Columns past this saturate: a token stores its column in 24 bits. */
-#define TOKEN_COL_MAX ((uint32_t)0xFFFFFF)
+constexpr uint32_t TOKEN_COL_MAX = 0xFFFFFFu;
+
+/* Largest source length accepted by lex_file(). Keeping len < UINT32_MAX
+ * guarantees tokens.len (including TOK_EOF) fits in uint32_t for the parser
+ * and prevents offset/line collisions with UINT32_MAX sentinels. */
+constexpr size_t LEX_SOURCE_MAX = UINT32_MAX - 1;
 
 /*
  * One token, 16 bytes. Its text is `len` bytes at `offset` in the source
@@ -89,8 +95,13 @@ typedef struct token_t {
 
 static_assert(sizeof(token_t) == 16, "token_t must stay 16 bytes");
 
-/* The source bytes of `tok`, aliasing `src`, the buffer it was lexed from. */
+/* The source bytes of `tok`, aliasing `src`, the buffer it was lexed from.
+ * Returns an empty slice when `tok` is NULL or outside `src`. */
 static inline str_t token_text(str_t src, const token_t *tok) {
+    if (tok == nullptr || (src.ptr == nullptr && tok->len > 0) || tok->offset > src.len ||
+        tok->len > src.len - tok->offset) {
+        return (str_t){.ptr = "", .len = 0};
+    }
     return (str_t){.ptr = src.ptr == nullptr ? "" : src.ptr + tok->offset, .len = tok->len};
 }
 
@@ -142,26 +153,26 @@ const char *token_kind_name(token_kind_t kind);
  *
  * Parameters:
  *   arena - Arena that owns the token array and any growth of `diags`.
- *           Must be non-NULL for a non-empty result. A NULL arena yields
- *           an empty array (no TOK_EOF) because nothing can be stored.
- *   src   - File bytes. `src.len` is the file size and does not include the
- *           sentinel. `src.ptr[src.len]` must be a readable NUL (unless the
- *           source is refused as too large, below); that byte
- *           is not part of any token. `src.ptr` may be NULL only when
- *           `src.len` is 0. An embedded NUL before `src.len` is an
- *           unexpected character, not the sentinel, including inside a
- *           string or comment, where it does not end the literal or comment
- *           and is diagnosed if it is the first bad byte there. Token
- *           offsets fit in 32 bits, so a source longer than UINT32_MAX
- *           bytes is not read at all: it is diagnosed as "source file is too
- *           large" at 1:1 and gives a lone TOK_EOF at offset 0.
+ *           Must be non-NULL. A NULL arena yields an empty array because
+ *           nothing can be stored.
+ *   src   - Source bytes. Need not be NUL-terminated. `src.ptr` may be NULL
+ *           only when `src.len` is 0; a NULL `ptr` with non-zero `len`
+ *           yields an empty array. An embedded NUL before `src.len` is an
+ *           unexpected character, including inside a string or comment,
+ *           where it does not end the literal or comment and is diagnosed
+ *           if it is the first bad byte there. A source longer than
+ *           LEX_SOURCE_MAX bytes is not read at all: it is diagnosed as
+ *           "source file is too large" at 1:1 and gives a lone TOK_EOF at
+ *           offset 0.
  *   diags - Diagnostic list to append to, or NULL to keep the tokens but
  *           drop the messages. When non-NULL, the list must be zeroed or
  *           already backed by `arena`.
  *
  * Returns:
- *   The tokens in source order, ending with TOK_EOF. On allocation failure
- *   the array is a prefix of that, possibly empty, without TOK_EOF.
+ *   The tokens in source order, ending with TOK_EOF (`tokens.len >= 1`).
+ *   On allocation failure or invalid arguments (`arena == NULL`, or
+ *   `src.ptr == NULL && src.len > 0`), returns an empty array
+ *   (`tokens.len == 0 && tokens.items == NULL`).
  *
  * Invariants:
  *   - Every non-EOF token's slice lies entirely inside `src.ptr[0, src.len)`.

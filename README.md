@@ -4,7 +4,7 @@ xo is a small programming language with a compiler written in C23 that uses
 LLVM as its backend. The grammar has significant newlines and statements that
 start with a sigil: `$`, `#`, and `~` bindings/assignments, `?` conditionals,
 `*` loops, `|` matches, and `+` / `-` to spawn and join tasks. The full grammar
-is in [`docs/grammar.md`](docs/grammar.md).
+is in [`NORTHSTAR.md`](NORTHSTAR.md#grammar).
 
 The compiler is written in clean-room C23 with arena allocation and LLVM-C as
 the backend. The base library, lexer, parser, and checker (`xo check`: name
@@ -153,13 +153,11 @@ src/ir/        intermediate representation (planned)
 src/llvmgen/   LLVM code generation (planned)
 runtime/       runtime library linked into compiled programs (planned)
 tests/         unit tests, one program per file
-docs/          language grammar
+NORTHSTAR.md   design direction and language grammar
 ```
 
 All compiler data is allocated from arenas (`src/base/arena.h`) and released
 together, so there are no per-object frees. The exceptions are scratch
-buffers that grow with `realloc()`: the lexer's tokens and the parser's
-nodes and child lists. Each is copied into the arena once, at its exact
-size, and freed before the lexer or parser returns. The checker also
-copies a float literal of 128 bytes or more into a `malloc()` buffer, to
-drop its `_` separators before `strtod()`, and frees it at once.
+buffers that grow with `realloc()`: the driver's source read, the lexer's
+tokens, and the parser's nodes and child lists. Each is copied into the
+arena once, at its exact size, and freed before returning.

@@ -1,4 +1,4 @@
-instance 0 <main>() -> unit
+instance 0 <main>() -> <error>
   #2 bind_item: <error> $ sym 2 s slot 0:2
   #4 string: <error>
   #6 bind_item: <error> $ sym 3 r slot 0:3
@@ -32,16 +32,16 @@ instance 0 <main>() -> unit
   #139 function: fn#139
   #149 bind_item: <error> $ sym 16 hl slot 0:15
   #151 ident: fn#139 sym 0 hidden_loop
-  #152 call: unit -> instance 1
+  #152 call: <error> -> instance 1
   #153 number: i64
   #155 bind_item: fn#157 $ sym 1 hidden_arm slot 0:1
   #157 function: fn#157
   #168 bind_item: <error> $ sym 18 ha slot 0:16
   #170 ident: fn#157 sym 1 hidden_arm
-  #171 call: unit -> instance 2
+  #171 call: <error> -> instance 2
   #172 number: i64
-instance 1 hidden_loop(i64) -> unit
+instance 1 hidden_loop(i64) -> <error>
   #140 ident: i64 param sym 15 n slot 1:0
-instance 2 hidden_arm(i64) -> unit
+instance 2 hidden_arm(i64) -> <error>
   #158 ident: i64 param sym 17 n slot 2:0
   #161 ident: i64 sym 17 n

@@ -1,3 +1,46 @@
+# North Star
+
+xo aims to feel effortless to write while running at native speed. You skip type annotations across most of your code, run a file directly, and get machine code from LLVM. Three languages shape how we build it: Julia, Unison, and Erlang.
+
+## Julia: specialize on what gets passed
+
+In Julia, you write plain functions without spelling out every parameter and return type. The compiler waits until a call arrives with concrete argument types, then generates a specialized version for that tuple of types.
+
+xo takes that same approach. The checker records types, resolved symbols, frame slots, and call targets in side tables keyed by AST node id, leaving the syntax tree untouched. `fib(10)` triggers one specialization for `(i64)`. Pass `(i64, i64)` and `(f64, f64)` to an `add(a, b)` helper and you get two tight native versions, without boxing or implicit conversions.
+
+Today, `xo check` uses `fn_key_t` (wrapping the function's AST node id) to key specializations. That keeps the specialization seam small and ready for a content hash later.
+
+## Unison: identify code by what it is
+
+In Unison, a function's identity comes from the hash of its normalized body, excluding variable names, comments, and formatting. Moving a file or renaming a local changes nothing about the compiled artifact.
+
+xo borrows that idea with BLAKE3. Once `xo IR` exists as a stable, typed CFG, we hash each function's normalized IR. The compile cache keys entries by `(content hash, argument types)`. Unchanged functions stay warm on disk and skip recompilation altogether, keeping startup close to instant on repeat runs.
+
+## Erlang: swap code while it runs
+
+In Erlang, callers go through indirection so a new version of a function can replace an old one without restarting the whole program.
+
+xo routes calls through a function-pointer table. When a function's body changes, the compiler builds only the new specialization for that hash and updates the slot in the table. Running code keeps moving while new calls land on the updated definition.
+
+## One backend for running and building
+
+LLVM-C powers both modes from the same specializer and code generator:
+
+- `xo run <file>` compiles into an in-process ORC LLJIT session and runs immediately.
+- `xo build <file>` emits a native object file and links it with `cc` or `lld`.
+
+There is no separate interpreter to drift out of sync with the native compiler.
+
+## Pipeline
+
+The compiler stays small, clean-room C23, arena-allocated, and verified with golden tests under ASan and UBSan.
+
+- **v0:** `lex` -> `parse` (AST) -> `check` (name resolution and per-specialization side tables) -> `llvmgen` straight to LLVM-C so [`examples/fib.xo`](examples/fib.xo) runs end-to-end.
+- **Later:** insert `xo IR` (a typed CFG) between `check` and `llvmgen` once strings and lists arrive. That layer unlocks scope-arena region inference (with refcounting fallback for values that escape) and gives the BLAKE3 cache a stable form to hash.
+
+## Grammar
+
+```ebnf
 (* xo | Language Grammar
 
    Start at file. Section 1 defines the token grammar; Section 2 defines the
@@ -302,3 +345,4 @@ rich          = '"', { richChar | escape }, '"' ;
 richChar      = ? any character except double quote, backslash, CR or LF ? ;
 escape        = "\", ( "n" | "t" | "r" | "\" | '"' | "{" | "}"
                      | ( "x" | "X" ), hexDigit, hexDigit ) ;
+```

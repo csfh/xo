@@ -23,6 +23,4 @@ tests/check/unsupported.xo:33:1: error: receivers are not supported yet in check
 tests/check/unsupported.xo:34:7: error: calls through an expression are not supported yet in check v0 (only direct calls to a named function)
 tests/check/unsupported.xo:36:3: error: typed match arms ('$', '!', '%') are not supported yet in check v0
 tests/check/unsupported.xo:45:3: error: for-in loops are not supported yet in check v0
-tests/check/unsupported.xo:49:8: error: cannot bind a value of type unit to 'hl'
 tests/check/unsupported.xo:52:5: error: typed match arms ('$', '!', '%') are not supported yet in check v0
-tests/check/unsupported.xo:57:8: error: cannot bind a value of type unit to 'ha'

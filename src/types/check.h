@@ -243,9 +243,6 @@ typedef struct fn_instance_t {
      */
     diag_array_t kept;
 
-    /* Number of times the body has been checked. */
-    uint32_t checks;
-
     /* True when the latest check observed TYPE_UNKNOWN anywhere. */
     bool saw_unknown;
 
@@ -321,6 +318,9 @@ typedef struct check_t {
 
     /* True when an allocation failed; the result must then not be used. */
     bool oom;
+
+    /* True when any resolve/check diagnostic was emitted or AST_ERROR was seen. */
+    bool has_errors;
 } check_t;
 
 /*
@@ -375,7 +375,8 @@ local_slot_t check_slot_of(const check_t *check, instance_id_t inst, node_id_t n
  * Prints every instance and its side tables. See the comment at the top of
  * check.c for the format.
  *
- * Returns false, without printing, when `check` has `oom` set.
+ * Returns false, without finishing, when `check` has `oom` set, arguments
+ * are NULL, or writing to `out` fails.
  */
 [[nodiscard]] bool check_print(const check_t *check, FILE *out);
 

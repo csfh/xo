@@ -101,6 +101,8 @@ typedef struct type_t {
     node_id_t fn_node;
 } type_t;
 
+static_assert(sizeof(type_t) == 8, "type_t must stay 8 bytes");
+
 /* Arena-backed list of types. A zeroed value is an empty list. */
 typedef array_t(type_t) type_array_t;
 
@@ -201,8 +203,15 @@ typedef enum : uint8_t {
     LITERAL_BAD_DIGIT,    /* a digit outside the radix, such as `0b2` */
     LITERAL_FLOAT_TO_INT, /* a float literal tagged with an integer type */
     LITERAL_OUT_OF_RANGE, /* the value does not fit the literal's type */
-    LITERAL_OOM,          /* temporary buffer allocation failed */
 } literal_status_t;
+
+/* Decoded value of a numeric literal returned by type_eval_literal(). */
+typedef struct literal_val_t {
+    union {
+        uint64_t u; /* two's-complement bits for signed/unsigned integers */
+        double f;   /* signed value for f32/f64 */
+    };
+} literal_val_t;
 
 /*
  * Decides the type of the AST_NUMBER or AST_TAGGED node `id` and checks that
@@ -240,6 +249,20 @@ literal_status_t type_check_literal(const ast_t *ast, node_id_t id, bool negated
  */
 literal_status_t type_check_literal_as(const ast_t *ast, node_id_t id, bool negated,
                                        type_id_t as);
+
+/*
+ * True when node `id` is an untagged integer AST_NUMBER (decimal without `.`,
+ * `e`, or `E`, or `0x`/`0b` radix). Does not parse or allocate.
+ */
+bool type_is_int_literal(const ast_t *ast, node_id_t id);
+
+/*
+ * Decodes and range-checks numeric literal `id` (with `negated` and optional
+ * adopted integer type `as`, or TYPE_NONE for default i64/f64). Writes the
+ * exact bit pattern (`u`) or float value (`f`) to `*out` on LITERAL_OK.
+ */
+literal_status_t type_eval_literal(const ast_t *ast, node_id_t id, bool negated, type_id_t as,
+                                   literal_val_t *out);
 
 /*
  * True when the untagged integer literal `id` does not fit i64 but would

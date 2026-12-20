@@ -33,10 +33,28 @@ static void type_key(type_t type, char key[TYPE_KEY_LEN]) {
     }
 }
 
+/* Canonicalizes unused fields so equal types share one key. */
+static type_t canonical_type(type_t type) {
+    if (type.kind != TYPE_KIND_INT) {
+        type.is_signed = false;
+    }
+    if (type.kind != TYPE_KIND_INT && type.kind != TYPE_KIND_FLOAT) {
+        type.bits = 0;
+    }
+    if (type.kind != TYPE_KIND_FN) {
+        type.fn_node = NODE_NONE;
+    }
+    return type;
+}
+
 type_id_t type_intern(type_table_t *table, type_t type) {
     if (table == nullptr || table->arena == nullptr) {
         return TYPE_NONE;
     }
+    if (type.kind == TYPE_KIND_FN && type.fn_node == NODE_NONE) {
+        return TYPE_NONE;
+    }
+    type = canonical_type(type);
     char key[TYPE_KEY_LEN];
     type_key(type, key);
     str_t slice = {.ptr = key, .len = TYPE_KEY_LEN};
@@ -195,32 +213,131 @@ static int digit_value(char c) {
 }
 
 /*
- * Parses the decimal float (or decimal integer) `text`, with `_`
- * separators, as a double. Returns false when the copy without separators
- * cannot be allocated. strtod() reads the C locale's "." because the driver
- * never calls setlocale().
+ * Validates and parses decimal float (or decimal integer) `text`, allowing
+ * `_` separators, into a binary64 double using a fixed stack buffer (zero
+ * heap allocation). Keeps at most 768 significant digits plus a sticky '1'
+ * for any non-zero tail so strtod() rounds bit-exactly for IEEE-754 binary64
+ * regardless of input length. Returns LITERAL_OK, LITERAL_BAD_DIGIT, or
+ * LITERAL_OUT_OF_RANGE.
  */
-static bool parse_double(str_t text, double *out) {
-    char small[128];
-    char *buf = small;
-    if (text.len >= sizeof small) {
-        buf = malloc(text.len + 1);
-        if (buf == nullptr) {
-            return false;
-        }
-    }
+static literal_status_t parse_double(str_t text, bool negative, type_id_t target, double *out) {
+    enum { MAX_SIG = 768 };
+    char buf[MAX_SIG + 32];
     size_t n = 0;
-    for (size_t i = 0; i < text.len; i++) {
-        if (text.ptr[i] != '_') {
-            buf[n++] = text.ptr[i];
+    if (negative) {
+        buf[n++] = '-';
+    }
+    bool saw_digit = false;
+    bool saw_dot = false;
+    bool saw_nonzero = false;
+    bool sticky = false;
+    size_t sig = 0;
+    int64_t exp_adj = 0;
+    size_t i = 0;
+
+    for (; i < text.len; i++) {
+        char c = text.ptr[i];
+        if (c == '_') {
+            continue;
+        }
+        if (c == '.') {
+            if (saw_dot) {
+                return LITERAL_BAD_DIGIT;
+            }
+            saw_dot = true;
+            continue;
+        }
+        if (c == 'e' || c == 'E') {
+            i++;
+            break;
+        }
+        if (c < '0' || c > '9') {
+            return LITERAL_BAD_DIGIT;
+        }
+        saw_digit = true;
+        if (!saw_nonzero && c == '0') {
+            if (saw_dot) {
+                exp_adj--;
+            }
+            continue;
+        }
+        saw_nonzero = true;
+        if (sig < MAX_SIG) {
+            buf[n++] = c;
+            sig++;
+            if (saw_dot) {
+                exp_adj--;
+            }
+        } else {
+            if (c != '0') {
+                sticky = true;
+            }
+            if (!saw_dot) {
+                exp_adj++;
+            }
         }
     }
-    buf[n] = '\0';
-    *out = strtod(buf, nullptr);
-    if (buf != small) {
-        free(buf);
+    if (!saw_digit) {
+        return LITERAL_NO_DIGITS;
     }
-    return true;
+
+    int64_t exp = 0;
+    if (i > 0 && i <= text.len && (text.ptr[i - 1] == 'e' || text.ptr[i - 1] == 'E')) {
+        bool exp_neg = false;
+        if (i < text.len && (text.ptr[i] == '+' || text.ptr[i] == '-')) {
+            exp_neg = text.ptr[i] == '-';
+            i++;
+        }
+        bool exp_digits = false;
+        for (; i < text.len; i++) {
+            char c = text.ptr[i];
+            if (c == '_') {
+                continue;
+            }
+            if (c < '0' || c > '9') {
+                return LITERAL_BAD_DIGIT;
+            }
+            exp_digits = true;
+            if (exp < 1000000) {
+                exp = exp * 10 + (c - '0');
+            }
+        }
+        if (!exp_digits) {
+            return LITERAL_BAD_DIGIT;
+        }
+        if (exp_neg) {
+            exp = -exp;
+        }
+    }
+    if (!saw_nonzero) {
+        *out = negative ? -0.0 : 0.0;
+        return LITERAL_OK;
+    }
+    if (sticky) {
+        buf[n++] = '1';
+        exp_adj--;
+    }
+    int64_t total_exp = exp + exp_adj;
+    /* Clamp outside binary64 range so strtod cleanly yields 0 or inf. */
+    if (total_exp > 10000) {
+        total_exp = 10000;
+    } else if (total_exp < -10000) {
+        total_exp = -10000;
+    }
+    int wrote = snprintf(buf + n, sizeof buf - n, "e%" PRId64, total_exp);
+    if (wrote <= 0 || (size_t)wrote >= sizeof buf - n) {
+        return LITERAL_OUT_OF_RANGE;
+    }
+    char *end = nullptr;
+    double value = strtod(buf, &end);
+    if (end == nullptr || *end != '\0' || isnan(value)) {
+        return LITERAL_BAD_DIGIT;
+    }
+    if (isinf(value) || (target == TYPE_F32 && fabs(value) > (double)FLT_MAX)) {
+        return LITERAL_OUT_OF_RANGE;
+    }
+    *out = value;
+    return LITERAL_OK;
 }
 
 /* True when `magnitude`, negated when `negative`, fits integer type `type`. */
@@ -238,16 +355,16 @@ static bool int_fits(type_id_t type, uint64_t magnitude, bool negative) {
 
 /*
  * type_check_literal(), with `as` (an integer type, or TYPE_NONE) in place
- * of the i64 default of an untagged integer literal.
+ * of the i64 default of an untagged integer literal. When `val` is non-NULL
+ * and the result is LITERAL_OK, writes the decoded value to `*val`.
  */
 static literal_status_t check_literal(const ast_t *ast, node_id_t id, bool negated, type_id_t as,
-                                      type_id_t *type) {
+                                      type_id_t *type, literal_val_t *val) {
     if (type != nullptr) {
         *type = TYPE_ERROR;
     }
     const ast_node_t *node = ast_get(ast, id);
-    if (node == nullptr || (node->kind != AST_NUMBER && node->kind != AST_TAGGED) ||
-        ast->tokens == nullptr) {
+    if (node == nullptr || (node->kind != AST_NUMBER && node->kind != AST_TAGGED)) {
         return LITERAL_NOT_NUMBER;
     }
 
@@ -265,10 +382,11 @@ static literal_status_t check_literal(const ast_t *ast, node_id_t id, bool negat
         negative = (node->flags & AST_F_NEGATIVE) != 0;
         token = node->last_token;
     }
-    if (token >= ast->ntokens || ast->tokens[token].kind != TOK_NUMBER) {
+    const token_t *num_tok = ast_token(ast, token);
+    if (num_tok == nullptr || num_tok->kind != TOK_NUMBER) {
         return LITERAL_NOT_NUMBER;
     }
-    str_t text = token_text(ast->src, &ast->tokens[token]);
+    str_t text = token_text(ast->src, num_tok);
 
     /* A radix prefix wins over the float test: 0xE is hex, not an exponent. */
     unsigned radix = 10;
@@ -306,11 +424,12 @@ static literal_status_t check_literal(const ast_t *ast, node_id_t id, bool negat
 
     if (type_is_float(target) && radix == 10) {
         double value = 0;
-        if (!parse_double(text, &value)) {
-            return LITERAL_OOM;
+        literal_status_t status = parse_double(text, negative, target, &value);
+        if (status != LITERAL_OK) {
+            return status;
         }
-        if (isinf(value) || (target == TYPE_F32 && fabs(value) > (double)FLT_MAX)) {
-            return LITERAL_OUT_OF_RANGE;
+        if (val != nullptr) {
+            val->f = value;
         }
         return LITERAL_OK;
     }
@@ -346,7 +465,13 @@ static literal_status_t check_literal(const ast_t *ast, node_id_t id, bool negat
     }
     if (type_is_float(target)) {
         bool too_big = isinf(real) || (target == TYPE_F32 && real > (double)FLT_MAX);
-        return too_big ? LITERAL_OUT_OF_RANGE : LITERAL_OK;
+        if (too_big) {
+            return LITERAL_OUT_OF_RANGE;
+        }
+        if (val != nullptr) {
+            val->f = negative ? -real : real;
+        }
+        return LITERAL_OK;
     }
     if (overflow) {
         return LITERAL_OUT_OF_RANGE;
@@ -354,25 +479,57 @@ static literal_status_t check_literal(const ast_t *ast, node_id_t id, bool negat
     if (type_is_int(target) && !int_fits(target, magnitude, negative)) {
         return LITERAL_OUT_OF_RANGE;
     }
+    if (val != nullptr) {
+        val->u = negative ? (uint64_t)0 - magnitude : magnitude;
+    }
     return LITERAL_OK;
+}
+
+bool type_is_int_literal(const ast_t *ast, node_id_t id) {
+    const ast_node_t *node = ast_get(ast, id);
+    if (node == nullptr || node->kind != AST_NUMBER) {
+        return false;
+    }
+    const token_t *tok = ast_token(ast, node->first_token);
+    if (tok == nullptr || tok->kind != TOK_NUMBER) {
+        return false;
+    }
+    str_t text = token_text(ast->src, tok);
+    if (text.len >= 2 && text.ptr[0] == '0' &&
+        (text.ptr[1] == 'x' || text.ptr[1] == 'X' || text.ptr[1] == 'b' || text.ptr[1] == 'B')) {
+        return true;
+    }
+    for (size_t i = 0; i < text.len; i++) {
+        char c = text.ptr[i];
+        if (c == '.' || c == 'e' || c == 'E') {
+            return false;
+        }
+    }
+    return true;
 }
 
 literal_status_t type_check_literal(const ast_t *ast, node_id_t id, bool negated,
                                     type_id_t *type) {
-    return check_literal(ast, id, negated, TYPE_NONE, type);
+    return check_literal(ast, id, negated, TYPE_NONE, type, nullptr);
 }
 
 literal_status_t type_check_literal_as(const ast_t *ast, node_id_t id, bool negated,
                                        type_id_t as) {
-    return check_literal(ast, id, negated, type_is_int(as) ? as : TYPE_NONE, nullptr);
+    return check_literal(ast, id, negated, type_is_int(as) ? as : TYPE_NONE, nullptr, nullptr);
+}
+
+literal_status_t type_eval_literal(const ast_t *ast, node_id_t id, bool negated, type_id_t as,
+                                   literal_val_t *out) {
+    return check_literal(ast, id, negated, type_is_int(as) ? as : TYPE_NONE, nullptr, out);
 }
 
 bool type_literal_range_deferred(const ast_t *ast, node_id_t id, bool negated) {
     type_id_t type = TYPE_ERROR;
     const ast_node_t *node = ast_get(ast, id);
     return !negated && node != nullptr && node->kind == AST_NUMBER &&
-           check_literal(ast, id, false, TYPE_NONE, &type) == LITERAL_OUT_OF_RANGE &&
-           type == TYPE_I64 && check_literal(ast, id, false, TYPE_UI64, nullptr) == LITERAL_OK;
+           check_literal(ast, id, false, TYPE_NONE, &type, nullptr) == LITERAL_OUT_OF_RANGE &&
+           type == TYPE_I64 &&
+           check_literal(ast, id, false, TYPE_UI64, nullptr, nullptr) == LITERAL_OK;
 }
 
 bool types_report(arena_t *arena, diag_array_t *diags, const ast_t *ast, node_id_t id,
@@ -382,8 +539,8 @@ bool types_report(arena_t *arena, diag_array_t *diags, const ast_t *ast, node_id
     }
     const ast_node_t *node = ast_get(ast, id);
     diag_t diag = {.line = 1, .col = 1};
-    if (node != nullptr && ast->tokens != nullptr && node->first_token < ast->ntokens) {
-        const token_t *tok = &ast->tokens[node->first_token];
+    const token_t *tok = node != nullptr ? ast_token(ast, node->first_token) : nullptr;
+    if (tok != nullptr) {
         diag.offset = tok->offset;
         diag.line = tok->line;
         diag.col = tok->col;

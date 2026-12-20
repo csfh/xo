@@ -318,7 +318,7 @@ const char *resolve_unsupported(const ast_t *ast, node_id_t id) {
         return "import is not supported yet in check v0";
     case AST_EXPORT:
         return "export is not supported yet in check v0";
-    case AST_RETURN:
+    case AST_ERR_RETURN:
         return "'!' error returns are not supported yet in check v0";
     case AST_ARM_DOLLAR:
     case AST_ARM_BANG:
@@ -365,9 +365,12 @@ static void set_oom(resolver_t *r) {
  */
 #define REPORT(r, id, ...)                                                       \
     do {                                                                         \
-        if ((r)->dead == 0 &&                                                    \
-            !types_report((r)->arena, (r)->diags, (r)->ast, (id), __VA_ARGS__)) { \
-            set_oom(r);                                                          \
+        if ((r)->dead == 0) {                                                    \
+            (r)->out->has_errors = true;                                         \
+            if (!types_report((r)->arena, (r)->diags, (r)->ast, (id),            \
+                              __VA_ARGS__)) {                                    \
+                set_oom(r);                                                      \
+            }                                                                    \
         }                                                                        \
     } while (0)
 
@@ -798,8 +801,17 @@ static bool match_completes(const resolver_t *r, node_id_t id) {
     node_list_t arms = ast_kids(r->ast, id);
     for (uint32_t i = 0; i < arms.len; i++) {
         const ast_node_t *arm = ast_get(r->ast, arms.items[i]);
-        if (arm == nullptr || walked_completes(r, arm_block(arm))) {
+        if (arm == nullptr) {
             return true;
+        }
+        if ((r->out->flags[arms.items[i]] & RESOLVE_F_UNREACHABLE) != 0) {
+            continue;
+        }
+        if (walked_completes(r, arm_block(arm))) {
+            return true;
+        }
+        if (arm->kind == AST_ARM_COLON) {
+            break;
         }
     }
     return false;
@@ -824,10 +836,8 @@ static bool loop_completes(const resolver_t *r, const ast_node_t *node, node_id_
 /* The 1-based line of node `id`'s first token, or 0. */
 static uint32_t node_line(const ast_t *ast, node_id_t id) {
     const ast_node_t *node = ast_get(ast, id);
-    if (node == nullptr || ast->tokens == nullptr || node->first_token >= ast->ntokens) {
-        return 0;
-    }
-    return ast->tokens[node->first_token].line;
+    const token_t *tok = node != nullptr ? ast_token(ast, node->first_token) : nullptr;
+    return tok != nullptr ? tok->line : 0;
 }
 
 /*
@@ -841,10 +851,10 @@ static void report_unreachable(resolver_t *r, node_id_t at, node_id_t stop) {
         return;
     }
     switch (node->kind) {
-    case AST_JUMP:
+    case AST_RETURN:
         REPORT(r, at, "unreachable code: nothing after the '^' on line %" PRIu32 " can run", line);
         break;
-    case AST_RETURN:
+    case AST_ERR_RETURN:
         REPORT(r, at, "unreachable code: nothing after the '!' on line %" PRIu32 " can run", line);
         break;
     case AST_BREAK:
@@ -910,6 +920,13 @@ static bool report_option_shape(resolver_t *r, const fn_ctx_t *ctx, uint32_t ind
     return true;
 }
 
+/* True when the function's return type cannot be determined or is unsupported. */
+static bool fn_return_unsupported(const fn_ctx_t *ctx, bool falls_off, bool option) {
+    return ctx->error_return || ctx->cut || option ||
+           (ctx->dead_value_return && !ctx->value_return && ctx->bare_return == NODE_NONE &&
+            !falls_off);
+}
+
 /*
  * Resolves the function literal `id` as a function of its own, bound to
  * `name` (empty when it is not a binding's initializer).
@@ -951,6 +968,8 @@ static void resolve_function(resolver_t *r, node_id_t id, str_t name) {
         const ast_node_t *body = ast_get(r->ast, node->a);
         if (body != nullptr && body->kind == AST_BLOCK) {
             resolve_stmts(r, node->a);
+        } else {
+            ctx.cut = true;
         }
         pop_scope(r, scope);
     }
@@ -968,9 +987,7 @@ static void resolve_function(resolver_t *r, node_id_t id, str_t name) {
     done->nslots = ctx.nslots;
     done->nparams = nparams;
     done->falls_off = falls_off;
-    /* Every `^ value` unreachable: the value it was meant to return is unknown. */
-    done->return_unsupported = ctx.error_return || ctx.cut || option ||
-                               (ctx.dead_value_return && !ctx.value_return);
+    done->return_unsupported = fn_return_unsupported(&ctx, falls_off, option);
     leave(r);
 }
 
@@ -983,8 +1000,7 @@ static void resolve_literal(resolver_t *r, node_id_t id, bool negated) {
     type_id_t type = TYPE_ERROR;
     literal_status_t status = type_check_literal(r->ast, id, negated, &type);
     uint32_t token = node->kind == AST_TAGGED ? node->last_token : node->first_token;
-    str_t text = token < r->ast->ntokens ? token_text(r->ast->src, &r->ast->tokens[token])
-                                         : (str_t){0};
+    str_t text = ast_token_text(r->ast, token);
     /* Mirrors type_check_literal(): `negated` does not apply to unsigned types. */
     bool negative =
         ((node->flags & AST_F_NEGATIVE) != 0) != (negated && !type_is_unsigned_int(type));
@@ -1017,9 +1033,6 @@ static void resolve_literal(resolver_t *r, node_id_t id, bool negated) {
         }
         REPORT(r, id, "literal '%s%.*s' is out of range for %s", minus, STR_ARG(text), name);
         break;
-    case LITERAL_OOM:
-        set_oom(r);
-        break;
     }
 }
 
@@ -1036,9 +1049,7 @@ static void report_unary_tag(resolver_t *r, node_id_t id, const ast_node_t *node
         return;
     }
     str_t tag = ast_node_text(r->ast, operand->a);
-    str_t digits = operand->last_token < r->ast->ntokens
-                       ? token_text(r->ast->src, &r->ast->tokens[operand->last_token])
-                       : (str_t){0};
+    str_t digits = ast_token_text(r->ast, operand->last_token);
     type_id_t type = TYPE_ERROR;
     literal_status_t status = type_check_literal(r->ast, node->a, true, &type);
     /* The suggestion has the sign the whole expression has: `-<i8> -1` is `<i8> 1`. */
@@ -1047,17 +1058,13 @@ static void report_unary_tag(resolver_t *r, node_id_t id, const ast_node_t *node
         REPORT(r, id, "unknown width tag '%.*s'", STR_ARG(tag));
         return;
     }
-    if (status == LITERAL_OOM) {
-        set_oom(r);
-        return;
-    }
     if (status == LITERAL_OK && !(minus && type_is_unsigned_int(type))) {
         REPORT(r, id, "a width tag cannot follow a unary '-': write '<%.*s> %s%.*s'", STR_ARG(tag),
                minus ? "-" : "", STR_ARG(digits));
         return;
     }
-    if (minus && type_is_unsigned_int(type)) {
-        /* `<ui8> -5` would be out of range: there is nothing to suggest. */
+    if (type_is_unsigned_int(type) && (minus || status == LITERAL_OUT_OF_RANGE)) {
+        /* `<ui8> -5` would be out of range, and `-<ui8> -5` came from a negative tag. */
         REPORT(r, id, "a width tag cannot follow a unary '-', and %.*s has no negative values",
                STR_ARG(tag));
         return;
@@ -1131,7 +1138,9 @@ static void resolve_expr(resolver_t *r, node_id_t id) {
         break;
     }
     default:
-        /* AST_TRUE, AST_FALSE, and AST_ERROR need nothing. */
+        if (node->kind == AST_ERROR) {
+            r->out->has_errors = true;
+        }
         break;
     }
     leave(r);
@@ -1281,6 +1290,9 @@ static void resolve_bind_item(resolver_t *r, ast_kind_t stmt_kind, node_id_t id)
             return;
         }
         resolve_expr(r, item->b);
+        /* Keep RESOLVE_F_ASSIGN even on rejection so check_bind_item() does
+         * not fall through into new-binding checks and emit cascades. */
+        r->out->flags[id] |= RESOLVE_F_ASSIGN;
         resolve_assign_to(r, item->a, id, target);
         return;
     }
@@ -1312,13 +1324,22 @@ static void resolve_bind_item(resolver_t *r, ast_kind_t stmt_kind, node_id_t id)
     bind_kind_t kind = stmt_kind == AST_TILDE_BIND ? BIND_TILDE
                        : stmt_kind == AST_HASH_BIND ? BIND_HASH
                                                     : BIND_DOLLAR;
-    declare(r, item->a, id, kind, NODE_NONE);
+    node_id_t fn_value =
+        (stmt_kind != AST_TILDE_BIND && init != nullptr && init->kind == AST_FUNCTION) ? item->b
+                                                                                       : NODE_NONE;
+    declare(r, item->a, id, kind, fn_value);
 }
 
 /* Resolves a block in a scope of its own. */
 static void resolve_block(resolver_t *r, node_id_t id) {
     const ast_node_t *node = ast_get(r->ast, id);
     if (node == nullptr || node->kind != AST_BLOCK) {
+        if (node != nullptr && node->kind == AST_ERROR) {
+            r->out->has_errors = true;
+        }
+        if (r->dead == 0) {
+            r->fn->cut = true;
+        }
         return;
     }
     scope_t *scope = push_scope(r, id, false);
@@ -1337,7 +1358,7 @@ static void resolve_stmt(resolver_t *r, node_id_t id) {
     }
     /* Unreachable code adds nothing to the function's returns. */
     bool live = r->dead == 0;
-    if (node->kind == AST_RETURN) {
+    if (node->kind == AST_ERR_RETURN) {
         if (r->fn->fn == 0) {
             REPORT(r, id, "'!' error return outside a function");
             return;
@@ -1348,13 +1369,17 @@ static void resolve_stmt(resolver_t *r, node_id_t id) {
     const char *unsupported = resolve_unsupported(r->ast, id);
     if (unsupported != nullptr) {
         REPORT(r, id, "%s", unsupported);
+        if (live && (node->kind == AST_LOOP || node->kind == AST_SPAWN ||
+                     node->kind == AST_JOIN || node->kind == AST_EFFECT)) {
+            r->fn->cut = true;
+        }
         return;
     }
     if (!enter(r, id)) {
         return;
     }
     switch (node->kind) {
-    case AST_JUMP:
+    case AST_RETURN:
         /*
          * `^ value` returns; a bare `^` (a == NODE_NONE) returns unit, or
          * "none" in a function that also has a `^ value` (see
@@ -1440,15 +1465,68 @@ static void resolve_stmt(resolver_t *r, node_id_t id) {
         if (arms.len == 0) {
             REPORT(r, id, "a match needs at least one arm");
         }
+        node_id_t default_arm = NODE_NONE;
+        bool saw_true = false;
+        bool saw_false = false;
         for (uint32_t i = 0; i < arms.len; i++) {
             const ast_node_t *arm = ast_get(r->ast, arms.items[i]);
             if (arm == nullptr) {
                 continue;
             }
+            if (default_arm != NODE_NONE) {
+                if (i == default_arm + 1) {
+                    REPORT(r, arms.items[i],
+                           "unreachable code: nothing after the ':' arm on line %" PRIu32
+                           " can run",
+                           node_line(r->ast, arms.items[default_arm]));
+                }
+                r->out->flags[arms.items[i]] |= RESOLVE_F_UNREACHABLE;
+                r->dead++;
+                const char *arm_unsupported = resolve_unsupported(r->ast, arms.items[i]);
+                if (arm_unsupported == nullptr) {
+                    if (arm->kind == AST_ARM_COND) {
+                        node_list_t conds = ast_kids(r->ast, arms.items[i]);
+                        for (uint32_t j = 0; j < conds.len; j++) {
+                            resolve_expr(r, conds.items[j]);
+                        }
+                    }
+                    resolve_block(r, arm->a);
+                }
+                r->dead--;
+                continue;
+            }
+            if (arm->kind == AST_ERROR) {
+                r->out->has_errors = true;
+                if (live) {
+                    r->fn->cut = true;
+                }
+                continue;
+            }
             const char *arm_unsupported = resolve_unsupported(r->ast, arms.items[i]);
             if (arm_unsupported != nullptr) {
                 REPORT(r, arms.items[i], "%s", arm_unsupported);
+                if (live) {
+                    r->fn->cut = true;
+                }
                 continue;
+            }
+            bool dup_bool = (arm->kind == AST_ARM_PIPE && saw_true) ||
+                            (arm->kind == AST_ARM_FALSE && saw_false);
+            if (dup_bool) {
+                REPORT(r, arms.items[i], "unreachable code: duplicate '%s' arm",
+                       arm->kind == AST_ARM_PIPE ? "|" : "_");
+                r->out->flags[arms.items[i]] |= RESOLVE_F_UNREACHABLE;
+                r->dead++;
+                resolve_block(r, arm->a);
+                r->dead--;
+                continue;
+            }
+            if (arm->kind == AST_ARM_PIPE) {
+                saw_true = true;
+            } else if (arm->kind == AST_ARM_FALSE) {
+                saw_false = true;
+            } else if (arm->kind == AST_ARM_COLON) {
+                default_arm = i;
             }
             if (arm->kind == AST_ARM_COND) {
                 node_list_t conds = ast_kids(r->ast, arms.items[i]);
@@ -1461,7 +1539,12 @@ static void resolve_stmt(resolver_t *r, node_id_t id) {
         break;
     }
     default:
-        /* AST_ERROR: the parser reported it. */
+        if (node->kind == AST_ERROR) {
+            r->out->has_errors = true;
+            if (live) {
+                r->fn->cut = true;
+            }
+        }
         break;
     }
     leave(r);
@@ -1516,10 +1599,10 @@ static void resolve_stmts(resolver_t *r, node_id_t block) {
             continue;
         }
         switch (stmt->kind) {
-        case AST_JUMP:
+        case AST_RETURN:
             stop = id;
             break;
-        case AST_RETURN:
+        case AST_ERR_RETURN:
             /* Outside a function a `!` was reported and leaves nothing. */
             stop = r->fn->fn != 0 ? id : NODE_NONE;
             break;
@@ -1682,7 +1765,8 @@ resolve_t resolve_file(arena_t *arena, const ast_t *ast, diag_array_t *diags) {
     }
     out.fns.items[0].nslots = main_fn.nslots;
     out.fns.items[0].falls_off = walked_completes(&r, 0);
+    bool main_option = report_option_shape(&r, &main_fn, 0, out.fns.items[0].falls_off);
     out.fns.items[0].return_unsupported =
-        report_option_shape(&r, &main_fn, 0, out.fns.items[0].falls_off) || main_fn.cut;
+        fn_return_unsupported(&main_fn, out.fns.items[0].falls_off, main_option);
     return out;
 }

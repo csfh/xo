@@ -66,10 +66,26 @@ const ast_node_t *ast_get(const ast_t *ast, node_id_t id) {
 node_list_t ast_kids(const ast_t *ast, node_id_t id) {
     const ast_node_t *node = ast_get(ast, id);
     if (node == nullptr || ast->kids == nullptr || node->kids >= ast->nkids ||
+        ast->kids[node->kids] == 0 ||
         ast->kids[node->kids] > ast->nkids - node->kids - 1) {
         return (node_list_t){0};
     }
     return (node_list_t){.items = &ast->kids[node->kids + 1], .len = ast->kids[node->kids]};
+}
+
+const token_t *ast_token(const ast_t *ast, uint32_t index) {
+    if (ast == nullptr || ast->tokens == nullptr || index >= ast->ntokens) {
+        return nullptr;
+    }
+    return &ast->tokens[index];
+}
+
+str_t ast_token_text(const ast_t *ast, uint32_t index) {
+    const token_t *tok = ast_token(ast, index);
+    if (tok == nullptr) {
+        return (str_t){0};
+    }
+    return token_text(ast->src, tok);
 }
 
 str_t ast_node_text(const ast_t *ast, node_id_t id) {
@@ -83,12 +99,16 @@ str_t ast_node_text(const ast_t *ast, node_id_t id) {
     }
     const token_t *first = &ast->tokens[node->first_token];
     const token_t *last = &ast->tokens[node->last_token];
-    if (last->offset < first->offset) {
+    if (first->offset > ast->src.len || first->len > ast->src.len - first->offset ||
+        last->offset < first->offset || last->offset > ast->src.len ||
+        last->len > ast->src.len - last->offset) {
         return (str_t){0};
     }
-    str_t text = token_text(ast->src, first);
-    text.len = (size_t)last->offset + last->len - first->offset;
-    return text;
+    size_t len = (size_t)last->offset + last->len - first->offset;
+    if (ast->src.ptr == nullptr) {
+        return len == 0 ? (str_t){.ptr = "", .len = 0} : (str_t){0};
+    }
+    return (str_t){.ptr = ast->src.ptr + first->offset, .len = len};
 }
 
 /* Same escapes as print_quoted() in main.c. `text` may be NULL when `len` is 0. */
@@ -126,11 +146,12 @@ static void print_indent(FILE *out, int indent) {
 
 /* Quotes tokens[index], or `""` when the index is out of range. */
 static void print_token(FILE *out, const ast_t *ast, uint32_t index) {
-    if (ast->tokens == nullptr || index >= ast->ntokens) {
+    const token_t *tok = ast_token(ast, index);
+    if (tok == nullptr) {
         fputs("\"\"", out);
         return;
     }
-    str_t text = token_text(ast->src, &ast->tokens[index]);
+    str_t text = token_text(ast->src, tok);
     print_quoted(out, text.ptr, text.len);
 }
 
@@ -281,13 +302,13 @@ static print_frame_t *grow_print_stack(arena_t *arena, print_frame_t *stack, siz
                                        size_t *cap) {
     size_t ncap = *cap == 0 ? 64 : *cap * 2;
     if (ncap < *cap || ncap > SIZE_MAX / sizeof(print_frame_t)) {
-        return NULL;
+        return nullptr;
     }
     print_frame_t *grown = arena_alloc(arena, ncap * sizeof(print_frame_t));
-    if (grown == NULL) {
-        return NULL;
+    if (grown == nullptr) {
+        return nullptr;
     }
-    if (used > 0 && stack != NULL) {
+    if (used > 0 && stack != nullptr) {
         memcpy(grown, stack, used * sizeof(print_frame_t));
     }
     *cap = ncap;
@@ -315,8 +336,8 @@ bool ast_print(const ast_t *ast, FILE *out) {
 
     size_t cap = 0;
     size_t used = 0;
-    print_frame_t *stack = grow_print_stack(ast->arena, NULL, 0, &cap);
-    if (stack == NULL) {
+    print_frame_t *stack = grow_print_stack(ast->arena, nullptr, 0, &cap);
+    if (stack == nullptr) {
         return false;
     }
     stack[used++] = (print_frame_t){.id = 0};
@@ -331,13 +352,9 @@ bool ast_print(const ast_t *ast, FILE *out) {
 
         node_list_t kids = ast_kids(ast, frame->id);
         if (frame->phase == 0) {
-            uint32_t line = 0;
-            uint32_t col = 0;
-            if (ast->tokens != nullptr && node->first_token < ast->ntokens) {
-                const token_t *first = &ast->tokens[node->first_token];
-                line = first->line;
-                col = (uint32_t)first->col;
-            }
+            const token_t *first = ast_token(ast, node->first_token);
+            uint32_t line = first != nullptr ? first->line : 0;
+            uint32_t col = first != nullptr ? (uint32_t)first->col : 0;
             print_indent(out, frame->indent);
             fprintf(out, "(%s #%" PRIu32 " %" PRIu32 ":%" PRIu32, ast_kind_name(node->kind),
                     frame->id, line, col);
@@ -368,7 +385,7 @@ bool ast_print(const ast_t *ast, FILE *out) {
             int child_indent = frame->indent + 1;
             if (used == cap) {
                 stack = grow_print_stack(ast->arena, stack, used, &cap);
-                if (stack == NULL) {
+                if (stack == nullptr) {
                     return false;
                 }
             }

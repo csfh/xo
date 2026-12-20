@@ -66,9 +66,11 @@ static void test_fixed_types_and_interning(void) {
     CHECK(!type_get(&table, TYPE_UI16)->is_signed);
     CHECK(type_get(&table, TYPE_F32)->kind == TYPE_KIND_FLOAT);
 
-    /* A primitive interned again is the fixed id; a function type is new once. */
-    CHECK(type_intern(&table, (type_t){.kind = TYPE_KIND_INT, .is_signed = true, .bits = 16,
-                                       .fn_node = NODE_NONE}) == TYPE_I16);
+    /* A primitive interned with zero-initialized unused fields still matches its fixed id. */
+    CHECK(type_intern(&table, (type_t){.kind = TYPE_KIND_INT, .is_signed = true, .bits = 16}) ==
+          TYPE_I16);
+    CHECK(type_intern(&table, (type_t){.kind = TYPE_KIND_BOOL, .bits = 99}) == TYPE_BOOL);
+    CHECK(type_fn(&table, NODE_NONE) == TYPE_NONE);
     type_id_t f = type_fn(&table, 7);
     CHECK(f == TYPE_FIRST_FN);
     CHECK(type_fn(&table, 7) == f);
@@ -164,6 +166,35 @@ static void test_literals(void) {
         ast_t ast = {.arena = arena, .nodes = {.items = &node, .len = 1, .cap = 1},
                      .tokens = toks, .ntokens = 2, .src = STR("0b2")};
         CHECK(type_check_literal(&ast, 0, false, &type) == LITERAL_BAD_DIGIT);
+        /* Malformed decimal float tokens must not slip through strtod(). */
+        ast.src = STR("1.2.3");
+        toks[0].len = 5;
+        CHECK(type_check_literal(&ast, 0, false, &type) == LITERAL_BAD_DIGIT);
+        ast.src = STR("1e");
+        toks[0].len = 2;
+        CHECK(type_check_literal(&ast, 0, false, &type) == LITERAL_BAD_DIGIT);
+        arena_destroy(arena);
+    }
+
+    /* type_is_int_literal() and type_eval_literal(). */
+    {
+        arena_t *arena = arena_create(4096);
+        REQUIRE(arena != nullptr);
+        diag_array_t diags = {0};
+        ast_t ast = parse_text(arena, "$ a = 128\n$ b = 1.5\n$ c = <f64> 0x1_0000_0000_0000_0000\n",
+                               &diags);
+        node_id_t n128 = nth_kind(&ast, AST_NUMBER, 0);
+        node_id_t n15 = nth_kind(&ast, AST_NUMBER, 1);
+        node_id_t nhex = nth_kind(&ast, AST_TAGGED, 0);
+        CHECK(type_is_int_literal(&ast, n128));
+        CHECK(!type_is_int_literal(&ast, n15));
+        CHECK(!type_is_int_literal(&ast, nhex));
+        literal_val_t v = {0};
+        CHECK(type_eval_literal(&ast, n128, true, TYPE_I8, &v) == LITERAL_OK &&
+              (int8_t)v.u == -128);
+        CHECK(type_eval_literal(&ast, n15, false, TYPE_NONE, &v) == LITERAL_OK && v.f == 1.5);
+        CHECK(type_eval_literal(&ast, nhex, false, TYPE_NONE, &v) == LITERAL_OK &&
+              v.f == 18446744073709551616.0);
         arena_destroy(arena);
     }
 
@@ -224,7 +255,6 @@ static void test_lookup_helpers(void) {
     CHECK(check_find_instance(&check, (inst_key_t){.fn = {0}}) == 0);
     CHECK(check_instance(&check, 0)->return_type == TYPE_I64);
     CHECK(check_instance(&check, 1)->return_type == TYPE_I64);
-    CHECK(check_instance(&check, 1)->state == INST_DONE);
     CHECK(check_instance(&check, 2) == nullptr);
 
     /* The parameter is a binding with a slot; its uses name its symbol. */
@@ -363,11 +393,15 @@ static void test_duplicate_diag_merged(void) {
  * `oom`, never a crash, and some countdown must let the check finish.
  */
 static void test_oom_is_reported(void) {
-    static const char text[] = "$ f = (n) {\n"
+    static const char text[] = "# K = 10\n"
+                               "$ f = (n) {\n"
                                "  ? n > 1 {\n"
                                "    ^ f(n - 1) * n\n"
                                "  }\n"
-                               "  ^ 1\n"
+                               "  | n {\n"
+                               "    0 { ^ K }\n"
+                               "    : { ^ 1 }\n"
+                               "  }\n"
                                "}\n"
                                "$ g = (n) {\n"
                                "  ^ g(n)\n"
@@ -482,6 +516,7 @@ static void test_unary_tag_suggestions(void) {
     CHECK(strstr(diags.items[1].message, "write '<i8> 128'") == nullptr);
     CHECK(strstr(diags.items[2].message, "write '<i8> -200'") == nullptr);
     CHECK(strstr(diags.items[3].message, "write '<ui8> 5'") == nullptr);
+    CHECK(strstr(diags.items[3].message, "ui8 has no negative values") != nullptr);
     CHECK(strstr(diags.items[4].message, "unary '!'") != nullptr);
     arena_destroy(arena);
 }
@@ -576,6 +611,154 @@ static void test_check_null_diags_and_oom_ast(void) {
     arena_destroy(arena);
 }
 
+/* Regression tests for unreachable constants, failed immutable reassigns,
+ * redeclared function fn_value, dead_value_return, match arms after ':',
+ * unnamed note signatures, and check.has_errors. */
+static void test_check_regressions(void) {
+    /* Unreachable `#` constant read by reachable pre-declared function still reports its error. */
+    {
+        arena_t *arena = arena_create(4096);
+        REQUIRE(arena != nullptr);
+        diag_array_t diags = {0};
+        ast_t ast = parse_text(arena,
+                               "$ caller = () {\n"
+                               "  ^ f()\n"
+                               "}\n"
+                               "$ r = caller()\n"
+                               "^ 0\n"
+                               "# BAD = <i8> 1 + <i16> 1\n"
+                               "$ f = () {\n"
+                               "  ^ BAD\n"
+                               "}\n",
+                               &diags);
+        check_t check = check_file(arena, &ast, &diags);
+        REQUIRE(!check.oom && check.has_errors);
+        CHECK(has_diag(&diags, "mismatched operand types"));
+        arena_destroy(arena);
+    }
+
+    /* Failed `~` reassign to `$`/`#` must not cascade into new-binding or i64-range errors. */
+    {
+        arena_t *arena = arena_create(4096);
+        REQUIRE(arena != nullptr);
+        diag_array_t diags = {0};
+        ast_t ast = parse_text(arena,
+                               "$ u = () {}\n"
+                               "$ x = <ui64> 1\n"
+                               "~ x = 18446744073709551615\n"
+                               "~ x = u()\n",
+                               &diags);
+        check_t check = check_file(arena, &ast, &diags);
+        REQUIRE(!check.oom && check.has_errors);
+        CHECK(diags.len == 2);
+        CHECK(!has_diag(&diags, "cannot bind"));
+        CHECK(!has_diag(&diags, "out of range"));
+        arena_destroy(arena);
+    }
+
+    /* Redeclared `$` function keeps fn_value so later functions do not emit false capture. */
+    {
+        arena_t *arena = arena_create(4096);
+        REQUIRE(arena != nullptr);
+        diag_array_t diags = {0};
+        ast_t ast = parse_text(arena,
+                               "$ f = () {\n"
+                               "  ^ 1\n"
+                               "}\n"
+                               "$ f = () {\n"
+                               "  ^ 2.5\n"
+                               "}\n"
+                               "$ g = () {\n"
+                               "  ^ f()\n"
+                               "}\n"
+                               "$ r = g()\n",
+                               &diags);
+        check_t check = check_file(arena, &ast, &diags);
+        REQUIRE(!check.oom && check.has_errors);
+        CHECK(diags.len == 1);
+        CHECK(has_diag(&diags, "already declared"));
+        CHECK(!has_diag(&diags, "bound outside this function"));
+        arena_destroy(arena);
+    }
+
+    /* dead_value_return matches between <main> and functions; live bare '^' yields unit. */
+    {
+        arena_t *arena = arena_create(4096);
+        REQUIRE(arena != nullptr);
+        diag_array_t d1 = {0};
+        ast_t a1 = parse_text(arena, "* {}\n^ 1\n", &d1);
+        check_t c1 = check_file(arena, &a1, &d1);
+        REQUIRE(!c1.oom);
+        CHECK(check_instance(&c1, 0)->return_type == TYPE_ERROR);
+
+        diag_array_t d2 = {0};
+        ast_t a2 = parse_text(arena, "$ f = () {\n  ^\n  ^ 1\n}\nf()\n", &d2);
+        check_t c2 = check_file(arena, &a2, &d2);
+        REQUIRE(!c2.oom);
+        CHECK(check_instance(&c2, 1)->return_type == TYPE_UNIT);
+        arena_destroy(arena);
+    }
+
+    /* Arms after ':' and duplicate '|'/'_' arms are unreachable and do not skew option shape. */
+    {
+        arena_t *arena = arena_create(4096);
+        REQUIRE(arena != nullptr);
+        diag_array_t diags = {0};
+        ast_t ast = parse_text(arena,
+                               "$ f = (n) {\n"
+                               "  | n {\n"
+                               "    : {\n"
+                               "      ^ 1\n"
+                               "    }\n"
+                               "    2 {\n"
+                               "      $ x = 1\n"
+                               "    }\n"
+                               "  }\n"
+                               "}\n"
+                               "$ r = f(1)\n",
+                               &diags);
+        check_t check = check_file(arena, &ast, &diags);
+        REQUIRE(!check.oom && check.has_errors);
+        CHECK(diags.len == 1);
+        CHECK(has_diag(&diags, "nothing after the ':' arm"));
+        CHECK(!has_diag(&diags, "option-shaped"));
+        arena_destroy(arena);
+    }
+
+    /* Anonymous function signature in notes uses <fn#N>(...) rather than "this function(...)". */
+    {
+        arena_t *arena = arena_create(4096);
+        REQUIRE(arena != nullptr);
+        diag_array_t diags = {0};
+        ast_t ast = parse_text(arena,
+                               "$ apply = (fn, x) {\n"
+                               "  ^ fn(x)\n"
+                               "}\n"
+                               "$ r = apply((x) {\n"
+                               "  ^ x + 2.5\n"
+                               "}, 1)\n",
+                               &diags);
+        check_t check = check_file(arena, &ast, &diags);
+        REQUIRE(!check.oom && check.has_errors && check.notes.len > 0);
+        CHECK(strstr(check.notes.items[0].note.message, "in <fn#") != nullptr);
+        arena_destroy(arena);
+    }
+
+    /* has_errors is true even when diags == nullptr, and false on a clean file. */
+    {
+        arena_t *arena = arena_create(4096);
+        REQUIRE(arena != nullptr);
+        diag_array_t diags = {0};
+        ast_t bad = parse_text(arena, "$ x = 1 + |\n", &diags);
+        check_t c_bad = check_file(arena, &bad, nullptr);
+        CHECK(!c_bad.oom && c_bad.has_errors);
+        ast_t ok = parse_text(arena, "$ x = 1 === 1\n$ y = 1 !== 2\n", &diags);
+        check_t c_ok = check_file(arena, &ok, nullptr);
+        CHECK(!c_ok.oom && !c_ok.has_errors);
+        arena_destroy(arena);
+    }
+}
+
 int main(void) {
     RUN(test_fixed_types_and_interning);
     RUN(test_literals);
@@ -590,6 +773,7 @@ int main(void) {
     RUN(test_kept_diag_survives_recheck);
     RUN(test_find_instance_arities);
     RUN(test_check_null_diags_and_oom_ast);
+    RUN(test_check_regressions);
     RUN(test_oom_is_reported);
     return test_failures != 0;
 }

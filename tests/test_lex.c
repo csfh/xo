@@ -103,14 +103,12 @@ static void test_appends_to_existing_diags(void) {
 /*
  * Fails each arena allocation of a scan in turn: every growth of the
  * diagnostic list (the source has enough errors to grow it past its first
- * capacity) and the final copy of the tokens into the arena. A failed scan must
- * keep a prefix of the full scan's tokens and diagnostics and must not end
- * in TOK_EOF. Completion is therefore monotonic in the countdown: once a
- * countdown is large enough to finish, every larger one finishes too. A
- * scan that swallowed a failure and kept going would finish at that
- * countdown and then stop finishing at the next one.
+ * capacity) and the final copy of the tokens into the arena. A failed scan
+ * returns an empty token array (`len == 0 && items == nullptr`) while keeping
+ * a prefix of the diagnostics. Completion is monotonic in the countdown:
+ * once a countdown is large enough to finish, every larger one finishes too.
  */
-static void test_oom_keeps_stored_prefix(void) {
+static void test_oom_returns_empty(void) {
     char text[2048] = "";
     for (int i = 0; i < 20; i++) {
         strcat(text, "? f((a) {\n  - r = [a, `] ; c\n}) {\n}\n");
@@ -122,6 +120,7 @@ static void test_oom_keeps_stored_prefix(void) {
     diag_array_t full_diags = {};
     token_array_t full = lex_bytes(full_arena, text, len, &full_diags);
     REQUIRE(full.len > 0 && full.items[full.len - 1].kind == TOK_EOF);
+    REQUIRE(full.cap == full.len);
     REQUIRE(full_diags.len == 20);
 
     bool reached_success = false;
@@ -133,24 +132,28 @@ static void test_oom_keeps_stored_prefix(void) {
         token_array_t tokens = lex_bytes(arena, text, len, &diags);
         arena_test_fail_after(-1);
 
-        bool complete = tokens.len > 0 && tokens.items[tokens.len - 1].kind == TOK_EOF;
-        CHECK(tokens.len <= full.len);
+        bool complete = tokens.len > 0;
         CHECK(diags.len <= full_diags.len);
-        for (size_t i = 0; i < tokens.len && i < full.len; i++) {
-            CHECK(same_token(&tokens.items[i], &full.items[i]));
-        }
         for (size_t i = 0; i < diags.len && i < full_diags.len; i++) {
+            CHECK(diags.items[i].offset == full_diags.items[i].offset);
             CHECK(diags.items[i].line == full_diags.items[i].line);
             CHECK(diags.items[i].col == full_diags.items[i].col);
         }
         if (complete) {
-            CHECK(tokens.len == full.len);
+            CHECK(tokens.len == full.len && tokens.cap == tokens.len);
+            CHECK(tokens.items[tokens.len - 1].kind == TOK_EOF);
+            for (size_t i = 0; i < tokens.len && i < full.len; i++) {
+                CHECK(same_token(&tokens.items[i], &full.items[i]));
+            }
             CHECK(diags.len == full_diags.len);
             reached_success = true;
-        } else if (reached_success) {
-            fprintf(stderr, "scan failed at countdown %d after an earlier one finished\n",
-                    countdown);
-            CHECK(!reached_success);
+        } else {
+            CHECK(tokens.len == 0 && tokens.items == nullptr);
+            if (reached_success) {
+                fprintf(stderr, "scan failed at countdown %d after an earlier one finished\n",
+                        countdown);
+                CHECK(!reached_success);
+            }
         }
         arena_destroy(arena);
     }
@@ -161,12 +164,12 @@ static void test_oom_keeps_stored_prefix(void) {
 void lex_test_fail_growth_after(int count);
 
 /*
- * Fails each growth of the lexer's scratch token buffer in turn. The tokens
- * already stored must come back as an exact prefix of the full scan, without
- * TOK_EOF, at their exact size; once no growth fails the scan is whole.
+ * Fails each growth of the lexer's scratch token buffer in turn. Each failure
+ * returns an empty token array without copying a partial prefix into the
+ * arena; once no growth fails the scan is whole at its exact size.
  * LeakSanitizer checks the buffer is freed on every path.
  */
-static void test_growth_failure_keeps_prefix(void) {
+static void test_growth_failure_returns_empty(void) {
     char text[4096] = "";
     for (int i = 0; i < 200; i++) {
         strcat(text, "a b c\n");
@@ -175,17 +178,20 @@ static void test_growth_failure_keeps_prefix(void) {
     arena_t *arena = arena_create(1 << 16);
     REQUIRE(arena != nullptr);
     token_array_t full = lex_bytes(arena, text, len, nullptr);
-    REQUIRE(full.len == 801);
+    REQUIRE(full.len == 801 && full.cap == full.len);
     /* 801 tokens take four growths (to 64, 192, 448, and 960 tokens). */
-    static const size_t kept[] = {0, 64, 192, 448, 801};
-    for (int countdown = 0; countdown < 5; countdown++) {
+    for (int countdown = 0; countdown < 4; countdown++) {
         lex_test_fail_growth_after(countdown);
         token_array_t tokens = lex_bytes(arena, text, len, nullptr);
         lex_test_fail_growth_after(-1);
-        CHECK(tokens.len == kept[countdown] && tokens.cap == tokens.len);
-        for (size_t i = 0; i < tokens.len; i++) {
-            CHECK(same_token(&tokens.items[i], &full.items[i]));
-        }
+        CHECK(tokens.len == 0 && tokens.items == nullptr && tokens.cap == 0);
+    }
+    lex_test_fail_growth_after(4);
+    token_array_t tokens = lex_bytes(arena, text, len, nullptr);
+    lex_test_fail_growth_after(-1);
+    REQUIRE(tokens.len == full.len && tokens.cap == tokens.len);
+    for (size_t i = 0; i < tokens.len; i++) {
+        CHECK(same_token(&tokens.items[i], &full.items[i]));
     }
     arena_destroy(arena);
 }
@@ -316,25 +322,31 @@ static bool is_well_formed_newline(const char *text, size_t len) {
 }
 
 static bool has_line_break(const char *text, size_t len) {
-    return memchr(text, '\n', len) != nullptr || memchr(text, '\r', len) != nullptr;
+    return len > 0 && (memchr(text, '\n', len) != nullptr || memchr(text, '\r', len) != nullptr);
 }
 
 static bool diag_inside(const diag_array_t *diags, const token_t *token) {
     for (size_t i = 0; i < diags->len; i++) {
         const diag_t *diag = &diags->items[i];
-        if (diag->line == token->line && diag->col >= token->col &&
-            diag->col - token->col < token->len) {
+        if (diag->offset >= token->offset && diag->offset - token->offset < token->len) {
             return true;
         }
     }
     return false;
 }
 
-static bool diags_in_source_order(const diag_array_t *diags) {
-    for (size_t i = 1; i < diags->len; i++) {
-        const diag_t *a = &diags->items[i - 1];
-        const diag_t *b = &diags->items[i];
-        if (b->line < a->line || (b->line == a->line && b->col < a->col)) {
+static bool diags_valid_and_ordered(const char *src, size_t len, const diag_array_t *diags) {
+    source_cursor_t cursor = {.offset = 0, .line = 1, .col = 1};
+    for (size_t i = 0; i < diags->len; i++) {
+        const diag_t *d = &diags->items[i];
+        if (d->message == nullptr || d->offset > len) {
+            return false;
+        }
+        if (i > 0 && d->offset < diags->items[i - 1].offset) {
+            return false;
+        }
+        advance_cursor(&cursor, src, len, d->offset);
+        if (d->line != cursor.line || d->col != cursor.col) {
             return false;
         }
     }
@@ -344,7 +356,8 @@ static bool diags_in_source_order(const diag_array_t *diags) {
 /* Returns false at the first broken invariant so one input reports once. */
 static bool stream_invariants_hold(const char *src, size_t len, const token_array_t *tokens,
                                    const diag_array_t *diags) {
-    if (tokens->len == 0 || tokens->items[tokens->len - 1].kind != TOK_EOF) {
+    if (tokens->len == 0 || tokens->cap != tokens->len ||
+        tokens->items[tokens->len - 1].kind != TOK_EOF) {
         return false;
     }
     source_cursor_t cursor = {.offset = 0, .line = 1, .col = 1};
@@ -381,7 +394,7 @@ static bool stream_invariants_hold(const char *src, size_t len, const token_arra
         }
         advance_cursor(&cursor, src, len, offset + token->len);
     }
-    return diags_in_source_order(diags);
+    return diags_valid_and_ordered(src, len, diags);
 }
 
 /*
@@ -398,10 +411,10 @@ static void test_source_too_large_is_refused(void) {
     arena_t *arena = arena_create(256);
     REQUIRE(arena != nullptr);
     diag_array_t diags = {};
-    token_array_t tokens = lex_bytes(arena, guard, (size_t)UINT32_MAX + 1, &diags);
+    token_array_t tokens = lex_bytes(arena, guard, LEX_SOURCE_MAX + 1, &diags);
     REQUIRE(tokens.len == 1 && diags.len == 1);
     CHECK(tokens.items[0].kind == TOK_EOF && tokens.items[0].offset == 0);
-    CHECK(diags.items[0].line == 1 && diags.items[0].col == 1);
+    CHECK(diags.items[0].offset == 0 && diags.items[0].line == 1 && diags.items[0].col == 1);
     CHECK(strcmp(diags.items[0].message, "source file is too large") == 0);
     arena_destroy(arena);
     munmap(guard, (size_t)page);
@@ -423,6 +436,7 @@ static void test_long_line_column_saturates(void) {
     CHECK(tokens.items[0].kind == TOK_IDENT && tokens.items[0].offset == pad);
     CHECK(tokens.items[0].col == TOKEN_COL_MAX && tokens.items[1].col == TOKEN_COL_MAX);
     CHECK(tokens.items[2].kind == TOK_EOF && tokens.items[2].col == TOKEN_COL_MAX);
+    CHECK(diags.items[0].offset == pad + 1);
     CHECK(diags.items[0].col == TOKEN_COL_MAX);
     arena_destroy(arena);
     free(text);
@@ -443,10 +457,11 @@ static void test_invariants_hold_under_fuzz(void) {
     char scratch[MAX_LEN];
     for (int iteration = 0; iteration < ITERATIONS; iteration++) {
         size_t len = fuzz_input(scratch, MAX_LEN);
-        char *src = malloc(len + 1);
-        REQUIRE(src != nullptr);
-        memcpy(src, scratch, len);
-        src[len] = '\0';
+        char *src = len > 0 ? malloc(len) : nullptr;
+        REQUIRE(len == 0 || src != nullptr);
+        if (len > 0) {
+            memcpy(src, scratch, len);
+        }
 
         arena_t *arena = arena_create(256);
         REQUIRE(arena != nullptr);
@@ -471,17 +486,191 @@ static void test_invariants_hold_under_fuzz(void) {
     }
 }
 
+static void test_null_ptr_nonzero_len_is_empty(void) {
+    arena_t *arena = arena_create(256);
+    REQUIRE(arena != nullptr);
+    diag_array_t diags = {};
+    token_array_t tokens = lex_file(arena, (str_t){.ptr = nullptr, .len = 4}, &diags);
+    CHECK(tokens.len == 0 && tokens.items == nullptr && diags.len == 0);
+    arena_destroy(arena);
+}
+
+static void test_token_text_bounds(void) {
+    str_t src = STR("abc");
+    token_t ok = {.offset = 1, .len = 2, .line = 1, .col = 2, .kind = TOK_IDENT};
+    CHECK(str_eq_cstr(token_text(src, &ok), "bc"));
+    CHECK(token_text(src, nullptr).len == 0);
+
+    token_t bad_null = {.offset = 0, .len = 2, .line = 1, .col = 1, .kind = TOK_IDENT};
+    CHECK(token_text((str_t){.ptr = nullptr, .len = 0}, &bad_null).len == 0);
+
+    token_t bad_off = {.offset = 4, .len = 0, .line = 1, .col = 5, .kind = TOK_EOF};
+    CHECK(token_text(src, &bad_off).len == 0);
+
+    token_t bad_len = {.offset = 2, .len = 2, .line = 1, .col = 3, .kind = TOK_IDENT};
+    CHECK(token_text(src, &bad_len).len == 0);
+}
+
+/* Sub-slices of str_t are not NUL-terminated; lex_file() must stop at src.len. */
+static void test_non_nul_slices(void) {
+    arena_t *arena = arena_create(512);
+    REQUIRE(arena != nullptr);
+    struct {
+        const char *backing;
+        size_t len;
+        token_kind_t kind;
+        const char *want;
+    } cases[] = {
+        {"abcdef", 3, TOK_IDENT, "abc"},
+        {"123456", 3, TOK_NUMBER, "123"},
+        {"12.34", 2, TOK_NUMBER, "12"},
+        {"10msx", 3, TOK_DURATION, "10m"},
+        {"10ms", 4, TOK_DURATION, "10ms"},
+        {"!==x", 2, TOK_BANG_EQ, "!="},
+        {"b'hi'", 1, TOK_IDENT, "b"},
+        {"_abc", 1, TOK_FALSE, "_"},
+        {"\r\nx", 1, TOK_NEWLINE, "\r"},
+    };
+    for (size_t i = 0; i < sizeof cases / sizeof cases[0]; i++) {
+        diag_array_t diags = {};
+        str_t slice = {.ptr = cases[i].backing, .len = cases[i].len};
+        token_array_t tokens = lex_file(arena, slice, &diags);
+        CHECK(diags.len == 0);
+        REQUIRE(tokens.len == 2);
+        CHECK(tokens.items[0].kind == cases[i].kind);
+        CHECK(str_eq_cstr(token_text(slice, &tokens.items[0]), cases[i].want));
+        CHECK(tokens.items[1].kind == TOK_EOF && tokens.items[1].offset == cases[i].len);
+    }
+    /* A multi-byte UTF-8 sequence split at src.len must fail cleanly without reading past len. */
+    diag_array_t diags = {};
+    str_t split_utf8 = {.ptr = "\"\xc3\xa9\"", .len = 2};
+    token_array_t tokens = lex_file(arena, split_utf8, &diags);
+    REQUIRE(tokens.len == 2 && tokens.items[0].kind == TOK_ERROR);
+    REQUIRE(diags.len == 2);
+    CHECK(strcmp(diags.items[0].message, "unterminated string") == 0);
+    CHECK(strcmp(diags.items[1].message, "invalid UTF-8") == 0);
+    arena_destroy(arena);
+}
+
+static void test_token_kind_names(void) {
+    for (unsigned i = 0; i < TOK_KIND_COUNT; i++) {
+        const char *name = token_kind_name((token_kind_t)i);
+        CHECK(name != nullptr && name[0] != '\0' && strcmp(name, "unknown") != 0);
+    }
+    CHECK(strcmp(token_kind_name(TOK_KIND_COUNT), "unknown") == 0);
+    CHECK(strcmp(token_kind_name((token_kind_t)255), "unknown") == 0);
+}
+
+static void test_string_error_order_and_escapes(void) {
+    arena_t *arena = arena_create(1024);
+    REQUIRE(arena != nullptr);
+
+    /* bad UTF-8 before bad escape in a closed string reports invalid UTF-8 first. */
+    {
+        diag_array_t diags = {};
+        const char *s = "\"\xff\\q\"";
+        token_array_t tokens = lex_bytes(arena, s, 5, &diags);
+        REQUIRE(tokens.len == 2 && tokens.items[0].kind == TOK_ERROR);
+        REQUIRE(diags.len == 2);
+        CHECK(diags.items[0].offset == 1 && strcmp(diags.items[0].message, "invalid UTF-8") == 0);
+        CHECK(diags.items[1].offset == 2 &&
+              strcmp(diags.items[1].message, "invalid string escape") == 0);
+    }
+
+    /* Same ordering past TOKEN_COL_MAX where columns saturate identically. */
+    for (int flip = 0; flip < 2; flip++) {
+        size_t pad = (size_t)TOKEN_COL_MAX + 5;
+        char *buf = malloc(pad + 6);
+        REQUIRE(buf != nullptr);
+        memset(buf, ' ', pad);
+        memcpy(buf + pad, flip == 0 ? "\"\xff\\q\"" : "\"\\q\xff\"", 5);
+        diag_array_t diags = {};
+        token_array_t tokens = lex_bytes(arena, buf, pad + 5, &diags);
+        REQUIRE(tokens.len == 2 && tokens.items[0].kind == TOK_ERROR);
+        REQUIRE(diags.len == 2);
+        CHECK(diags.items[0].col == TOKEN_COL_MAX && diags.items[1].col == TOKEN_COL_MAX);
+        if (flip == 0) {
+            CHECK(diags.items[0].offset == pad + 1 &&
+                  strcmp(diags.items[0].message, "invalid UTF-8") == 0);
+            CHECK(diags.items[1].offset == pad + 2 &&
+                  strcmp(diags.items[1].message, "invalid string escape") == 0);
+        } else {
+            CHECK(diags.items[0].offset == pad + 1 &&
+                  strcmp(diags.items[0].message, "invalid string escape") == 0);
+            CHECK(diags.items[1].offset == pad + 3 &&
+                  strcmp(diags.items[1].message, "invalid UTF-8") == 0);
+        }
+        free(buf);
+    }
+
+    /* Trailing \, \x, and \x4 at EOL and EOF terminate cleanly. */
+    static const char *const cases[] = {
+        "\"\\", "\"\\\n", "\"\\\r\n", "\"\\x", "\"\\x\n", "\"\\x4", "\"\\x4\n", "\"\\x\"",
+    };
+    for (size_t i = 0; i < sizeof cases / sizeof cases[0]; i++) {
+        diag_array_t diags = {};
+        token_array_t tokens = lex_bytes(arena, cases[i], strlen(cases[i]), &diags);
+        CHECK(tokens.len >= 2 && tokens.items[0].kind == TOK_ERROR);
+        CHECK(diags.len >= 1);
+    }
+    arena_destroy(arena);
+}
+
+static void test_utf8_boundaries(void) {
+    arena_t *arena = arena_create(2048);
+    REQUIRE(arena != nullptr);
+    static const char *const valid[] = {
+        "\"\xc2\x80\"",          /* U+0080 */
+        "\"\xe0\xa0\x80\"",      /* U+0800 */
+        "\"\xed\x9f\xbf\"",      /* U+D7FF */
+        "\"\xee\x80\x80\"",      /* U+E000 */
+        "\"\xf0\x90\x80\x80\"",  /* U+10000 */
+        "\"\xf4\x8f\xbf\xbf\"",  /* U+10FFFF */
+    };
+    for (size_t i = 0; i < sizeof valid / sizeof valid[0]; i++) {
+        diag_array_t diags = {};
+        token_array_t tokens = lex_bytes(arena, valid[i], strlen(valid[i]), &diags);
+        CHECK(diags.len == 0);
+        CHECK(tokens.len == 2 && tokens.items[0].kind == TOK_STRING);
+    }
+    static const char *const invalid[] = {
+        "\"\xc0\xaf\"",          /* overlong 2-byte */
+        "\"\xc1\xbf\"",          /* overlong 2-byte */
+        "\"\xe0\x9f\xbf\"",      /* overlong 3-byte */
+        "\"\xed\xa0\x80\"",      /* surrogate U+D800 */
+        "\"\xed\xbf\xbf\"",      /* surrogate U+DFFF */
+        "\"\xf0\x8f\xbf\xbf\"",  /* overlong 4-byte */
+        "\"\xf4\x90\x80\x80\"",  /* U+110000 */
+        "\"\xe2\x82X\"",         /* bad 3rd continuation byte */
+        "\"\xf0\x9f\x98X\"",     /* bad 4th continuation byte */
+        "\"\xf0\x9f\x98",        /* truncated 4-byte at EOF */
+    };
+    for (size_t i = 0; i < sizeof invalid / sizeof invalid[0]; i++) {
+        diag_array_t diags = {};
+        token_array_t tokens = lex_bytes(arena, invalid[i], strlen(invalid[i]), &diags);
+        CHECK(tokens.len == 2 && tokens.items[0].kind == TOK_ERROR);
+        CHECK(diags.len >= 1);
+    }
+    arena_destroy(arena);
+}
+
 int main(void) {
     RUN(test_null_arena_yields_no_tokens);
     RUN(test_null_source_is_lone_eof);
     RUN(test_empty_source_is_lone_eof);
+    RUN(test_null_ptr_nonzero_len_is_empty);
+    RUN(test_token_text_bounds);
+    RUN(test_non_nul_slices);
+    RUN(test_token_kind_names);
     RUN(test_null_diags_keeps_tokens);
     RUN(test_appends_to_existing_diags);
-    RUN(test_oom_keeps_stored_prefix);
-    RUN(test_growth_failure_keeps_prefix);
+    RUN(test_oom_returns_empty);
+    RUN(test_growth_failure_returns_empty);
     RUN(test_long_operators_lex_whole);
     RUN(test_source_too_large_is_refused);
     RUN(test_long_line_column_saturates);
+    RUN(test_string_error_order_and_escapes);
+    RUN(test_utf8_boundaries);
     RUN(test_invariants_hold_under_fuzz);
     return test_failures == 0 ? 0 : 1;
 }

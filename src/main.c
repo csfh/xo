@@ -99,18 +99,12 @@ static void print_token(str_t src, const token_t *tok) {
 /*
  * Reads `path` into `arena` and writes a slice of the file bytes to `out`.
  *
- * The allocation is `size + 1` bytes with a NUL stored at `out->ptr[size]`.
- * That sentinel is not part of `out->len`. The slice aliases arena memory
- * and is valid until the arena is reset or destroyed. `command` is the xo
- * subcommand name used in error text (`lex`, `parse`, `check`).
- *
- * The file is read until end of file into a buffer that doubles as needed,
- * so the size is never taken from fseek()/ftell(). That way a pipe or other
- * non-seekable file is still read, and a directory (which fopen() and
- * fseek() accept, and for which ftell() reports a huge size) fails in the
- * read with "cannot read" instead of asking for an impossible allocation.
- * A buffer that outgrows the arena is "out of memory"; one that would
- * overflow `size_t` is "too large". Older buffers stay in the arena.
+ * Reads into a malloc()/realloc() scratch buffer until EOF (never using
+ * fseek()/ftell(), so pipes work and directories fail in fread() with
+ * "cannot read"), stopping immediately if the input exceeds LEX_SOURCE_MAX
+ * bytes, then copies the bytes once into `arena` at their exact size.
+ * The slice aliases arena memory and is valid until the arena is reset or
+ * destroyed. `command` is the xo subcommand name used in error text.
  *
  * Returns 0 on success. On failure prints a message to stderr and returns 1.
  */
@@ -121,34 +115,35 @@ static int read_source(arena_t *arena, const char *command, const char *path, st
         return 1;
     }
 
-    size_t cap = 64 * 1024;
+    size_t cap = 4096;
     size_t len = 0;
-    char *buf = arena_alloc(arena, cap);
+    char *buf = malloc(cap);
     if (buf == NULL) {
         fprintf(stderr, "xo %s: out of memory\n", command);
         fclose(file);
         return 1;
     }
     for (;;) {
-        /* Keep one byte free for the NUL sentinel. */
-        if (len == cap - 1) {
-            if (cap > SIZE_MAX / 2) {
+        if (len == cap) {
+            if (len > LEX_SOURCE_MAX) {
                 fprintf(stderr, "xo %s: '%s' is too large\n", command, path);
+                free(buf);
                 fclose(file);
                 return 1;
             }
-            char *grown = arena_alloc(arena, cap * 2);
+            size_t next_cap = cap > LEX_SOURCE_MAX / 2 + 1 ? LEX_SOURCE_MAX + 1 : cap * 2;
+            char *grown = realloc(buf, next_cap);
             if (grown == NULL) {
                 fprintf(stderr, "xo %s: out of memory\n", command);
+                free(buf);
                 fclose(file);
                 return 1;
             }
-            memcpy(grown, buf, len);
             buf = grown;
-            cap *= 2;
+            cap = next_cap;
         }
         errno = 0;
-        size_t nread = fread(buf + len, 1, cap - 1 - len, file);
+        size_t nread = fread(buf + len, 1, cap - len, file);
         len += nread;
         if (ferror(file)) {
             if (errno != 0) {
@@ -156,6 +151,13 @@ static int read_source(arena_t *arena, const char *command, const char *path, st
             } else {
                 fprintf(stderr, "xo %s: cannot read '%s'\n", command, path);
             }
+            free(buf);
+            fclose(file);
+            return 1;
+        }
+        if (len > LEX_SOURCE_MAX) {
+            fprintf(stderr, "xo %s: '%s' is too large\n", command, path);
+            free(buf);
             fclose(file);
             return 1;
         }
@@ -164,8 +166,20 @@ static int read_source(arena_t *arena, const char *command, const char *path, st
         }
     }
     fclose(file);
-    buf[len] = '\0';
-    *out = (str_t){ .ptr = buf, .len = len };
+    if (len == 0) {
+        free(buf);
+        *out = (str_t){ .ptr = "", .len = 0 };
+        return 0;
+    }
+    char *copy = arena_alloc(arena, len);
+    if (copy == NULL) {
+        fprintf(stderr, "xo %s: out of memory\n", command);
+        free(buf);
+        return 1;
+    }
+    memcpy(copy, buf, len);
+    free(buf);
+    *out = (str_t){ .ptr = copy, .len = len };
     return 0;
 }
 
@@ -290,9 +304,11 @@ static int cmd_lex(int argc, char **argv) {
     token_array_t tokens = lex_file(arena, src, &diags);
 
     int status = 0;
-    if (tokens.len == 0 || tokens.items[tokens.len - 1].kind != TOK_EOF) {
+    if (tokens.len == 0) {
         fprintf(stderr, "xo lex: out of memory\n");
-        status = 1;
+        print_diags(arena, argv[0], &diags, nullptr);
+        arena_destroy(arena);
+        return 1;
     }
     if (!print_diags(arena, argv[0], &diags, nullptr)) {
         fprintf(stderr, "xo lex: out of memory\n");
@@ -340,7 +356,7 @@ static int cmd_parse(int argc, char **argv) {
     diag_array_t diags = {};
     token_array_t tokens = lex_file(arena, src, &diags);
     int status = 0;
-    if (tokens.len == 0 || tokens.items[tokens.len - 1].kind != TOK_EOF) {
+    if (tokens.len == 0) {
         fprintf(stderr, "xo parse: out of memory\n");
         print_diags(arena, argv[0], &diags, nullptr);
         arena_destroy(arena);
@@ -350,7 +366,9 @@ static int cmd_parse(int argc, char **argv) {
     ast_t ast = parse_tokens(arena, src, &tokens, &diags);
     if (ast.oom) {
         fprintf(stderr, "xo parse: out of memory\n");
-        status = 1;
+        print_diags(arena, argv[0], &diags, nullptr);
+        arena_destroy(arena);
+        return 1;
     }
     if (!print_diags(arena, argv[0], &diags, nullptr)) {
         fprintf(stderr, "xo parse: out of memory\n");
@@ -401,7 +419,7 @@ static int cmd_check(int argc, char **argv) {
 
     diag_array_t diags = {};
     token_array_t tokens = lex_file(arena, src, &diags);
-    if (tokens.len == 0 || tokens.items[tokens.len - 1].kind != TOK_EOF) {
+    if (tokens.len == 0) {
         fprintf(stderr, "xo check: out of memory\n");
         print_diags(arena, argv[0], &diags, nullptr);
         arena_destroy(arena);
@@ -420,18 +438,20 @@ static int cmd_check(int argc, char **argv) {
     check_t check = check_file(arena, &ast, &diags);
     if (check.oom) {
         fprintf(stderr, "xo check: out of memory\n");
-        status = 1;
+        print_diags(arena, argv[0], &diags, nullptr);
+        arena_destroy(arena);
+        return 1;
     }
-    if (!print_diags(arena, argv[0], &diags, check.oom ? nullptr : &check.notes)) {
+    if (!print_diags(arena, argv[0], &diags, &check.notes)) {
         fprintf(stderr, "xo check: out of memory\n");
         status = 1;
     }
     if (diags.len > 0) {
         status = 1;
     }
-    if (!check.oom && !check_print(&check, stdout)) {
+    if (!check_print(&check, stdout)) {
         fflush(stdout);
-        fprintf(stderr, "xo check: out of memory while printing the instances\n");
+        fprintf(stderr, "xo check: failed to write output\n");
         status = 1;
     }
 

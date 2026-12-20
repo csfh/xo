@@ -1,5 +1,5 @@
 /*
- * syntax/ast.h - Syntax tree for the token grammar in docs/grammar.md
+ * syntax/ast.h - Syntax tree for the token grammar in NORTHSTAR.md
  * section 1.
  *
  * Overview
@@ -27,8 +27,8 @@
  *   percent/at shape        a = name ident, b = block
  *   if                      a = condition, b = block
  *   else                    a = condition or NODE_NONE, b = block
- *   return                  a = expression
- *   jump                    a = expression or NODE_NONE
+ *   return                  a = expression or NODE_NONE
+ *   err_return              a = expression
  *   break, continue         (none)
  *   loop                    a = for-in name or NODE_NONE,
  *                           b = condition/iterable or NODE_NONE,
@@ -77,6 +77,9 @@
  * `op` is meaningful for binary and unary only. `aux_token` is the operator
  * token for those kinds and UINT32_MAX otherwise. `flags` is a mask of
  * AST_F_* bits.
+ *
+ * When diagnostics were emitted, any required child slot or `kids` element
+ * may hold an `error` node (AST_ERROR) instead of the kind listed above.
  */
 
 #ifndef XO_SYNTAX_AST_H
@@ -104,7 +107,7 @@ constexpr node_id_t NODE_NONE = UINT32_MAX;
     X(ERROR, "error") X(FILE, "file") X(BLOCK, "block") X(ASSIGN, "assign") \
     X(TILDE_BIND, "tilde_bind") X(DOLLAR_BIND, "dollar_bind") X(HASH_BIND, "hash_bind") \
     X(BIND_ITEM, "bind_item") X(PERCENT_SHAPE, "percent_shape") X(AT_SHAPE, "at_shape") \
-    X(IF, "if") X(ELSE, "else") X(RETURN, "return") X(JUMP, "jump") X(BREAK, "break") \
+    X(IF, "if") X(ELSE, "else") X(RETURN, "return") X(ERR_RETURN, "err_return") X(BREAK, "break") \
     X(CONTINUE, "continue") X(LOOP, "loop") X(MATCH, "match") X(ARM_DOLLAR, "arm_dollar") \
     X(ARM_BANG, "arm_bang") X(ARM_PERCENT, "arm_percent") X(ARM_COLON, "arm_colon") \
     X(ARM_PIPE, "arm_pipe") X(ARM_FALSE, "arm_false") X(ARM_COND, "arm_cond") \
@@ -250,12 +253,24 @@ const ast_node_t *ast_get(const ast_t *ast, node_id_t id);
 node_list_t ast_kids(const ast_t *ast, node_id_t id);
 
 /*
+ * The token at `index` in `ast->tokens`, or NULL when `ast`, `ast->tokens`,
+ * or `index` is out of range.
+ */
+const token_t *ast_token(const ast_t *ast, uint32_t index);
+
+/*
+ * Source slice of token `index` in `ast`, or an empty slice when out of
+ * range. Aliases `ast->src` and is not NUL-terminated.
+ */
+str_t ast_token_text(const ast_t *ast, uint32_t index);
+
+/*
  * Source slice covering tokens `[first_token, last_token]` of `id`.
  *
  * The slice includes the bytes between those tokens (trivia, and any
- * tokens in the middle). Returns an empty slice when `id` is out of range
- * or the token bounds are not ordered. The slice aliases `ast->src` and is
- * not NUL-terminated.
+ * tokens in the middle). Returns an empty slice when `id` is out of range,
+ * the token bounds are not ordered, or the span lies outside `ast->src`.
+ * The slice aliases `ast->src` and is not NUL-terminated.
  */
 str_t ast_node_text(const ast_t *ast, node_id_t id);
 

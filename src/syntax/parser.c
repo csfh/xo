@@ -1,5 +1,5 @@
 /*
- * syntax/parser.c - Recursive-descent parser for docs/grammar.md section 1.
+ * syntax/parser.c - Recursive-descent parser for NORTHSTAR.md section 1.
  *
  * Statements and match arms are read by their leader when their first
  * token starts its line (parse_statement(), parse_arm()). Binary operators
@@ -53,7 +53,7 @@
 /* A kind outside token_kind_t, which lex_file() never makes, is in no set. */
 #define K_OF(kind) ((kind) < 64 ? 1ull << (kind) : 0)
 #define K(kind) K_OF(TOK_##kind)
-static_assert(TOK_LOCATOR < 64, "token kinds must fit a 64-bit set");
+static_assert(TOK_KIND_COUNT <= 64, "token kinds must fit a 64-bit set");
 
 /* Leader characters that have no other use. */
 constexpr uint64_t LEADER_ONLY = K(DOLLAR) | K(HASH) | K(AT) | K(QUESTION) | K(BACKSLASH);
@@ -101,7 +101,7 @@ typedef struct parser_t {
     diag_array_t *diags;
     uint32_t count, pos, quiet_at;
     int paren, bracket, block, object, depth;
-    bool oom, stuck, deep_reported;
+    bool in_comma, oom, stuck, deep_reported;
     size_t steps, fuel;
     ast_node_t sink, *nodes;
     struct { node_id_t owner, child; } *stack;
@@ -195,7 +195,7 @@ static bool at_preserve(const parser_t *p) {
     token_kind_t kind = peek(p);
     return kind == TOK_NEWLINE || kind == TOK_EOF ||
            (kind == TOK_RBRACE && (p->block > 0 || p->object > 0)) ||
-           (kind == TOK_COMMA && (p->paren > 0 || p->bracket > 0 || p->object > 0)) ||
+           (kind == TOK_COMMA && p->in_comma) ||
            (kind == TOK_RPAREN && p->paren > 0) || (kind == TOK_RBRACKET && p->bracket > 0);
 }
 
@@ -205,10 +205,18 @@ static bool quiet(const parser_t *p) {
 
 /* Appends a diagnostic with no cascade check and marks the error point. */
 static void report_at(parser_t *p, uint32_t tok, const char *message) {
-    p->quiet_at = p->pos;
+    p->quiet_at = tok;
     /* The lexer reported TOK_ERROR, and a stray leader is reported when consumed. */
     if (p->diags != nullptr && !p->oom && kind_at(p, tok) != TOK_ERROR) {
         push_diag(p, tok, message);
+    }
+}
+
+/* Appends a limit diagnostic unconditionally (never suppressed by TOK_ERROR). */
+static void report_limit(parser_t *p, const char *message) {
+    p->quiet_at = p->pos;
+    if (p->diags != nullptr && !p->oom) {
+        push_diag(p, p->pos, message);
     }
 }
 
@@ -226,7 +234,7 @@ static bool tick(parser_t *p) {
     }
     if (p->steps++ >= p->fuel) {
         p->stuck = true;
-        report_at(p, p->pos, "internal parser limit");
+        report_limit(p, "internal parser limit");
         return false;
     }
     return true;
@@ -273,7 +281,8 @@ static bool growth_should_fail(void) {
  */
 static bool reserve(parser_t *p, void *buf_slot, uint32_t len, uint32_t *cap, uint32_t need,
                     size_t size) {
-    if (p->oom || need > UINT32_MAX - len) {
+    constexpr uint32_t MAX_ITEMS = UINT32_MAX - 1; /* keep UINT32_MAX free for NODE_NONE */
+    if (p->oom || len > MAX_ITEMS || need > MAX_ITEMS - len) {
         p->oom = true;
         return false;
     }
@@ -281,7 +290,7 @@ static bool reserve(parser_t *p, void *buf_slot, uint32_t len, uint32_t *cap, ui
         return true;
     }
     size_t ncap = *cap < 1024 ? 1024 : (size_t)*cap * 2;
-    ncap = ncap < (size_t)len + need ? (size_t)len + need : ncap > UINT32_MAX ? UINT32_MAX : ncap;
+    ncap = ncap < (size_t)len + need ? (size_t)len + need : ncap > MAX_ITEMS ? MAX_ITEMS : ncap;
     void *buf;
     memcpy(&buf, buf_slot, sizeof buf);
     bool fits = ncap <= SIZE_MAX / size && !growth_should_fail();
@@ -401,13 +410,16 @@ static node_id_t recover(parser_t *p, const char *message) {
     return skip_error(p);
 }
 
-/* Takes `closer`, or diagnoses, skips, and takes it if recovery stopped there. */
+/* Takes `closer`, or diagnoses (unless already quiet), skips, and takes it if found. */
 static void expect_closer(parser_t *p, token_kind_t closer, const char *message) {
-    if (!accept(p, closer) && !quiet(p)) {
-        report_at(p, p->pos, message);
-        synchronize(p);
-        accept(p, closer);
+    if (accept(p, closer)) {
+        return;
     }
+    if (!quiet(p)) {
+        report_at(p, p->pos, message);
+    }
+    synchronize(p);
+    accept(p, closer);
 }
 
 /* True when another nested construct may be entered; pair with p->depth--. */
@@ -422,7 +434,7 @@ static bool push_depth(parser_t *p) {
 /* Past MAX_NEST: diagnose once and skip the construct without parsing it. */
 static node_id_t too_deep(parser_t *p) {
     if (!p->deep_reported) {
-        report_at(p, p->pos, "nesting too deep");
+        report_limit(p, "nesting too deep");
         p->deep_reported = true;
     }
     return skip_error(p);
@@ -497,12 +509,7 @@ static void parse_items(parser_t *p, node_id_t owner, token_kind_t closer, rule_
 /* field = ident, ":", nl, expression ; */
 static node_id_t parse_obj_field(parser_t *p) {
     node_id_t field = parse_led(p, AST_OBJ_FIELD, p->pos, parse_name);
-    if (here(p, TOK_COLON)) {
-        set_b(p, field, parse_value(p));
-    } else if (!quiet(p)) {
-        report_at(p, p->pos, "expected ':'");
-        synchronize(p);
-    }
+    set_b(p, field, here(p, TOK_COLON) ? parse_value(p) : recover(p, "expected ':'"));
     return field;
 }
 
@@ -518,18 +525,34 @@ static node_id_t parse_obj_field(parser_t *p) {
  */
 static node_id_t parse_delimited(parser_t *p, ast_kind_t kind, node_id_t base, bool write) {
     if (!push_depth(p)) {
-        return too_deep(p);
+        if (base == NODE_NONE) {
+            return too_deep(p);
+        }
+        /* Keep `base` attached to the tree instead of orphaning it. */
+        node_id_t id = add_node(p, kind, p->pos);
+        set_base(p, id, base);
+        node_id_t err = too_deep(p);
+        if (kind == AST_CALL) {
+            add_kid(p, id, err);
+        } else {
+            set_b(p, id, err);
+        }
+        return id;
     }
     uint32_t start = p->pos;
     token_kind_t open = peek(p);
     token_kind_t closer = open == TOK_LPAREN ? TOK_RPAREN : open == TOK_LBRACKET ? TOK_RBRACKET : TOK_RBRACE;
     int *open_count = open == TOK_LPAREN ? &p->paren : open == TOK_LBRACKET ? &p->bracket : &p->object;
+    bool prev_comma = p->in_comma;
     advance(p);
     (*open_count)++;
+    p->in_comma = false;
     node_id_t id = add_node(p, kind, start);
     set_base(p, id, base);
     if (kind != AST_GROUP && kind != AST_INDEX) {
+        p->in_comma = true;
         parse_items(p, id, closer, kind == AST_OBJECT ? parse_obj_field : parse_expression);
+        p->in_comma = false;
     } else {
         skip_nl(p);
         if (write && is(p, TOK_RBRACKET)) {
@@ -545,6 +568,7 @@ static node_id_t parse_delimited(parser_t *p, ast_kind_t kind, node_id_t base, b
                              : closer == TOK_RBRACKET ? "expected ']'"
                                                       : "expected '}'");
     stretch(p, id, p->pos - 1);
+    p->in_comma = prev_comma;
     (*open_count)--;
     p->depth--;
     return id;
@@ -712,16 +736,17 @@ static node_id_t parse_unary(parser_t *p, bool allow) {
     if (kind != TOK_LT || peek_n(p, 1) != TOK_IDENT || peek_n(p, 2) != TOK_GT) {
         return parse_postfix(p, allow);
     }
+    uint32_t after = skip_nl_from(p, start + 3);
+    bool negative = kind_at(p, after) == TOK_MINUS && kind_at(p, after + 1) == TOK_NUMBER;
+    bool tagged = negative || kind_at(p, after) == TOK_NUMBER;
+    if (!tagged && !push_depth(p)) {
+        return too_deep(p);
+    }
     advance(p);
     node_id_t tag = take_ident(p);
     uint8_t flags = is_known_width(token_text(p->ast->src, &p->t[start + 1])) ? AST_F_KNOWN_WIDTH : 0;
     advance(p);
     skip_nl(p);
-    bool negative = is(p, TOK_MINUS) && peek_n(p, 1) == TOK_NUMBER;
-    bool tagged = negative || is(p, TOK_NUMBER);
-    if (!tagged && !push_depth(p)) {
-        return too_deep(p);
-    }
     node_id_t id = add_node(p, tagged ? AST_TAGGED : AST_CAST, start);
     set_a(p, id, tag);
     node(p, id)->flags = flags | (negative ? AST_F_NEGATIVE : 0);
@@ -805,7 +830,9 @@ static void parse_body(parser_t *p, node_id_t owner, rule_t rule) {
 /* Reads a braced body into `owner`. No "(", "[", or object outside it is open inside. */
 static void parse_braced(parser_t *p, node_id_t owner, rule_t rule) {
     int paren = p->paren, bracket = p->bracket, object = p->object;
+    bool prev_comma = p->in_comma;
     p->paren = p->bracket = p->object = 0;
+    p->in_comma = false;
     advance(p);
     p->block++;
     skip_nl(p);
@@ -815,6 +842,7 @@ static void parse_braced(parser_t *p, node_id_t owner, rule_t rule) {
     }
     stretch(p, owner, p->pos - 1);
     p->paren = paren, p->bracket = bracket, p->object = object;
+    p->in_comma = prev_comma;
     p->block--;
 }
 
@@ -850,7 +878,7 @@ static node_id_t parse_list(parser_t *p, ast_kind_t kind, uint32_t start, uint64
             add_kid(p, owner, rule(p));
             continue;
         }
-        if (p->pos != after || is(p, TOK_EOF) || is(p, TOK_RBRACE)) {
+        if (p->pos != after || at_body_end(p)) {
             diagnose_at(p, comma, "trailing comma");
         } else {
             add_kid(p, owner, recover(p, message));
@@ -940,11 +968,15 @@ static node_id_t parse_task(parser_t *p, ast_kind_t kind, uint32_t start) {
         advance(p); /* ")" */
         body = add_node(p, AST_CLOSURE, open);
         if (here(p, TOK_LBRACKET)) {
+            bool prev_comma = p->in_comma;
             node(p, body)->flags = AST_F_HAS_CAPTURES;
             advance(p);
             p->bracket++;
+            p->in_comma = true;
             parse_items(p, body, TOK_RBRACKET, parse_name);
+            p->in_comma = false;
             expect_closer(p, TOK_RBRACKET, "expected ']'");
+            p->in_comma = prev_comma;
             p->bracket--;
         }
         set_a(p, body, parse_block(p));
@@ -1078,9 +1110,9 @@ static node_id_t parse_statement(parser_t *p) {
         /* jump = leadBang, expression | leadCaret, [ expression ] | leadLt | leadGt ; */
         return add_node(p, kind == TOK_LT ? AST_BREAK : AST_CONTINUE, start);
     case TOK_BANG:
-        return parse_led(p, AST_RETURN, start, parse_expression);
+        return parse_led(p, AST_ERR_RETURN, start, parse_expression);
     case TOK_CARET:
-        id = add_node(p, AST_JUMP, start);
+        id = add_node(p, AST_RETURN, start);
         if (!is(p, TOK_NEWLINE) && !is(p, TOK_RBRACE) && !is(p, TOK_EOF)) {
             set_a(p, id, parse_expression(p));
         }
@@ -1121,8 +1153,9 @@ static node_id_t parse_statement(parser_t *p) {
 
 ast_t parse_tokens(arena_t *arena, str_t src, const token_array_t *tokens, diag_array_t *diags) {
     ast_t ast = {.arena = arena, .src = src};
-    if (arena == nullptr || tokens == nullptr || tokens->items == nullptr || tokens->len == 0 ||
-        tokens->len > UINT32_MAX || tokens->items[tokens->len - 1].kind != TOK_EOF) {
+    if (arena == nullptr || (src.ptr == nullptr && src.len > 0) || tokens == nullptr ||
+        tokens->items == nullptr || tokens->len == 0 || tokens->len >= UINT32_MAX ||
+        tokens->items[tokens->len - 1].kind != TOK_EOF) {
         ast.oom = true;
         return ast;
     }

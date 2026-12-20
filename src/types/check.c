@@ -112,6 +112,7 @@ static void set_oom(checker_t *k) {
 /* Reports into the current instance's diagnostics. */
 #define REPORT(k, id, ...)                                                             \
     do {                                                                               \
+        (k)->c->has_errors = true;                                                     \
         if (!types_report((k)->c->arena, &(k)->inst->diags, (k)->c->ast, (id),         \
                           __VA_ARGS__)) {                                              \
             set_oom(k);                                                                \
@@ -126,6 +127,7 @@ static void set_oom(checker_t *k) {
     do {                                                                               \
         const fn_instance_t *from_ = (from);                                           \
         instance_id_t from_id_ = from_ == nullptr ? INSTANCE_NONE : from_->id;         \
+        (k)->c->has_errors = true;                                                     \
         if (!types_report((k)->c->arena, &(k)->persist, (k)->c->ast, (node), __VA_ARGS__) || \
             !array_push((k)->c->arena, &(k)->persist_from, from_id_)) {                \
             set_oom(k);                                                                \
@@ -279,6 +281,15 @@ static type_id_t constant_type(checker_t *k, symbol_id_t symbol) {
     }
     k->inst = k->scratch;
     type_id_t type = check_expr(k, item->b);
+    /* Keep constant diagnostics in persist so an error in an unreachable `#`
+     * read by a reachable pre-declared function is never swallowed;
+     * merge_diags() deduplicates if the binding itself is also checked. */
+    for (size_t i = 0; i < k->scratch->diags.len && !c->oom; i++) {
+        if (!array_push(c->arena, &k->persist, k->scratch->diags.items[i]) ||
+            !array_push(c->arena, &k->persist_from, INSTANCE_NONE)) {
+            set_oom(k);
+        }
+    }
     k->scratch->diags.len = 0;
     k->inst = outer;
     if (enter_scratch) {
@@ -364,6 +375,11 @@ static op_class_t binary_class(token_kind_t op) {
     case TOK_GT:
     case TOK_GT_EQ:
         return OPS_ORDER;
+    case TOK_EQ_EQ:
+    case TOK_BANG_EQ:
+    case TOK_EQ_EQ_EQ:
+    case TOK_BANG_EQ_EQ:
+        return OPS_EQUALITY;
     default:
         return OPS_EQUALITY;
     }
@@ -403,10 +419,7 @@ static const char *class_needs(op_class_t cls) {
 
 /* The operator token's text of binary or unary node `node`. */
 static str_t op_text(const checker_t *k, const ast_node_t *node) {
-    if (node->aux_token >= k->c->ast->ntokens) {
-        return (str_t){0};
-    }
-    return token_text(k->c->ast->src, &k->c->ast->tokens[node->aux_token]);
+    return ast_token_text(k->c->ast, node->aux_token);
 }
 
 /*
@@ -429,12 +442,7 @@ static node_id_t int_literal(const checker_t *k, node_id_t id) {
             id = node->a;
             continue;
         }
-        type_id_t type = TYPE_ERROR;
-        if (node->kind != AST_NUMBER) {
-            return NODE_NONE;
-        }
-        (void)type_check_literal(ast, id, false, &type);
-        return type == TYPE_I64 ? id : NODE_NONE;
+        return type_is_int_literal(ast, id) ? id : NODE_NONE;
     }
 }
 
@@ -707,7 +715,11 @@ static type_id_t check_call_at(checker_t *k, node_id_t id, const ast_node_t *nod
                tname(k, callee, a));
         return TYPE_ERROR;
     }
-    const fn_info_t *info = &k->c->names.fns.items[k->c->names.fn_index[fn]];
+    uint32_t fi = k->c->names.fn_index[fn];
+    if (fi == UINT32_MAX) {
+        return TYPE_ERROR;
+    }
+    const fn_info_t *info = &k->c->names.fns.items[fi];
     if (args.len != info->nparams) {
         REPORT(k, id, "'%.*s' takes %" PRIu32 " argument%s, but %" PRIu32 " %s given",
                STR_ARG(name), info->nparams, info->nparams == 1 ? "" : "s", args.len,
@@ -987,7 +999,9 @@ static void check_match(checker_t *k, node_id_t id, const ast_node_t *node) {
     node_list_t arms = ast_kids(k->c->ast, id);
     for (uint32_t i = 0; i < arms.len; i++) {
         const ast_node_t *arm = ast_get(k->c->ast, arms.items[i]);
-        if (arm == nullptr || resolve_unsupported(k->c->ast, arms.items[i]) != nullptr) {
+        if (arm == nullptr ||
+            (k->c->names.flags[arms.items[i]] & RESOLVE_F_UNREACHABLE) != 0 ||
+            resolve_unsupported(k->c->ast, arms.items[i]) != nullptr) {
             continue;
         }
         if (arm->kind == AST_ARM_COND) {
@@ -1060,7 +1074,7 @@ static void check_stmt(checker_t *k, node_id_t id) {
         }
         check_block(k, node->b);
         break;
-    case AST_JUMP:
+    case AST_RETURN:
         /*
          * `^ value` returns the value; a bare `^` returns unit (with a
          * `^ value` too it would be "none", and the return type is
@@ -1084,7 +1098,7 @@ static void check_stmt(checker_t *k, node_id_t id) {
     default:
         /*
          * AST_BREAK and AST_CONTINUE have no types; AST_ERROR and the `!`
-         * error return (AST_RETURN) were reported by the resolve pass.
+         * error return (AST_ERR_RETURN) were reported by the resolve pass.
          */
         break;
     }
@@ -1149,7 +1163,6 @@ static void check_pass(checker_t *k, fn_instance_t *inst) {
     inst->returned_unknown = false;
     inst->returned_error = false;
     inst->returned_literal = false;
-    inst->checks++;
 
     const resolve_t *names = &k->c->names;
     if (is_main(inst)) {
@@ -1404,9 +1417,14 @@ static void resolve_unknown_returns(checker_t *k) {
  */
 static char *inst_signature(checker_t *k, const fn_instance_t *inst) {
     const fn_info_t *info = inst_info(k, inst);
-    static const char unnamed[] = "this function";
-    const char *name = info->name.len > 0 ? info->name.ptr : unnamed;
-    size_t name_len = info->name.len > 0 ? info->name.len : sizeof unnamed - 1;
+    char unnamed[32];
+    const char *name = info->name.ptr;
+    size_t name_len = info->name.len;
+    if (name_len == 0) {
+        int wrote = snprintf(unnamed, sizeof unnamed, "<fn#%" PRIu32 ">", info->node);
+        name = unnamed;
+        name_len = wrote > 0 ? (size_t)wrote : 0;
+    }
     char buf[32];
     size_t len = name_len + 2;
     for (uint32_t i = 0; i < inst->key.nargs; i++) {
@@ -1497,14 +1515,16 @@ static void merge_diags(checker_t *k, map_t *seen, const diag_array_t *list,
     for (size_t i = 0; i < list->len && !k->c->oom; i++) {
         const diag_t *diag = &list->items[i];
         size_t len = strlen(diag->message);
-        char *key = arena_alloc(k->c->arena, sizeof diag->offset + len);
+        size_t key_len = sizeof diag->offset + len;
+        char small[256];
+        char *key = key_len <= sizeof small ? small : arena_alloc(k->c->arena, key_len);
         if (key == nullptr) {
             set_oom(k);
             return;
         }
         memcpy(key, &diag->offset, sizeof diag->offset);
         memcpy(key + sizeof diag->offset, diag->message, len);
-        str_t slice = {.ptr = key, .len = sizeof diag->offset + len};
+        str_t slice = {.ptr = key, .len = key_len};
         if (map_has(seen, slice)) {
             continue;
         }
@@ -1536,6 +1556,7 @@ check_t check_file(arena_t *arena, const ast_t *ast, diag_array_t *diags) {
         c.oom = true;
         return c;
     }
+    c.has_errors = c.names.has_errors;
 
     checker_t k = {.c = &c};
     str_t key = {0};
@@ -1705,5 +1726,5 @@ bool check_print(const check_t *check, FILE *out) {
             fputc('\n', out);
         }
     }
-    return true;
+    return !ferror(out);
 }

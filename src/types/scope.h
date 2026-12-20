@@ -72,8 +72,7 @@
  * be reached when a `!` already makes the function result-shaped.
  * Whether a `^` has a value is read from the source, not from its type:
  * `^ f()` has one even when `f` returns unit. The script follows the same
- * rules, as the function the file's top level is. The parser names these
- * AST_JUMP and AST_RETURN respectively.
+ * rules, as the function the file's top level is.
  */
 
 #ifndef XO_TYPES_SCOPE_H
@@ -277,6 +276,9 @@ typedef struct resolve_t {
 
     /* True when an allocation failed; the result must then not be used. */
     bool oom;
+
+    /* True when any resolve diagnostic was emitted or AST_ERROR was seen. */
+    bool has_errors;
 } resolve_t;
 
 /*

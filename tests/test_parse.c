@@ -508,6 +508,214 @@ static void test_ast_bad_token_bounds(void) {
     oob.ntokens = 0;
     CHECK(ast_print(&oob, out));
     fclose(out);
+
+/* Last token spanning past src.len returns an empty slice. */
+    token_t short_toks[2] = {
+        {.offset = 0, .len = 1, .line = 1, .col = 1, .kind = TOK_IDENT},
+        {.offset = 1, .len = 5, .line = 1, .col = 2, .kind = TOK_EOF},
+    };
+    ast_t past_src = ast;
+    past_src.nodes.items = nodes;
+    past_src.tokens = short_toks;
+    past_src.ntokens = 2;
+    past_src.src = STR("ab");
+    nodes[0].first_token = 0;
+    nodes[0].last_token = 1;
+    CHECK(ast_node_text(&past_src, 0).len == 0);
+
+    /* First token spanning past src.len must also return an empty slice. */
+    token_t bad_first[2] = {
+        {.offset = 0, .len = 5, .line = 1, .col = 1, .kind = TOK_IDENT},
+        {.offset = 1, .len = 1, .line = 1, .col = 2, .kind = TOK_IDENT},
+    };
+    past_src.tokens = bad_first;
+    CHECK(ast_node_text(&past_src, 0).len == 0);
+
+    /* parse_tokens() rejects src.ptr == NULL with non-zero src.len. */
+    token_t eof = {.offset = 0, .len = 0, .line = 1, .col = 1, .kind = TOK_EOF};
+    token_array_t one = {.items = &eof, .len = 1, .cap = 1};
+    ast_t bad_src = parse_tokens(arena, (str_t){.ptr = nullptr, .len = 4}, &one, nullptr);
+    CHECK(bad_src.oom && bad_src.nodes.len == 0);
+
+    /* ast_kids() on an empty list returns zeroed slice. */
+    ast_t empty = parse_text(arena, "", &diags);
+    CHECK(ast_kids(&empty, 0).len == 0 && ast_kids(&empty, 0).items == nullptr);
+    CHECK(ast_token(&empty, 0) != nullptr && ast_token(&empty, empty.ntokens) == nullptr);
+    CHECK(ast_token_text(&empty, empty.ntokens).len == 0);
+    arena_destroy(arena);
+}
+
+/* Verifies core structural invariants on a non-OOM syntax tree: root is
+ * AST_FILE, every node 0..nodes.len-1 is reachable from #0 exactly once (no
+ * orphans/cycles), spans are ordered and in bounds, and required child slots
+ * are never NODE_NONE. */
+static void check_ast_invariants(const ast_t *ast) {
+    REQUIRE(!ast->oom);
+    REQUIRE(ast->nodes.len > 0 && ast->nodes.len < (size_t)NODE_NONE);
+    CHECK(ast->nodes.items[0].kind == AST_FILE);
+
+    size_t n = ast->nodes.len;
+    unsigned char *seen = arena_alloc_zeroed(ast->arena, n);
+    node_id_t *stack = arena_alloc(ast->arena, n * sizeof *stack);
+    REQUIRE(seen != nullptr && stack != nullptr);
+
+    size_t top = 0;
+    stack[top++] = 0;
+    seen[0] = 1;
+    while (top > 0) {
+        node_id_t id = stack[--top];
+        const ast_node_t *node = &ast->nodes.items[id];
+        CHECK(node->first_token <= node->last_token);
+        CHECK(node->last_token < ast->ntokens);
+        if (ast->tokens != nullptr && node->last_token < ast->ntokens) {
+            CHECK(ast->tokens[node->first_token].offset <= ast->tokens[node->last_token].offset);
+        }
+        bool is_op = node->kind == AST_BINARY || node->kind == AST_UNARY;
+        CHECK(is_op ? node->aux_token < ast->ntokens : node->aux_token == UINT32_MAX);
+        if (node->kind == AST_OBJ_FIELD) {
+            CHECK(node->a != NODE_NONE && node->b != NODE_NONE);
+        } else if (node->kind == AST_INDEX) {
+            CHECK(node->a != NODE_NONE);
+            CHECK((node->b == NODE_NONE) == ((node->flags & AST_F_APPEND) != 0));
+        } else if (node->kind == AST_ASSIGN || node->kind == AST_BINARY ||
+                   node->kind == AST_FIELD || node->kind == AST_NAMED_STRUCT ||
+                   node->kind == AST_CAST || node->kind == AST_IF ||
+                   node->kind == AST_PERCENT_SHAPE || node->kind == AST_AT_SHAPE ||
+                   node->kind == AST_ARM_DOLLAR || node->kind == AST_ARM_BANG ||
+                   node->kind == AST_ARM_PERCENT) {
+            CHECK(node->a != NODE_NONE && node->b != NODE_NONE);
+        } else if (node->kind == AST_UNARY || node->kind == AST_GROUP ||
+                   node->kind == AST_EXPR_STMT || node->kind == AST_ERR_RETURN ||
+                   node->kind == AST_CALL) {
+            CHECK(node->a != NODE_NONE);
+        } else if (node->kind == AST_LOOP) {
+            CHECK(node->c != NODE_NONE);
+        }
+
+        node_id_t slots[3] = {node->a, node->b, node->c};
+        for (int i = 0; i < 3; i++) {
+            if (slots[i] == NODE_NONE) {
+                continue;
+            }
+            REQUIRE((size_t)slots[i] < n);
+            CHECK(!seen[slots[i]]);
+            seen[slots[i]] = 1;
+            stack[top++] = slots[i];
+        }
+        node_list_t kids = ast_kids(ast, id);
+        for (uint32_t i = 0; i < kids.len; i++) {
+            REQUIRE(kids.items[i] != NODE_NONE && (size_t)kids.items[i] < n);
+            CHECK(!seen[kids.items[i]]);
+            seen[kids.items[i]] = 1;
+            stack[top++] = kids.items[i];
+        }
+    }
+    for (size_t i = 0; i < n; i++) {
+        CHECK(seen[i] == 1);
+    }
+}
+
+/* Regression tests for delimiter recovery, report_at() anchor, top-level '}',
+ * and missing ':' in object fields. */
+static void test_recovery_and_invariants(void) {
+    arena_t *arena = arena_create(16 * 1024);
+    REQUIRE(arena != nullptr);
+
+    /* Group/index must not preserve commas or spill bindings/args outward. */
+    {
+        diag_array_t diags = {0};
+        ast_t ast = parse_text(arena, "~ a = (1, b = 2)\n~ c = x[1, d = 2]\n", &diags);
+        check_ast_invariants(&ast);
+        CHECK(nth_kind(&ast, AST_TILDE_BIND, 2) == nullptr);
+        CHECK(!has_ident(&ast, "b") && !has_ident(&ast, "d"));
+        CHECK(has_diag(&diags, "expected ')'") && has_diag(&diags, "expected ']'"));
+    }
+
+    /* Missing closer inside [1, +\n2] stays synchronized inside the list. */
+    {
+        diag_array_t diags = {0};
+        ast_t ast = parse_text(arena, "~ a = [1, +\n2]\n~ b = 3\n", &diags);
+        check_ast_invariants(&ast);
+        CHECK(nth_kind(&ast, AST_EXPR_STMT, 0) == nullptr);
+        CHECK(has_ident(&ast, "b"));
+    }
+
+    /* report_at(tok) must not suppress errors at unconsumed tokens. */
+    {
+        diag_array_t d1 = {0};
+        ast_t a1 = parse_text(arena, "+ foo bar\n", &d1);
+        check_ast_invariants(&a1);
+        CHECK(has_diag(&d1, "spawn expression must be a call"));
+        CHECK(has_diag(&d1, "expected newline between statements"));
+
+        diag_array_t d2 = {0};
+        ast_t a2 = parse_text(arena, "| x {\n1,\n}\n", &d2);
+        check_ast_invariants(&a2);
+        CHECK(has_diag(&d2, "trailing comma"));
+        CHECK(has_diag(&d2, "expected '{'"));
+    }
+
+    /* Unmatched top-level '}' after ',' is diagnosed as an error, not trailing comma. */
+    {
+        diag_array_t diags = {0};
+        ast_t ast = parse_text(arena, "\\ a, }\n", &diags);
+        check_ast_invariants(&ast);
+        CHECK(has_diag(&diags, "expected identifier"));
+        CHECK(!has_diag(&diags, "trailing comma"));
+    }
+
+    /* Missing ':' in object field populates field->b with AST_ERROR. */
+    {
+        diag_array_t diags = {0};
+        ast_t ast = parse_text(arena, "~ x = { a }\n~ y = { z 1, b: 2 }\n~ w = { 1: 2 }\n", &diags);
+        check_ast_invariants(&ast);
+        CHECK(has_diag(&diags, "expected ':'"));
+    }
+
+    arena_destroy(arena);
+}
+
+/* Nesting limit reports even on TOK_ERROR/stray leaders and never orphans nodes. */
+static void test_nesting_limit_edge_cases(void) {
+    arena_t *arena = arena_create(4 * 1024 * 1024);
+    REQUIRE(arena != nullptr);
+
+    /* 1001 nested <i32> casts followed by stray '$' must still report nesting too deep. */
+    size_t cap = 1001 * 6 + 16;
+    char *casts = arena_alloc(arena, cap);
+    REQUIRE(casts != nullptr);
+    size_t pos = 0;
+    pos += (size_t)snprintf(casts + pos, cap - pos, "~ x = ");
+    for (int i = 0; i < 1001; i++) {
+        memcpy(casts + pos, "<i32> ", 6);
+        pos += 6;
+    }
+    casts[pos++] = '$';
+    casts[pos++] = '\n';
+    casts[pos] = '\0';
+    diag_array_t d1 = {0};
+    ast_t a1 = parse_text(arena, casts, &d1);
+    check_ast_invariants(&a1);
+    CHECK(has_diag(&d1, "nesting too deep"));
+
+    /* 1000 parens wrapping f() must keep `f` attached (zero orphaned nodes). */
+    char *calls = arena_alloc(arena, 1000 + 3 + 1000 + 16);
+    REQUIRE(calls != nullptr);
+    pos = 0;
+    pos += (size_t)snprintf(calls + pos, 16, "~ x = ");
+    memset(calls + pos, '(', 1000);
+    pos += 1000;
+    memcpy(calls + pos, "f()", 3);
+    pos += 3;
+    memset(calls + pos, ')', 1000);
+    pos += 1000;
+    calls[pos++] = '\n';
+    calls[pos] = '\0';
+    diag_array_t d2 = {0};
+    ast_t a2 = parse_text(arena, calls, &d2);
+    check_ast_invariants(&a2);
+    CHECK(has_diag(&d2, "nesting too deep"));
+
     arena_destroy(arena);
 }
 
@@ -527,5 +735,7 @@ int main(void) {
     RUN(test_fused_arm_leaders);
     RUN(test_tilde_bad_follow_position);
     RUN(test_ast_bad_token_bounds);
+    RUN(test_recovery_and_invariants);
+    RUN(test_nesting_limit_edge_cases);
     return test_failures == 0 ? 0 : 1;
 }

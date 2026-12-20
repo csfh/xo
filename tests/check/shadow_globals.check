@@ -46,7 +46,7 @@ instance 1 f(i64) -> i64
   #32 ident: <error>
   #33 ident: i64 sym 8 i
   #34 binary: <error>
-  #36 bind_item: f64
+  #36 bind_item: <error>
   #38 number: f64
   #40 ident: i64 sym 8 i
 instance 2 g(i64) -> i64

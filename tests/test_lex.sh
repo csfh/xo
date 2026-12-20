@@ -41,19 +41,25 @@ for src in tests/lex/*.xo; do
         ok=0
     fi
 
-    if [ -f "$expected_err" ] && ! diff -u "$expected_err" "$tmp_err" >&2; then
-        printf 'FAIL %s: stderr mismatch\n' "$name" >&2
-        ok=0
-    fi
-
-    if [ -s "$tmp_err" ]; then
-        if [ "$rc" -eq 0 ]; then
-            printf 'FAIL %s: diagnostics on stderr but exit 0\n' "$name" >&2
+    if [ -f "$expected_err" ]; then
+        if ! diff -u "$expected_err" "$tmp_err" >&2; then
+            printf 'FAIL %s: stderr mismatch\n' "$name" >&2
             ok=0
         fi
-    elif [ "$rc" -ne 0 ]; then
-        printf 'FAIL %s: exit %s with no diagnostics\n' "$name" "$rc" >&2
-        ok=0
+        if [ "$rc" -ne 1 ]; then
+            printf 'FAIL %s: expected exit 1, got %s\n' "$name" "$rc" >&2
+            ok=0
+        fi
+    else
+        if [ -s "$tmp_err" ]; then
+            printf 'FAIL %s: unexpected stderr:\n' "$name" >&2
+            cat "$tmp_err" >&2
+            ok=0
+        fi
+        if [ "$rc" -ne 0 ]; then
+            printf 'FAIL %s: expected exit 0, got %s\n' "$name" "$rc" >&2
+            ok=0
+        fi
     fi
 
     if [ "$ok" -eq 1 ]; then

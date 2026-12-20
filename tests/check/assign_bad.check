@@ -1,11 +1,11 @@
 instance 0 <main>() -> unit
   #2 bind_item: i64 $ sym 1 x slot 0:1
   #4 number: i64
-  #6 bind_item: i64
+  #6 bind_item: <error>
   #8 number: i64
   #10 bind_item: i64 # sym 2 C slot 0:2
   #12 number: i64
-  #14 bind_item: i64
+  #14 bind_item: <error>
   #16 number: i64
   #18 bind_item: fn#20 $ sym 0 f slot 0:0
   #20 function: fn#20
