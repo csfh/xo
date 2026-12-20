@@ -1,0 +1,5 @@
+; Returning an empty shape from <main>.
+% empty {
+}
+
+^ empty{}

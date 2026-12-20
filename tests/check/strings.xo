@@ -1,0 +1,21 @@
+; Valid strings, # string constants, equality, match, shapes, and builtin print.
+# GREETING = "hi"
+% person {
+  $ name = "ada"
+  ~ age = 36
+}
+$ greet = (s) {
+  | s {
+    GREETING {
+      ^ "hello"
+    }
+    : {
+      ^ s
+    }
+  }
+}
+$ p = person{}
+$ msg = greet(GREETING)
+$ same = p.name == "ada"
+print(msg)
+print(p)

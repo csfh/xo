@@ -1,0 +1,23 @@
+shape item
+  $ field req: i64
+  ~ field opt: i64 (default)
+  $ method m
+instance 0 <main>() -> unit
+  #20 bind_item: item $ sym 1 a slot 0:0
+  #25 named_struct: item
+  #27 bind_item: item $ sym 2 b slot 0:1
+  #34 number: i64
+  #37 number: i64
+  #38 named_struct: item
+  #40 bind_item: item $ sym 3 c slot 0:2
+  #47 number: i64
+  #50 number: i64
+  #51 named_struct: item
+  #53 bind_item: item $ sym 4 d slot 0:3
+  #60 number: i64
+  #63 number: i64
+  #64 named_struct: item
+  #66 bind_item: item $ sym 5 e slot 0:4
+  #73 number: i64
+  #76 number: f64
+  #77 named_struct: item

@@ -1,0 +1,25 @@
+; Match on string values: literals, str binding, # constant, and : default.
+# TARGET = "beta"
+
+$ classify = (s) {
+  $ alt = "gamma"
+  | s {
+    "alpha" {
+      ^ 1
+    }
+    TARGET {
+      ^ 2
+    }
+    alt {
+      ^ 3
+    }
+    : {
+      ^ 9
+    }
+  }
+}
+
+print(classify("alpha"))
+print(classify("beta"))
+print(classify("gamma"))
+print(classify("other"))

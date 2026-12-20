@@ -1,0 +1,35 @@
+instance 0 <main>() -> unit
+  #2 bind_item: str $ sym 2 s slot 0:2
+  #4 string: str
+  #6 bind_item: bool $ sym 3 bad_eq slot 0:3
+  #8 ident: str sym 2 s
+  #9 number: i64
+  #10 binary: bool
+  #12 bind_item: bool $ sym 4 bad_lt slot 0:4
+  #14 ident: str sym 2 s
+  #15 string: str
+  #16 binary: bool
+  #18 bind_item: <error> $ sym 5 bad_add slot 0:5
+  #20 ident: str sym 2 s
+  #21 string: str
+  #22 binary: <error>
+  #24 bind_item: <error> $ sym 6 bad_interp slot 0:6
+  #26 string: <error>
+  #28 bind_item: fn#30 $ sym 0 unit_fn slot 0:0
+  #30 function: fn#30
+  #33 bind_item: fn#35 $ sym 1 fn_val slot 0:1
+  #35 function: fn#35
+  #42 call: unit
+  #45 call: unit
+  #46 number: i64
+  #47 number: i64
+  #50 call: unit
+  #51 ident: fn#30 sym 0 unit_fn
+  #52 call: unit -> instance 1
+  #55 call: unit
+  #56 ident: fn#35 sym 1 fn_val
+  #58 bind_item: <error> $ sym 8 pv slot 0:7
+  #60 ident: <error>
+  #62 bind_item: i64 $ sym 9 print slot 0:8
+  #64 number: i64
+instance 1 unit_fn() -> unit

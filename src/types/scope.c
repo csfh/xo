@@ -179,6 +179,9 @@ typedef struct fn_ctx_t {
      * code that can run (see enter()).
      */
     bool cut;
+
+    /* Owning shape while resolving a method body; SHAPE_NONE otherwise. */
+    shape_id_t shape;
 } fn_ctx_t;
 
 /* Walk state. */
@@ -254,6 +257,33 @@ const char *bind_kind_name(bind_kind_t kind) {
     return "?";
 }
 
+shape_id_t resolve_find_shape(const resolve_t *names, str_t name) {
+    if (names == nullptr || name.ptr == nullptr) {
+        return SHAPE_NONE;
+    }
+    void *found = nullptr;
+    if (map_lookup(&names->shape_map, name, &found)) {
+        return (shape_id_t)(uintptr_t)found;
+    }
+    return SHAPE_NONE;
+}
+
+const shape_member_t *resolve_find_member(const resolve_t *names, shape_id_t sid, str_t name) {
+    if (names == nullptr || sid == SHAPE_NONE || (size_t)sid >= names->shapes.len ||
+        name.ptr == nullptr) {
+        return nullptr;
+    }
+    const shape_info_t *shape = &names->shapes.items[sid];
+    void *found = nullptr;
+    if (map_lookup(&shape->member_map, name, &found)) {
+        size_t idx = (size_t)(uintptr_t)found;
+        if (idx < shape->members.len) {
+            return &shape->members.items[idx];
+        }
+    }
+    return nullptr;
+}
+
 /* Message for an unsupported target of a call or assignment, or NULL. */
 static const char *unsupported_target(const ast_t *ast, node_id_t id) {
     const ast_node_t *node = ast_get(ast, id);
@@ -261,12 +291,8 @@ static const char *unsupported_target(const ast_t *ast, node_id_t id) {
         return nullptr;
     }
     switch (node->kind) {
-    case AST_FIELD:
-        return "field access is not supported yet in check v0";
     case AST_INDEX:
         return "indexing is not supported yet in check v0";
-    case AST_RECEIVER:
-        return "receivers are not supported yet in check v0";
     case AST_PATH:
         return "multi-segment paths are not supported yet in check v0";
     default:
@@ -280,8 +306,6 @@ const char *resolve_unsupported(const ast_t *ast, node_id_t id) {
         return nullptr;
     }
     switch (node->kind) {
-    case AST_STRING:
-        return "strings are not supported yet in check v0";
     case AST_BYTES:
         return "byte strings are not supported yet in check v0";
     case AST_LOCATOR:
@@ -293,14 +317,7 @@ const char *resolve_unsupported(const ast_t *ast, node_id_t id) {
     case AST_OBJECT:
     case AST_OBJ_FIELD:
         return "objects are not supported yet in check v0";
-    case AST_NAMED_STRUCT:
-        return "named structs are not supported yet in check v0";
-    case AST_PERCENT_SHAPE:
-    case AST_AT_SHAPE:
-        return "'%' and '@' shapes are not supported yet in check v0";
     case AST_INDEX:
-    case AST_FIELD:
-    case AST_RECEIVER:
     case AST_PATH:
         return unsupported_target(ast, id);
     case AST_DOT:
@@ -330,7 +347,11 @@ const char *resolve_unsupported(const ast_t *ast, node_id_t id) {
         return node->op == TOK_DOT_DOT ? "'..' ranges are not supported yet in check v0" : nullptr;
     case AST_CALL: {
         const ast_node_t *callee = ast_get(ast, node->a);
-        if (callee == nullptr || callee->kind == AST_IDENT || callee->kind == AST_ERROR) {
+        if (callee == nullptr || callee->kind == AST_IDENT || callee->kind == AST_ERROR ||
+            callee->kind == AST_FIELD) {
+            return nullptr;
+        }
+        if (callee->kind == AST_RECEIVER && callee->a != NODE_NONE) {
             return nullptr;
         }
         const char *target = unsupported_target(ast, node->a);
@@ -341,7 +362,8 @@ const char *resolve_unsupported(const ast_t *ast, node_id_t id) {
     }
     case AST_ASSIGN: {
         const ast_node_t *target = ast_get(ast, node->a);
-        if (target == nullptr || target->kind == AST_IDENT || target->kind == AST_ERROR) {
+        if (target == nullptr || target->kind == AST_IDENT || target->kind == AST_ERROR ||
+            target->kind == AST_FIELD || target->kind == AST_RECEIVER) {
             return nullptr;
         }
         const char *message = unsupported_target(ast, node->a);
@@ -509,7 +531,11 @@ static symbol_id_t declare_sym(resolver_t *r, node_id_t name_node, node_id_t dec
     str_t name = ident_name(r->ast, name_node);
     symbol_id_t old = SYMBOL_NONE;
     lookup_t found = lookup(r, name, &old);
-    if (found == LOOKUP_FOUND) {
+    if (r->scope->file && str_eq_cstr(name, "print")) {
+        REPORT(r, name_node, "'print' is a builtin");
+    } else if (r->scope->file && map_has(&r->out->shape_map, name)) {
+        REPORT(r, name_node, "'%.*s' is already declared as a shape", STR_ARG(name));
+    } else if (found == LOOKUP_FOUND) {
         REPORT(r, name_node, "'%.*s' is already declared (names cannot be shadowed)",
                STR_ARG(name));
     } else if (found == LOOKUP_OUTER && kind != BIND_PARAM) {
@@ -678,7 +704,11 @@ static void resolve_use(resolver_t *r, node_id_t id) {
         report_capture(r, id, name, false);
         break;
     case LOOKUP_MISSING:
-        report_missing(r, id, name, false);
+        if (str_eq_cstr(name, "print")) {
+            REPORT(r, id, "'print' is a builtin, not a value");
+        } else {
+            report_missing(r, id, name, false);
+        }
         break;
     }
 }
@@ -929,14 +959,42 @@ static bool fn_return_unsupported(const fn_ctx_t *ctx, bool falls_off, bool opti
 
 /*
  * Resolves the function literal `id` as a function of its own, bound to
- * `name` (empty when it is not a binding's initializer).
+ * `name` (empty when it is not a binding's initializer). When `method_shape`
+ * is not SHAPE_NONE, reserves slot 0 for the implicit receiver `.` and
+ * enables receiver expressions inside the method body.
  */
-static void resolve_function(resolver_t *r, node_id_t id, str_t name) {
+static void resolve_function_or_method(resolver_t *r, node_id_t id, str_t name,
+                                       shape_id_t method_shape) {
     const ast_node_t *node = ast_get(r->ast, id);
     if (!enter(r, id)) {
         return;
     }
-    fn_info_t info = {.node = id, .body = node->a, .name = name};
+    bool is_method = method_shape != SHAPE_NONE;
+    str_t full_name = name;
+    if (is_method && (size_t)method_shape < r->out->shapes.len) {
+        str_t sname = r->out->shapes.items[method_shape].name;
+        size_t len = sname.len + 1 + name.len;
+        char *buf = arena_alloc(r->arena, len + 1);
+        if (buf == nullptr) {
+            set_oom(r);
+            leave(r);
+            return;
+        }
+        memcpy(buf, sname.ptr, sname.len);
+        buf[sname.len] = '.';
+        memcpy(buf + sname.len + 1, name.ptr, name.len);
+        buf[len] = '\0';
+        full_name = (str_t){.ptr = buf, .len = len};
+    }
+
+    fn_info_t info = {
+        .node = id,
+        .body = node->a,
+        .name = full_name,
+        .is_method = is_method,
+        .shape = method_shape,
+        .recv_sym = SYMBOL_NONE,
+    };
     subtree_range(r, id, &info.lo, &info.hi);
     uint32_t index = (uint32_t)r->out->fns.len;
     if (r->out->oom || !array_push(r->arena, &r->out->fns, info)) {
@@ -946,7 +1004,7 @@ static void resolve_function(resolver_t *r, node_id_t id, str_t name) {
     }
     r->out->fn_index[id] = index;
 
-    fn_ctx_t ctx = {.fn = id, .loop = NODE_NONE, .bare_return = NODE_NONE};
+    fn_ctx_t ctx = {.fn = id, .loop = NODE_NONE, .bare_return = NODE_NONE, .shape = method_shape};
     fn_ctx_t *outer_fn = r->fn;
     r->fn = &ctx;
     /* A function bound in unreachable code can still be called. */
@@ -954,7 +1012,28 @@ static void resolve_function(resolver_t *r, node_id_t id, str_t name) {
     r->dead = 0;
     scope_t *scope = push_scope(r, node->a, false);
     uint32_t nparams = 0;
+    symbol_id_t recv_sym = SYMBOL_NONE;
     if (scope != nullptr) {
+        if (is_method) {
+            if (r->out->symbols.len >= (size_t)SYMBOL_NONE) {
+                set_oom(r);
+            } else {
+                recv_sym = (symbol_id_t)r->out->symbols.len;
+                symbol_t rsym = {
+                    .name = str_from_cstr("."),
+                    .decl = id,
+                    .fn = id,
+                    .fn_value = NODE_NONE,
+                    .slot = {.scope = scope->id, .index = ctx.nslots++},
+                    .kind = BIND_DOLLAR,
+                    .global = false,
+                };
+                if (!array_push(r->arena, &r->out->symbols, rsym)) {
+                    set_oom(r);
+                    recv_sym = SYMBOL_NONE;
+                }
+            }
+        }
         node_list_t params = ast_kids(r->ast, id);
         for (uint32_t i = 0; i < params.len; i++) {
             nparams++;
@@ -979,16 +1058,22 @@ static void resolve_function(resolver_t *r, node_id_t id, str_t name) {
     /*
      * A bare `^`, or reaching the end, is "none" in a function that also
      * returns values, which makes it option-shaped, as a `!` makes it
-     * result-shaped.
+     * result-shaped. A plain method with no `^` at all falls off and returns
+     * its receiver `.`, which report_option_shape() leaves alone.
      */
     bool falls_off = walked_completes(r, node->a);
     bool option = report_option_shape(r, &ctx, index, falls_off);
     fn_info_t *done = &r->out->fns.items[index];
     done->nslots = ctx.nslots;
     done->nparams = nparams;
+    done->recv_sym = recv_sym;
     done->falls_off = falls_off;
     done->return_unsupported = fn_return_unsupported(&ctx, falls_off, option);
     leave(r);
+}
+
+static void resolve_function(resolver_t *r, node_id_t id, str_t name) {
+    resolve_function_or_method(r, id, name, SHAPE_NONE);
 }
 
 /*
@@ -1077,6 +1162,73 @@ static void report_unary_tag(resolver_t *r, node_id_t id, const ast_node_t *node
     REPORT(r, id, "a width tag cannot follow a unary '-'");
 }
 
+static void resolve_named_struct(resolver_t *r, node_id_t id, const ast_node_t *node) {
+    node_list_t segments = ast_kids(r->ast, node->a);
+    if (segments.len != 1) {
+        REPORT(r, node->a, "multi-segment paths are not supported yet in check v0");
+        return;
+    }
+    str_t sname = ident_name(r->ast, segments.items[0]);
+    shape_id_t sid = resolve_find_shape(r->out, sname);
+    if (sid == SHAPE_NONE) {
+        REPORT(r, segments.items[0], "unknown shape '%.*s'", STR_ARG(sname));
+        const ast_node_t *obj = ast_get(r->ast, node->b);
+        if (obj != nullptr && obj->kind == AST_OBJECT) {
+            node_list_t fields = ast_kids(r->ast, node->b);
+            for (uint32_t i = 0; i < fields.len; i++) {
+                const ast_node_t *f = ast_get(r->ast, fields.items[i]);
+                if (f != nullptr && f->kind == AST_OBJ_FIELD) {
+                    resolve_expr(r, f->b);
+                }
+            }
+        }
+        return;
+    }
+    r->out->shape_of[id] = sid;
+    const shape_info_t *shape = &r->out->shapes.items[sid];
+    bool *seen = shape->nfields > 0 ? alloc_filled(r->arena, shape->nfields, 1, 0) : nullptr;
+    if (shape->nfields > 0 && seen == nullptr) {
+        set_oom(r);
+        return;
+    }
+    const ast_node_t *obj = ast_get(r->ast, node->b);
+    if (obj != nullptr && obj->kind == AST_OBJECT) {
+        node_list_t fields = ast_kids(r->ast, node->b);
+        for (uint32_t i = 0; i < fields.len; i++) {
+            const ast_node_t *f = ast_get(r->ast, fields.items[i]);
+            if (f == nullptr || f->kind != AST_OBJ_FIELD) {
+                continue;
+            }
+            resolve_expr(r, f->b);
+            str_t key = ident_name(r->ast, f->a);
+            if (key.ptr == nullptr) {
+                continue;
+            }
+            const shape_member_t *mem = resolve_find_member(r->out, sid, key);
+            if (mem == nullptr) {
+                REPORT(r, f->a, "shape '%.*s' has no field '%.*s'", STR_ARG(shape->name),
+                       STR_ARG(key));
+            } else if (mem->kind == MEMBER_METHOD) {
+                REPORT(r, f->a, "'%.*s' of shape '%.*s' is a method, not a field",
+                       STR_ARG(key), STR_ARG(shape->name));
+            } else if (seen[mem->field_index]) {
+                REPORT(r, f->a, "duplicate field '%.*s' in '%.*s' literal",
+                       STR_ARG(key), STR_ARG(shape->name));
+            } else {
+                seen[mem->field_index] = true;
+            }
+        }
+    }
+    for (size_t i = 0; i < shape->members.len; i++) {
+        const shape_member_t *mem = &shape->members.items[i];
+        if (mem->kind == MEMBER_FIELD && mem->default_expr == NODE_NONE &&
+            !seen[mem->field_index]) {
+            REPORT(r, id, "missing required field '%.*s' in '%.*s' literal",
+                   STR_ARG(mem->name), STR_ARG(shape->name));
+        }
+    }
+}
+
 static void resolve_expr(resolver_t *r, node_id_t id) {
     const ast_node_t *node = ast_get(r->ast, id);
     if (node == nullptr || r->out->oom) {
@@ -1102,6 +1254,14 @@ static void resolve_expr(resolver_t *r, node_id_t id) {
     case AST_TAGGED:
         resolve_literal(r, id, false);
         break;
+    case AST_STRING: {
+        string_status_t st = type_decode_string(r->arena, r->ast, id, nullptr);
+        if (st == STRING_INTERPOLATION) {
+            r->out->flags[id] |= RESOLVE_F_REJECTED;
+            REPORT(r, id, "string interpolation is not supported yet");
+        }
+        break;
+    }
     case AST_CAST:
         if ((node->flags & AST_F_KNOWN_WIDTH) == 0) {
             str_t tag = ast_node_text(r->ast, node->a);
@@ -1129,9 +1289,38 @@ static void resolve_expr(resolver_t *r, node_id_t id) {
         resolve_expr(r, node->a);
         resolve_expr(r, node->b);
         break;
-    case AST_CALL: {
+    case AST_FIELD:
         resolve_expr(r, node->a);
+        break;
+    case AST_RECEIVER:
+        if (r->fn->shape == SHAPE_NONE) {
+            REPORT(r, id, "'.' can only be used inside a method");
+        } else {
+            r->out->shape_of[id] = r->fn->shape;
+        }
+        break;
+    case AST_NAMED_STRUCT:
+        resolve_named_struct(r, id, node);
+        break;
+    case AST_CALL: {
+        const ast_node_t *callee = ast_get(r->ast, node->a);
         node_list_t args = ast_kids(r->ast, id);
+        if (callee != nullptr && callee->kind == AST_IDENT &&
+            str_eq_cstr(ident_name(r->ast, node->a), "print")) {
+            symbol_id_t sym = SYMBOL_NONE;
+            if (lookup(r, ident_name(r->ast, node->a), &sym) == LOOKUP_MISSING) {
+                r->out->flags[id] |= RESOLVE_F_BUILTIN_PRINT;
+                if (args.len != 1) {
+                    REPORT(r, id, "'print' takes 1 argument, but %" PRIu32 " %s given",
+                           args.len, args.len == 1 ? "was" : "were");
+                }
+                for (uint32_t i = 0; i < args.len; i++) {
+                    resolve_expr(r, args.items[i]);
+                }
+                break;
+            }
+        }
+        resolve_expr(r, node->a);
         for (uint32_t i = 0; i < args.len; i++) {
             resolve_expr(r, args.items[i]);
         }
@@ -1179,6 +1368,7 @@ static node_id_t non_constant(const resolver_t *r, node_id_t id) {
     switch (node->kind) {
     case AST_NUMBER:
     case AST_TAGGED:
+    case AST_STRING:
     case AST_TRUE:
     case AST_FALSE:
     case AST_FUNCTION:
@@ -1350,6 +1540,272 @@ static void resolve_block(resolver_t *r, node_id_t id) {
     pop_scope(r, scope);
 }
 
+/*
+ * Collects all top-level `%` shape declarations and `@` extension blocks
+ * before file-scope statements are walked, so shapes and their members are
+ * visible in any order.
+ */
+static void collect_shapes(resolver_t *r, node_id_t file_block) {
+    node_list_t stmts = ast_kids(r->ast, file_block);
+
+    /* Pass 1: primary `% name { ... }` declarations. */
+    for (uint32_t i = 0; i < stmts.len && !r->out->oom; i++) {
+        node_id_t sid_node = stmts.items[i];
+        const ast_node_t *stmt = ast_get(r->ast, sid_node);
+        if (stmt == nullptr || stmt->kind != AST_PERCENT_SHAPE) {
+            continue;
+        }
+        str_t name = ident_name(r->ast, stmt->a);
+        if (name.ptr == nullptr) {
+            continue;
+        }
+        if (map_has(&r->out->shape_map, name)) {
+            REPORT(r, stmt->a, "shape '%.*s' is already declared", STR_ARG(name));
+            continue;
+        }
+        if (r->out->shapes.len >= (size_t)SHAPE_NONE) {
+            set_oom(r);
+            return;
+        }
+        shape_id_t sid = (shape_id_t)r->out->shapes.len;
+        shape_info_t info = {.name = name, .decl = sid_node};
+        map_init(&info.member_map, r->arena);
+        if (!array_push(r->arena, &r->out->shapes, info) ||
+            !map_put(&r->out->shape_map, name, (void *)(uintptr_t)sid)) {
+            set_oom(r);
+            return;
+        }
+        r->out->shape_of[sid_node] = sid;
+    }
+
+    /* Pass 2: match `@ name { ... }` blocks to their `%` declaration. */
+    for (uint32_t i = 0; i < stmts.len && !r->out->oom; i++) {
+        node_id_t aid_node = stmts.items[i];
+        const ast_node_t *stmt = ast_get(r->ast, aid_node);
+        if (stmt == nullptr || stmt->kind != AST_AT_SHAPE) {
+            continue;
+        }
+        str_t name = ident_name(r->ast, stmt->a);
+        if (name.ptr == nullptr) {
+            continue;
+        }
+        shape_id_t sid = resolve_find_shape(r->out, name);
+        if (sid == SHAPE_NONE) {
+            REPORT(r, stmt->a, "shape '%.*s' is not declared (missing '%% %.*s')",
+                   STR_ARG(name), STR_ARG(name));
+            continue;
+        }
+        r->out->shape_of[aid_node] = sid;
+    }
+
+    /* Pass 3: collect members from `%` blocks first, then `@` blocks. */
+    for (int pass = 0; pass < 2 && !r->out->oom; pass++) {
+        ast_kind_t want = pass == 0 ? AST_PERCENT_SHAPE : AST_AT_SHAPE;
+        for (uint32_t i = 0; i < stmts.len && !r->out->oom; i++) {
+            node_id_t decl_node = stmts.items[i];
+            const ast_node_t *stmt = ast_get(r->ast, decl_node);
+            if (stmt == nullptr || stmt->kind != want) {
+                continue;
+            }
+            shape_id_t sid = r->out->shape_of[decl_node];
+            if (sid == SHAPE_NONE) {
+                continue;
+            }
+            shape_info_t *shape = &r->out->shapes.items[sid];
+            const ast_node_t *block = ast_get(r->ast, stmt->b);
+            if (block == nullptr || block->kind != AST_BLOCK) {
+                continue;
+            }
+            node_list_t body = ast_kids(r->ast, stmt->b);
+            for (uint32_t j = 0; j < body.len && !r->out->oom; j++) {
+                node_id_t mstmt_id = body.items[j];
+                const ast_node_t *mstmt = ast_get(r->ast, mstmt_id);
+                if (mstmt == nullptr || mstmt->kind == AST_ERROR) {
+                    if (mstmt != nullptr) {
+                        r->out->has_errors = true;
+                    }
+                    continue;
+                }
+                if (mstmt->kind != AST_DOLLAR_BIND && mstmt->kind != AST_TILDE_BIND &&
+                    mstmt->kind != AST_HASH_BIND) {
+                    REPORT(r, mstmt_id,
+                           "shape body may only contain '$', '~', or '#' bindings");
+                    continue;
+                }
+                node_list_t items = ast_kids(r->ast, mstmt_id);
+                if (items.len != 1) {
+                    REPORT(r, mstmt_id, "shape member binding must have a single item");
+                    continue;
+                }
+                node_id_t item_id = items.items[0];
+                const ast_node_t *item = ast_get(r->ast, item_id);
+                if (item == nullptr || item->kind != AST_BIND_ITEM) {
+                    continue;
+                }
+                str_t mname = ident_name(r->ast, item->a);
+                if (mname.ptr == nullptr) {
+                    continue;
+                }
+                if (map_has(&shape->member_map, mname)) {
+                    REPORT(r, item->a, "duplicate member '%.*s' in shape '%.*s'",
+                           STR_ARG(mname), STR_ARG(shape->name));
+                    continue;
+                }
+                bind_kind_t bkind = mstmt->kind == AST_TILDE_BIND ? BIND_TILDE
+                                    : mstmt->kind == AST_HASH_BIND ? BIND_HASH
+                                                                   : BIND_DOLLAR;
+                if (bkind == BIND_HASH && !screaming_snake(mname)) {
+                    REPORT(r, item->a, "'#' constant name '%.*s' must be SCREAMING_SNAKE_CASE",
+                           STR_ARG(mname));
+                }
+                const ast_node_t *init = ast_get(r->ast, item->b);
+                bool is_method = init != nullptr && init->kind == AST_FUNCTION;
+                shape_member_t mem = {
+                    .name = mname,
+                    .decl = item_id,
+                    .fn_node = is_method ? item->b : NODE_NONE,
+                    .default_expr = is_method ? NODE_NONE : item->b,
+                    .field_index = is_method ? UINT32_MAX : shape->nfields++,
+                    .kind = is_method ? MEMBER_METHOD : MEMBER_FIELD,
+                    .bind_kind = bkind,
+                };
+                uint32_t midx = (uint32_t)shape->members.len;
+                if (!array_push(r->arena, &shape->members, mem) ||
+                    !map_put(&shape->member_map, mname, (void *)(uintptr_t)midx)) {
+                    set_oom(r);
+                    return;
+                }
+                r->out->shape_of[item_id] = sid;
+                r->out->member_of[item_id] = midx;
+            }
+        }
+    }
+
+    if (r->out->shapes.len > 0) {
+        r->out->shape_names = arena_alloc(r->arena, r->out->shapes.len * sizeof *r->out->shape_names);
+        if (r->out->shape_names == nullptr) {
+            set_oom(r);
+            return;
+        }
+        for (size_t i = 0; i < r->out->shapes.len; i++) {
+            r->out->shape_names[i] = r->out->shapes.items[i].name;
+        }
+    }
+}
+
+/* Resolves field defaults and method bodies inside a `%` or `@` shape block. */
+static void resolve_shape_block(resolver_t *r, node_id_t stmt_id, const ast_node_t *stmt) {
+    if (!r->scope->file) {
+        REPORT(r, stmt_id, "shapes can only be declared at the file scope");
+        return;
+    }
+    shape_id_t sid = r->out->shape_of[stmt_id];
+    if (sid == SHAPE_NONE) {
+        return;
+    }
+    shape_info_t *shape = &r->out->shapes.items[sid];
+    const ast_node_t *block = ast_get(r->ast, stmt->b);
+    if (block == nullptr || block->kind != AST_BLOCK) {
+        return;
+    }
+    node_list_t body = ast_kids(r->ast, stmt->b);
+    for (uint32_t i = 0; i < body.len && !r->out->oom; i++) {
+        const ast_node_t *mstmt = ast_get(r->ast, body.items[i]);
+        if (mstmt == nullptr || (mstmt->kind != AST_DOLLAR_BIND && mstmt->kind != AST_TILDE_BIND &&
+                                 mstmt->kind != AST_HASH_BIND)) {
+            continue;
+        }
+        node_list_t items = ast_kids(r->ast, body.items[i]);
+        if (items.len != 1) {
+            continue;
+        }
+        node_id_t item_id = items.items[0];
+        uint32_t midx = r->out->member_of[item_id];
+        if (midx == UINT32_MAX || r->out->shape_of[item_id] != sid) {
+            continue;
+        }
+        shape_member_t *mem = &shape->members.items[midx];
+        if (mem->kind == MEMBER_METHOD) {
+            resolve_function_or_method(r, mem->fn_node, mem->name, sid);
+        } else if (mem->default_expr != NODE_NONE) {
+            resolve_expr(r, mem->default_expr);
+            node_id_t bad = non_constant(r, mem->default_expr);
+            if (bad != NODE_NONE) {
+                if (ast_get(r->ast, bad)->kind == AST_IDENT &&
+                    r->out->symbol_of[bad] != SYMBOL_NONE &&
+                    r->out->symbols.items[r->out->symbol_of[bad]].kind == BIND_HASH) {
+                    /* Built on a rejected `#`: already reported. */
+                } else {
+                    REPORT(r, bad,
+                           "default value for field '%.*s' of shape '%.*s' must be known at "
+                           "compile time",
+                           STR_ARG(mem->name), STR_ARG(shape->name));
+                }
+            } else {
+                r->out->flags[item_id] |= RESOLVE_F_CONSTANT;
+                mem->has_default = true;
+            }
+        }
+    }
+}
+
+/* Resolves an assignment to a field chain (`~ x.f = v`, `~ .f = v`, etc.). */
+static void resolve_field_assign(resolver_t *r, const ast_node_t *node) {
+    resolve_expr(r, node->b);
+    node_id_t root_id = node->a;
+    const ast_node_t *root = ast_get(r->ast, root_id);
+    while (root != nullptr && root->kind == AST_FIELD) {
+        root_id = root->a;
+        root = ast_get(r->ast, root_id);
+    }
+    if (root == nullptr || root->kind == AST_ERROR) {
+        return;
+    }
+    if (root->kind == AST_RECEIVER) {
+        if (r->fn->shape == SHAPE_NONE) {
+            REPORT(r, root_id, "'.' can only be used inside a method");
+        } else if (root->a == NODE_NONE) {
+            REPORT(r, root_id, "cannot assign to the receiver '.'");
+        } else {
+            r->out->shape_of[root_id] = r->fn->shape;
+        }
+        return;
+    }
+    if (root->kind == AST_IDENT) {
+        str_t name = ident_name(r->ast, root_id);
+        symbol_id_t symbol = SYMBOL_NONE;
+        switch (lookup(r, name, &symbol)) {
+        case LOOKUP_FOUND: {
+            const symbol_t *sym = &r->out->symbols.items[symbol];
+            r->out->symbol_of[root_id] = symbol;
+            if (sym->kind != BIND_TILDE && sym->kind != BIND_PARAM) {
+                const char *why = sym->kind == BIND_HASH ? "it is a constant bound with '#'"
+                                                         : "it is immutable, bound with '$'";
+                REPORT(r, root_id, "cannot assign to field of '%.*s': %s", STR_ARG(sym->name),
+                       why);
+            }
+            break;
+        }
+        case LOOKUP_OUTER: {
+            const symbol_t *sym = &r->out->symbols.items[symbol];
+            const char *why = sym->kind == BIND_HASH ? "it is a constant bound with '#'"
+                                                     : "it is immutable, bound with '$'";
+            REPORT(r, root_id, "cannot assign to field of '%.*s': %s", STR_ARG(sym->name), why);
+            break;
+        }
+        case LOOKUP_CAPTURE:
+            report_capture(r, root_id, name, true);
+            break;
+        case LOOKUP_MISSING:
+            report_missing(r, root_id, name, true);
+            break;
+        }
+        return;
+    }
+    /* Temporary receiver (call result, literal, parenthesized expr, etc.). */
+    resolve_expr(r, root_id);
+    REPORT(r, node->a, "cannot assign to a field of a temporary value");
+}
 /* Resolves statement `id`. */
 static void resolve_stmt(resolver_t *r, node_id_t id) {
     const ast_node_t *node = ast_get(r->ast, id);
@@ -1379,6 +1835,10 @@ static void resolve_stmt(resolver_t *r, node_id_t id) {
         return;
     }
     switch (node->kind) {
+    case AST_PERCENT_SHAPE:
+    case AST_AT_SHAPE:
+        resolve_shape_block(r, id, node);
+        break;
     case AST_RETURN:
         /*
          * `^ value` returns; a bare `^` (a == NODE_NONE) returns unit, or
@@ -1408,9 +1868,12 @@ static void resolve_stmt(resolver_t *r, node_id_t id) {
         break;
     }
     case AST_ASSIGN: {
-        /* Only an identifier target gets here; see resolve_unsupported(). */
-        resolve_expr(r, node->b);
         const ast_node_t *target = ast_get(r->ast, node->a);
+        if (target != nullptr && (target->kind == AST_FIELD || target->kind == AST_RECEIVER)) {
+            resolve_field_assign(r, node);
+            break;
+        }
+        resolve_expr(r, node->b);
         if (target != nullptr && target->kind == AST_IDENT) {
             str_t name = ident_name(r->ast, node->a);
             symbol_id_t symbol = SYMBOL_NONE;
@@ -1729,26 +2192,30 @@ resolve_t resolve_file(arena_t *arena, const ast_t *ast, diag_array_t *diags) {
         return out;
     }
     size_t n = ast->nodes.len;
-    /* 0xFF bytes make every entry SYMBOL_NONE / UINT32_MAX. */
+    /* 0xFF bytes make every entry SYMBOL_NONE / SHAPE_NONE / UINT32_MAX. */
     out.symbol_of = alloc_filled(arena, n, sizeof *out.symbol_of, 0xFF);
     out.fn_index = alloc_filled(arena, n, sizeof *out.fn_index, 0xFF);
+    out.shape_of = alloc_filled(arena, n, sizeof *out.shape_of, 0xFF);
+    out.member_of = alloc_filled(arena, n, sizeof *out.member_of, 0xFF);
     out.flags = alloc_filled(arena, n, sizeof *out.flags, 0);
     uint8_t *predeclared = alloc_filled(arena, n, 1, 0);
     uint8_t *reach = alloc_filled(arena, n, 1, 0);
-    if (out.symbol_of == nullptr || out.fn_index == nullptr || out.flags == nullptr ||
-        predeclared == nullptr || reach == nullptr) {
+    if (out.symbol_of == nullptr || out.fn_index == nullptr || out.shape_of == nullptr ||
+        out.member_of == nullptr || out.flags == nullptr || predeclared == nullptr ||
+        reach == nullptr) {
         out.oom = true;
         return out;
     }
+    map_init(&out.shape_map, arena);
 
-    fn_info_t main_info = {.node = 0, .body = 0, .lo = 0, .hi = (node_id_t)(n - 1)};
+    fn_info_t main_info = {.node = 0, .body = 0, .lo = 0, .hi = (node_id_t)(n - 1), .shape = SHAPE_NONE, .recv_sym = SYMBOL_NONE};
     if (!array_push(arena, &out.fns, main_info)) {
         out.oom = true;
         return out;
     }
     out.fn_index[0] = 0;
 
-    fn_ctx_t main_fn = {.fn = 0, .loop = NODE_NONE, .bare_return = NODE_NONE};
+    fn_ctx_t main_fn = {.fn = 0, .loop = NODE_NONE, .bare_return = NODE_NONE, .shape = SHAPE_NONE};
     resolver_t r = {
         .arena = arena,
         .ast = ast,
@@ -1760,6 +2227,7 @@ resolve_t resolve_file(arena_t *arena, const ast_t *ast, diag_array_t *diags) {
     };
     scope_t *file = push_scope(&r, 0, true);
     if (file != nullptr) {
+        collect_shapes(&r, 0);
         resolve_stmts(&r, 0);
         pop_scope(&r, file);
     }

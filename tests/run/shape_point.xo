@@ -1,0 +1,36 @@
+; Shape fields, defaults, nested shapes, reads, ~ writes, methods, ^ ., fall-off ., and chains.
+% point {
+  ~ x = 0
+  ~ y = 0
+  $ sum = () {
+    ^ .x + .y
+  }
+}
+
+@ point {
+  $ move = (dx, dy) {
+    ~ .x = .x + dx
+    ~ .y = .y + dy
+  }
+  $ reset = () {
+    ~ .x = 0
+    ~ .y = 0
+    ^ .
+  }
+}
+
+% box {
+  ~ pos
+  $ label
+}
+
+~ p = point{ x: 1 }
+~ p.y = 2
+~ b = box{ pos: p, label: 10 }
+~ b.pos.x = 5
+
+$ v1 = b.pos.move(1, 3).sum()
+$ v2 = b.pos.reset().sum()
+$ v3 = p.sum()
+$ v4 = b.label
+^ v1 * 100 + v2 * 10 + v3 + v4

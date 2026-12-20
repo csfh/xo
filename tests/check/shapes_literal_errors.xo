@@ -1,0 +1,15 @@
+; Shape literal errors: missing required field, unknown field, duplicate field,
+; method named as a literal field, and field type mismatch.
+% item {
+  $ req
+  ~ opt = 0
+  $ m = () {
+    ^ .req
+  }
+}
+
+$ a = item{}
+$ b = item{ req: 1, extra: 2 }
+$ c = item{ req: 1, req: 2 }
+$ d = item{ req: 1, m: 2 }
+$ e = item{ req: 1, opt: 2.5 }

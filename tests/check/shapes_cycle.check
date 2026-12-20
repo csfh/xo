@@ -1,0 +1,18 @@
+shape a
+  $ field b: b
+shape b
+  $ field a: a
+instance 0 <main>() -> unit
+  #14 bind_item: fn#16 $ sym 0 make_a slot 0:0
+  #16 function: fn#16
+  #28 bind_item: fn#30 $ sym 1 make_b slot 0:1
+  #30 function: fn#30
+  #42 bind_item: fn#44 $ sym 2 trigger slot 0:2
+  #44 function: fn#44
+  #62 bind_item: fn#64 $ sym 3 w slot 0:3
+  #64 function: fn#64
+  #72 bind_item: a $ sym 10 u slot 0:4
+  #89 number: i64
+  #90 named_struct: a
+  #91 named_struct: b
+  #92 named_struct: a

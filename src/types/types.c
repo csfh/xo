@@ -41,7 +41,7 @@ static type_t canonical_type(type_t type) {
     if (type.kind != TYPE_KIND_INT && type.kind != TYPE_KIND_FLOAT) {
         type.bits = 0;
     }
-    if (type.kind != TYPE_KIND_FN) {
+    if (type.kind != TYPE_KIND_FN && type.kind != TYPE_KIND_SHAPE) {
         type.fn_node = NODE_NONE;
     }
     return type;
@@ -51,7 +51,8 @@ type_id_t type_intern(type_table_t *table, type_t type) {
     if (table == nullptr || table->arena == nullptr) {
         return TYPE_NONE;
     }
-    if (type.kind == TYPE_KIND_FN && type.fn_node == NODE_NONE) {
+    if ((type.kind == TYPE_KIND_FN && type.fn_node == NODE_NONE) ||
+        (type.kind == TYPE_KIND_SHAPE && type.shape_id == UINT32_MAX)) {
         return TYPE_NONE;
     }
     type = canonical_type(type);
@@ -100,6 +101,7 @@ bool type_table_init(type_table_t *table, arena_t *arena) {
         {.kind = TYPE_KIND_INT, .bits = 64, .fn_node = NODE_NONE},
         {.kind = TYPE_KIND_FLOAT, .bits = 32, .fn_node = NODE_NONE},
         {.kind = TYPE_KIND_FLOAT, .bits = 64, .fn_node = NODE_NONE},
+        {.kind = TYPE_KIND_STR, .fn_node = NODE_NONE},
     };
     static_assert(sizeof fixed / sizeof fixed[0] == TYPE_FIRST_FN,
                   "every fixed type id needs an entry");
@@ -115,11 +117,36 @@ type_id_t type_fn(type_table_t *table, node_id_t fn_node) {
     return type_intern(table, (type_t){.kind = TYPE_KIND_FN, .fn_node = fn_node});
 }
 
+type_id_t type_shape(type_table_t *table, uint32_t shape_id) {
+    return type_intern(table, (type_t){.kind = TYPE_KIND_SHAPE, .shape_id = shape_id});
+}
+
+void type_table_set_shape_names(type_table_t *table, const str_t *names, uint32_t count) {
+    if (table == nullptr) {
+        return;
+    }
+    table->shape_names = names;
+    table->nshapes = count;
+}
+
 const type_t *type_get(const type_table_t *table, type_id_t id) {
     if (table == nullptr || id == TYPE_NONE || (size_t)id >= table->types.len) {
         return nullptr;
     }
     return &table->types.items[id];
+}
+
+bool type_is_shape(const type_table_t *table, type_id_t id) {
+    const type_t *type = type_get(table, id);
+    return type != nullptr && type->kind == TYPE_KIND_SHAPE;
+}
+
+uint32_t type_shape_id(const type_table_t *table, type_id_t id) {
+    const type_t *type = type_get(table, id);
+    if (type == nullptr || type->kind != TYPE_KIND_SHAPE) {
+        return UINT32_MAX;
+    }
+    return type->shape_id;
 }
 
 bool type_is_int(type_id_t id) {
@@ -182,6 +209,7 @@ const char *type_name(const type_table_t *table, type_id_t id, char *buf, size_t
     static const char *const fixed[] = {
         "<error>", "<unknown>", "unit", "bool", "i8",   "i16", "i32",
         "i64",     "ui8",       "ui16", "ui32", "ui64", "f32", "f64",
+        "str",
     };
     static_assert(sizeof fixed / sizeof fixed[0] == TYPE_FIRST_FN,
                   "every fixed type id needs a name");
@@ -192,6 +220,13 @@ const char *type_name(const type_table_t *table, type_id_t id, char *buf, size_t
         snprintf(buf, size, "<none>");
     } else if (type->kind == TYPE_KIND_FN) {
         snprintf(buf, size, "fn#%" PRIu32, type->fn_node);
+    } else if (type->kind == TYPE_KIND_SHAPE) {
+        if (table != nullptr && table->shape_names != nullptr &&
+            type->shape_id < table->nshapes && table->shape_names[type->shape_id].len > 0) {
+            snprintf(buf, size, "%.*s", STR_ARG(table->shape_names[type->shape_id]));
+        } else {
+            snprintf(buf, size, "shape#%" PRIu32, type->shape_id);
+        }
     } else {
         snprintf(buf, size, "<type %" PRIu32 ">", id);
     }
@@ -530,6 +565,100 @@ bool type_literal_range_deferred(const ast_t *ast, node_id_t id, bool negated) {
            check_literal(ast, id, false, TYPE_NONE, &type, nullptr) == LITERAL_OUT_OF_RANGE &&
            type == TYPE_I64 &&
            check_literal(ast, id, false, TYPE_UI64, nullptr, nullptr) == LITERAL_OK;
+}
+
+string_status_t type_decode_string(arena_t *arena, const ast_t *ast, node_id_t id, str_t *out) {
+    const ast_node_t *node = ast_get(ast, id);
+    if (node == nullptr || node->kind != AST_STRING) {
+        return STRING_NOT_STRING;
+    }
+    str_t text = ast_token_text(ast, node->first_token);
+    if (text.len < 2) {
+        return STRING_NOT_STRING;
+    }
+    char quote = text.ptr[0];
+    if (quote == '\'') {
+        if (text.ptr[text.len - 1] != '\'') {
+            return STRING_NOT_STRING;
+        }
+        if (out != nullptr) {
+            size_t len = text.len - 2;
+            *out = (str_t){.ptr = len == 0 ? "" : text.ptr + 1, .len = len};
+        }
+        return STRING_OK;
+    }
+    if (quote != '"' || text.ptr[text.len - 1] != '"') {
+        return STRING_NOT_STRING;
+    }
+
+    size_t body_len = text.len - 2;
+    const char *body = text.ptr + 1;
+    char *buf = nullptr;
+    if (out != nullptr && body_len > 0) {
+        if (arena == nullptr) {
+            return STRING_OOM;
+        }
+        buf = arena_alloc(arena, body_len);
+        if (buf == nullptr) {
+            return STRING_OOM;
+        }
+    }
+
+    size_t n = 0;
+    for (size_t i = 0; i < body_len; i++) {
+        char c = body[i];
+        if (c == '{') {
+            return STRING_INTERPOLATION;
+        }
+        if (c == '\\' && i + 1 < body_len) {
+            char next = body[++i];
+            char decoded = next;
+            switch (next) {
+            case 'n':
+                decoded = '\n';
+                break;
+            case 't':
+                decoded = '\t';
+                break;
+            case 'r':
+                decoded = '\r';
+                break;
+            case '\\':
+            case '"':
+            case '{':
+            case '}':
+                decoded = next;
+                break;
+            case 'x':
+            case 'X':
+                if (i + 2 < body_len) {
+                    int hi = digit_value(body[i + 1]);
+                    int lo = digit_value(body[i + 2]);
+                    if (hi >= 0 && lo >= 0) {
+                        decoded = (char)((hi << 4) | lo);
+                        i += 2;
+                    }
+                }
+                break;
+            default:
+                break;
+            }
+            if (buf != nullptr) {
+                buf[n] = decoded;
+            }
+            n++;
+        } else {
+            if (buf != nullptr) {
+                buf[n] = c;
+            }
+            n++;
+        }
+    }
+
+    if (out != nullptr) {
+        *out = n == 0 ? (str_t){.ptr = "", .len = 0} : (str_t){.ptr = buf, .len = n};
+    }
+    return STRING_OK;
 }
 
 bool types_report(arena_t *arena, diag_array_t *diags, const ast_t *ast, node_id_t id,

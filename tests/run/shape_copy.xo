@@ -1,0 +1,18 @@
+; Copy semantics: mutating a shape parameter or binding copy leaves the original intact.
+% vec {
+  ~ x = 0
+  ~ y = 0
+}
+
+$ bump = (v) {
+  ~ v.x = v.x + 10
+  ~ v.y = v.y + 20
+  ^ v
+}
+
+~ orig = vec{ x: 1, y: 2 }
+~ copy = orig
+~ copy.x = 99
+$ moved = bump(orig)
+
+^ orig.x * 10000 + orig.y * 1000 + moved.x * 10 + moved.y

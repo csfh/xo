@@ -107,7 +107,20 @@ for name in \
     bool_false \
     ui64_max \
     float_roundtrip \
-    unit; do
+    unit \
+    shape_point \
+    shape_loop \
+    shape_large \
+    shape_specialize \
+    shape_recurse \
+    shape_copy \
+    shape_return \
+    shape_empty \
+    strings \
+    str_match \
+    str_shapes \
+    str_return \
+    print_builtin; do
     build_and_compare "$name" "tests/run/${name}.xo" "tests/run/${name}.stdout"
 done
 

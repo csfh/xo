@@ -1,0 +1,3 @@
+person{ name: "ada", age: 36, note: "say \"hi\" \\ bye", info: meta{ tag: "raw\\tag" } }
+grace
+person{ name: "grace", age: 36, note: "say \"hi\" \\ bye", info: meta{ tag: "updated" } }

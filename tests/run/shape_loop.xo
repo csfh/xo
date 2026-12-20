@@ -1,0 +1,60 @@
+; Loops reading and writing shape fields: plain variable, method receiver `.x`,
+; nested `.i.v`, f64 field, and shape parameter.
+% p {
+  ~ x = 0
+}
+
+@ p {
+  $ bump = () {
+    * .x < 3 {
+      ~ .x = .x + 1
+    }
+    ^ .x
+  }
+}
+
+% inner {
+  ~ v = 0
+}
+
+% outer {
+  ~ i
+}
+
+@ outer {
+  $ bump_inner = () {
+    * .i.v < 4 {
+      ~ .i.v = .i.v + 1
+    }
+    ^ .i.v
+  }
+}
+
+% flt {
+  ~ f = 0.0
+}
+
+$ bump_param = (s) {
+  * s.x < 5 {
+    ~ s.x = s.x + 1
+  }
+  ^ s.x
+}
+
+~ q = p{}
+* q.x < 3 {
+  ~ q.x = q.x + 1
+}
+
+$ r1 = q.x
+$ r2 = p{}.bump()
+$ r3 = outer{ i: inner{} }.bump_inner()
+
+~ fq = flt{}
+* fq.f < 3.0 {
+  ~ fq.f = fq.f + 1.0
+}
+$ r4 = <i64> fq.f
+$ r5 = bump_param(p{})
+
+^ r1 * 10000 + r2 * 1000 + r3 * 100 + r4 * 10 + r5

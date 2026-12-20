@@ -1,0 +1,28 @@
+; Named shapes with fields, defaults, @ methods (before and after %), and nested shapes.
+@ point {
+  $ sum = () {
+    ^ .x + .y
+  }
+}
+
+% point {
+  ~ x = 0
+  ~ y = 0
+  # ORIGIN = 0
+}
+
+@ point {
+  $ move = (dx, dy) {
+    ~ .x = .x + dx
+    ~ .y = .y + dy
+  }
+}
+
+% segment {
+  $ a
+  $ b
+}
+
+$ p = point{ x: 1, y: 2 }
+$ s = segment{ a: p, b: p.move(3, 4) }
+$ total = s.b.sum()

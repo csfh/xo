@@ -1,0 +1,42 @@
+shape point
+  ~ field x: i64 (default)
+  ~ field y: i64 (default)
+  # field ORIGIN: i64 (default)
+  $ method sum
+  $ method move
+shape segment
+  $ field a: point
+  $ field b: point
+instance 0 <main>() -> unit
+  #64 bind_item: point $ sym 4 p slot 0:0
+  #71 number: i64
+  #74 number: i64
+  #75 named_struct: point
+  #77 bind_item: segment $ sym 5 s slot 0:1
+  #84 ident: point sym 4 p
+  #87 ident: point sym 4 p
+  #88 field: fn#36
+  #90 call: point -> instance 1
+  #91 number: i64
+  #92 number: i64
+  #93 named_struct: segment
+  #95 bind_item: i64 $ sym 6 total slot 0:2
+  #97 ident: segment sym 5 s
+  #98 field: point
+  #100 field: fn#7
+  #102 call: i64 -> instance 2
+instance 1 point.move(point, i64, i64) -> point
+  #37 ident: i64 param sym 2 dx slot 2:1
+  #38 ident: i64 param sym 3 dy slot 2:2
+  #41 receiver: i64
+  #43 receiver: i64
+  #45 ident: i64 sym 2 dx
+  #46 binary: i64
+  #48 receiver: i64
+  #50 receiver: i64
+  #52 ident: i64 sym 3 dy
+  #53 binary: i64
+instance 2 point.sum(point) -> i64
+  #10 receiver: i64
+  #12 receiver: i64
+  #14 binary: i64

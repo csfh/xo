@@ -1,0 +1,10 @@
+; Function-typed shape fields are rejected rather than printing blank.
+% p {
+  ~ f
+}
+
+$ g = () {
+  ^ 1
+}
+
+^ p{ f: g }

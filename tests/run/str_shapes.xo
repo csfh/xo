@@ -1,0 +1,18 @@
+; Strings in shapes: defaults, reads, ~ writes, nested shapes, and quoted printing.
+% meta {
+  ~ tag = 'raw\tag'
+}
+
+% person {
+  ~ name = "ada"
+  $ age
+  ~ note = "say \"hi\" \\ bye"
+  ~ info
+}
+
+~ p = person{ age: 36, info: meta{} }
+print(p)
+~ p.name = "grace"
+~ p.info.tag = "updated"
+print(p.name)
+^ p

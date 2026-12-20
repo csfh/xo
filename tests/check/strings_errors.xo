@@ -1,0 +1,18 @@
+; String and print errors: mismatch, ordering/arith unsupported, interpolation,
+; print arity/type errors, print as value, and file-scope binding named print.
+$ s = "hi"
+$ bad_eq = s == 1
+$ bad_lt = s < "a"
+$ bad_add = s + "!"
+$ bad_interp = "hello {name}"
+$ unit_fn = () {
+}
+$ fn_val = (x) {
+  ^ x
+}
+print()
+print(1, 2)
+print(unit_fn())
+print(fn_val)
+$ pv = print
+$ print = 1

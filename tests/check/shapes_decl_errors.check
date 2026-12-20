@@ -1,0 +1,16 @@
+shape dup
+  $ field x: i64 (default)
+shape mem
+  $ field x: i64 (default)
+shape clash
+  $ field a: i64 (default)
+instance 0 <main>() -> unit
+  #40 bind_item: i64 $ sym 1 clash slot 0:1
+  #42 number: i64
+  #51 bind_item: fn#53 $ sym 0 outer slot 0:0
+  #53 function: fn#53
+  #65 bind_item: i64 $ sym 2 r slot 0:2
+  #67 ident: fn#53 sym 0 outer
+  #68 call: i64 -> instance 1
+instance 1 outer() -> i64
+  #63 number: i64

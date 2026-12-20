@@ -1,0 +1,28 @@
+; Pure and rich strings, every rich escape, empty, UTF-8, equality,
+; # constant, and passing/returning strings through functions.
+# PREFIX = "ab"
+
+$ id = (s) {
+  ^ s
+}
+
+$ raw = 'a\nb\\c'
+$ esc = "a\nb\tc\r\"\\\{\}\x41\X42"
+$ empty = ""
+$ empty_pure = ''
+$ utf8 = "héllo 🌍"
+$ eq1 = id("ab") == PREFIX
+$ eq2 = "ab" === PREFIX
+$ ne1 = "ab" != "abc"
+$ ne2 = "ab" !== "abc"
+$ ne3 = "ab" != "ac"
+$ eq_empty = empty == empty_pure
+
+print(raw)
+print(esc)
+print(empty)
+print(utf8)
+? eq1 && eq2 && ne1 && ne2 && ne3 && eq_empty {
+  ^ 1
+}
+^ 0

@@ -1,0 +1,13 @@
+; Emit IR golden for a shape struct and a mutating method that falls off returning `.`.
+% point {
+  ~ x = 0
+  ~ y = 0
+  $ move = (dx, dy) {
+    ~ .x = .x + dx
+    ~ .y = .y + dy
+  }
+}
+
+$ p = point{ x: 1, y: 2 }
+$ q = p.move(3, 4)
+^ q.x + q.y

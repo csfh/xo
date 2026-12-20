@@ -1,0 +1,5 @@
+tests/check/shapes_decl_errors.xo:6:3: error: shape 'dup' is already declared
+tests/check/shapes_decl_errors.xo:9:3: error: shape 'ghost' is not declared (missing '% ghost')
+tests/check/shapes_decl_errors.xo:18:5: error: duplicate member 'x' in shape 'mem'
+tests/check/shapes_decl_errors.xo:20:3: error: 'clash' is already declared as a shape
+tests/check/shapes_decl_errors.xo:25:3: error: shapes can only be declared at the file scope

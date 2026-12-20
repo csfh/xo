@@ -1,0 +1,30 @@
+; Shape declaration errors: duplicate %, @ without %, duplicate member,
+; shape inside a function, and shape/file-scope binding collision.
+% dup {
+  $ x = 0
+}
+% dup {
+  $ y = 0
+}
+@ ghost {
+  $ f = () {
+    ^ 1
+  }
+}
+% mem {
+  $ x = 0
+}
+@ mem {
+  $ x = 1
+}
+$ clash = 1
+% clash {
+  $ a = 0
+}
+$ outer = () {
+  % inner {
+    $ z = 0
+  }
+  ^ 0
+}
+$ r = outer()

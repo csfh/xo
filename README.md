@@ -42,13 +42,16 @@ xo version                 # print the xo and LLVM versions
 ```
 
 `xo run` runs the full v0 pipeline (`lex` -> `parse` -> `check` -> `llvmgen`
--> `LLVMVerifyModule` -> `mem2reg,instcombine,simplifycfg` -> ORC LLJIT) and
+-> `LLVMVerifyModule` -> `default<O2>` -> ORC LLJIT) and
 prints the script's result (nothing for `unit`, `|` / `_` for `bool`, decimal
-for integers, and round-trip precision for floats). `xo emit-ir` prints the
-verified LLVM IR module before optimization. `xo build` emits a C `main()`
-wrapper calling `xo.0` and the shared `xo_print_*` helpers from `runtime/`,
-optimizes with `default<O2>`, emits a PIC native object file, and links it with
-`CC` (default `cc`) and `build/runtime/xo_rt.o` into `./<stem>` (or `-o <out>`).
+for integers, round-trip precision for floats, raw bytes for `str`, and
+`name{ f1: v1, f2: v2 }` for named shapes, or `name{}` when empty, with `str`
+fields double-quoted and `"`/`\` escaped). `xo emit-ir` prints the verified
+LLVM IR module before optimization. `xo build` emits a C `main()` wrapper calling
+`xo.0` and the shared `xo_print_*` / `xo_write_*` / `xo_str_eq` helpers from
+`runtime/`, optimizes with `default<O2>`, emits a PIC native object file, and
+links it with `CC` (default `cc`) and `build/runtime/xo_rt.o` into `./<stem>`
+(or `-o <out>`).
 All three print diagnostics with notes exactly as `xo check` does and exit 1
 on any error. Integer division and remainder trap on zero (and signed
 `INT_MIN / -1`, `INT_MIN % -1`); shift counts are masked to `bit_width - 1`;
@@ -61,9 +64,11 @@ distinct tuple of argument types (a *specialization*). It prints every
 instance with the type of each expression it checked; the format is
 documented at the top of `src/types/check.c`. Today the checker covers
 integers (`i8`..`i64`, `ui8`..`ui64`, `byte`), floats (`f32`, `f64`), `bool`,
-bindings, conditionals, loops, value matches, and direct calls, with no
-implicit conversions. Other constructs (strings, lists, objects, tasks,
-imports, `!` error returns, option-shaped functions, and so on) are
+literal strings (`str`), builtin `print(x)`, named shapes (`%`, `@`,
+`name{ ... }`, field access/assignment, methods, `.`), bindings, conditionals,
+loops, value matches, and direct/method calls, with no implicit conversions.
+Other constructs (byte strings, locators, lists, anonymous objects, indexing,
+tasks, imports, `!` error returns, option-shaped functions, and so on) are
 reported as not supported yet.
 
 The rules it enforces:
@@ -106,6 +111,30 @@ The rules it enforces:
   never mix, and a width tag carries the sign (`<i32> -32`, not
   `-<i32> 32`).
 - A value of type unit cannot be bound or passed.
+- Named shapes (`% name { ... }`) are file-scope stack value types (copied on
+  binding, assignment, argument passing, and return; no heap allocation). `@`
+  blocks add members in any order relative to `%`. A shape body holds
+  single-item `$`/`~`/`#` bindings; function-literal members are methods and
+  all other members are fields. Field defaults must be compile-time constants.
+  Fields with no default are required in `name{ ... }` literals, and their
+  types are fixed for the whole program (from default, first literal/use, or
+  settled to `i64` for untagged integer literals). Methods are closed, take the
+  receiver `.` as an implicit first argument (specialized as
+  `shape.method(shape, args)`), and a plain method that falls off the end
+  returns `.`. Field writes (`~ x.f = v`, `~ .a.b = v`) require a `~` binding
+  or parameter root and `~` fields along the entire path. Direct or indirect
+  value-containment cycles are rejected. Equality, ordering, arithmetic, match,
+  and `#` constants on shapes are not supported yet.
+- Literal strings (`str`) are immutable `{ ptr, i64 }` UTF-8 fat slices backed
+  by private constant globals (no heap, no NUL requirement). Pure `'...'`
+  strings keep raw bytes; rich `"..."` strings decode `\n`, `\t`, `\r`, `\\`,
+  `\"`, `\{`, `\}`, and `\xHH`/`\XHH` (unescaped `{` interpolation is rejected).
+  Strings support `==`, `!=`, `===`, `!==` (byte-wise via `xo_str_eq`), `match`
+  with `:` default, `#` constants, and shape fields. Ordering and arithmetic on
+  strings are not supported yet.
+- `print(x)` is a builtin taking one printable value (integers, floats, `bool`,
+  `str`, or named shapes) and returning `unit`. It cannot be used as a value or
+  shadowed at file scope.
 - Code that can never run is an error: anything after a `^`, a `!`, a `<`
   or a `>` in the same block, after an if / else chain or a match none of
   whose branches reaches its end, or after a `*` loop with no condition
@@ -167,7 +196,7 @@ src/syntax/    lexer and parser
 src/types/     checker: interned types, scopes and symbols, specialization
 src/ir/        intermediate representation (planned)
 src/llvmgen/   LLVM-C code generation, verification, optimization, ORC LLJIT, and AOT object emission
-runtime/       standalone C23 runtime (value formatting linked into AOT executables)
+runtime/       standalone C23 runtime (value formatting and string equality linked into AOT executables)
 tests/         unit tests, one program per file
 NORTHSTAR.md   design direction and language grammar
 ```

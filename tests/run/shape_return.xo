@@ -1,0 +1,14 @@
+; Returning nested shapes with int, bool, and float fields from <main>.
+% point {
+  ~ x = 0
+  ~ y = 0
+}
+
+% rect {
+  $ origin
+  $ size
+  $ ok
+  $ ratio
+}
+
+^ rect{ origin: point{ x: 1, y: 2 }, size: point{ x: 3, y: 4 }, ok: |, ratio: 1.5 }

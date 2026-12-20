@@ -1,0 +1,4 @@
+; Emit IR golden for string literals and xo_str_eq equality.
+$ a = "hi"
+$ b = 'hi'
+^ a == b

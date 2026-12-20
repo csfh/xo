@@ -1,0 +1,6 @@
+; Emit IR golden for builtin print() on a str and a shape containing a str.
+% greeting {
+  $ text = "hello"
+}
+print("world")
+print(greeting{})

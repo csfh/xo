@@ -1,0 +1,16 @@
+; Recursion through a method on a shape receiver.
+% counter {
+  ~ n = 0
+  ~ acc = 0
+  $ sum_down = () {
+    ? .n <= 0 {
+      ^ .acc
+    }
+    ~ .acc = .acc + .n
+    ~ .n = .n - 1
+    ^ .sum_down()
+  }
+}
+
+$ c = counter{ n: 10 }
+^ c.sum_down()

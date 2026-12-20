@@ -82,23 +82,88 @@
 
 #include "base/arena.h"
 #include "base/array.h"
+#include "base/map.h"
 #include "base/str.h"
 #include "syntax/ast.h"
 #include "syntax/lexer.h"
 
-/* Index of a symbol in `resolve_t.symbols`, or SYMBOL_NONE. */
-typedef uint32_t symbol_id_t;
-
-/* No symbol. Never a valid index. */
-constexpr symbol_id_t SYMBOL_NONE = UINT32_MAX;
-
-/* How a symbol was bound. */
+/* How a symbol or shape member was bound. */
 typedef enum : uint8_t {
     BIND_DOLLAR, /* `$ name = value`: immutable */
     BIND_TILDE,  /* `~ name = value`: mutable */
     BIND_HASH,   /* `# name = value`: constant (immutable) */
     BIND_PARAM,  /* a function parameter: mutable, like `~` */
 } bind_kind_t;
+
+/* Index of a shape in `resolve_t.shapes`, or SHAPE_NONE. */
+typedef uint32_t shape_id_t;
+
+/* No shape. Never a valid index. */
+constexpr shape_id_t SHAPE_NONE = UINT32_MAX;
+
+/* Kind of one member declared inside a `%` or `@` shape block. */
+typedef enum : uint8_t {
+    MEMBER_FIELD,  /* non-function binding: stored in the shape struct */
+    MEMBER_METHOD, /* function literal binding: specialized with implicit receiver */
+} member_kind_t;
+
+/* One member (field or method) of a named shape. */
+typedef struct shape_member_t {
+    /* Member name, aliasing `ast->src`. */
+    str_t name;
+
+    /* Declaring AST_BIND_ITEM node id. */
+    node_id_t decl;
+
+    /* For MEMBER_METHOD: the AST_FUNCTION node id. NODE_NONE for fields. */
+    node_id_t fn_node;
+
+    /* For MEMBER_FIELD: default initializer expression, or NODE_NONE if required. */
+    node_id_t default_expr;
+
+    /* Zero-based index among MEMBER_FIELD entries, or UINT32_MAX for methods. */
+    uint32_t field_index;
+
+    /* Field or method. */
+    member_kind_t kind;
+
+    /* Binding sigil: BIND_DOLLAR, BIND_TILDE, or BIND_HASH. */
+    bind_kind_t bind_kind;
+
+    /* True when default_expr passed the compile-time constant rules. */
+    bool has_default;
+} shape_member_t;
+
+typedef array_t(shape_member_t) shape_member_array_t;
+
+/* One named shape declared with `% name { ... }` and extended with `@ name { ... }`. */
+typedef struct shape_info_t {
+    /* Shape name, aliasing `ast->src`. */
+    str_t name;
+
+    /* Primary `% name { ... }` node id. */
+    node_id_t decl;
+
+    /* All members across `%` (first) and all `@` blocks (in source order). */
+    shape_member_array_t members;
+
+    /* Member name -> index in `members`, stored as (void *)(uintptr_t)idx. */
+    map_t member_map;
+
+    /* Number of MEMBER_FIELD members. */
+    uint32_t nfields;
+
+    /* True when check detected a value-containment cycle through this shape. */
+    bool cyclic;
+} shape_info_t;
+
+typedef array_t(shape_info_t) shape_info_array_t;
+
+/* Index of a symbol in `resolve_t.symbols`, or SYMBOL_NONE. */
+typedef uint32_t symbol_id_t;
+
+/* No symbol. Never a valid index. */
+constexpr symbol_id_t SYMBOL_NONE = UINT32_MAX;
 
 /*
  * Where a binding lives.
@@ -178,11 +243,20 @@ typedef struct fn_info_t {
     node_id_t lo;
     node_id_t hi;
 
-    /* Number of frame slots (parameters included). */
+    /* Number of frame slots (implicit receiver included for methods, plus parameters). */
     uint32_t nslots;
 
-    /* Number of parameters, the arity of every call to the function. */
+    /* Number of explicit parameters (excluding the implicit receiver of a method). */
     uint32_t nparams;
+
+    /* True when this function is a method declared inside a `%` or `@` block. */
+    bool is_method;
+
+    /* Owning shape for a method, or SHAPE_NONE for a plain function / <main>. */
+    shape_id_t shape;
+
+    /* Implicit receiver symbol (slot 0) for a method, or SYMBOL_NONE. */
+    symbol_id_t recv_sym;
 
     /*
      * True when control can reach the end of the body without a `^` (or a
@@ -241,6 +315,11 @@ enum : uint8_t {
      * checker checks neither it nor the rest of the block.
      */
     RESOLVE_F_UNREACHABLE = 1u << 4,
+
+    /*
+     * Call node: a direct call to the builtin `print(x)`.
+     */
+    RESOLVE_F_BUILTIN_PRINT = 1u << 5,
 };
 
 /*
@@ -257,6 +336,15 @@ typedef struct resolve_t {
     /* Every function, in source order; fns.items[0] is <main>. */
     fn_info_array_t fns;
 
+    /* Every named shape declared at file scope. */
+    shape_info_array_t shapes;
+
+    /* Shape name -> shape_id_t, stored as (void *)(uintptr_t)id. */
+    map_t shape_map;
+
+    /* Shape names indexed by shape_id (for type_table_set_shape_names()). */
+    str_t *shape_names;
+
     /*
      * Per node. For an AST_IDENT use: the symbol it names. For an
      * AST_BIND_ITEM: the symbol it declares, or assigns when
@@ -267,6 +355,12 @@ typedef struct resolve_t {
 
     /* Per node. Index into `fns` for AST_FUNCTION nodes and the file; else UINT32_MAX. */
     uint32_t *fn_index;
+
+    /* Per node. Index into `shapes` for shape decls, literals, and receivers; else SHAPE_NONE. */
+    shape_id_t *shape_of;
+
+    /* Per node. Member index inside the owning shape for shape bind items; else UINT32_MAX. */
+    uint32_t *member_of;
 
     /* Per node. RESOLVE_F_* bits. */
     uint8_t *flags;
@@ -313,5 +407,11 @@ const char *resolve_unsupported(const ast_t *ast, node_id_t id);
 
 /* The source sigil of `kind`: "$", "~", "#", or "param". */
 const char *bind_kind_name(bind_kind_t kind);
+
+/* Looks up a shape by name in `names`, returning SHAPE_NONE when not found. */
+shape_id_t resolve_find_shape(const resolve_t *names, str_t name);
+
+/* Looks up a member by name on shape `sid`, returning NULL when not found. */
+const shape_member_t *resolve_find_member(const resolve_t *names, shape_id_t sid, str_t name);
 
 #endif

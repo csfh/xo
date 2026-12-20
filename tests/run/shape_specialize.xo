@@ -1,0 +1,28 @@
+; A method specialized across argument types and two shapes with the same method name.
+% box {
+  $ base = 10
+  $ pick = (x) {
+    ^ x
+  }
+}
+
+% pair {
+  $ a
+  $ b
+  $ pick = (x) {
+    ^ x
+  }
+}
+
+$ bx = box{}
+$ pr = pair{ a: 1, b: 2 }
+
+$ r1 = bx.pick(7)
+$ r2 = bx.pick(2.5)
+$ r3 = bx.pick(|)
+$ r4 = pr.pick(3)
+
+? r3 && r1 == 7 && r2 === 2.5 && r4 == 3 && pr.a + pr.b == 3 {
+  ^ 1
+}
+^ 0

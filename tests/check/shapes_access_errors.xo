@@ -1,0 +1,16 @@
+; Shape access, assignment, and receiver errors.
+% point {
+  $ x = 0
+  ~ y = 0
+  $ sum = () {
+    ^ .x + .y
+  }
+}
+
+$ imm = point{}
+~ mu = point{}
+~ imm.y = 1
+~ mu.x = 2
+~ point{}.y = 3
+$ fval = imm.sum
+$ bad_recv = .x

@@ -94,6 +94,15 @@ typedef struct checker_t {
      */
     fn_instance_t *scratch;
 
+    /*
+     * Per shape, per field_index: true when a literal or assignment passed an
+     * untagged integer literal while the field's type was still TYPE_UNKNOWN.
+     */
+    bool **field_saw_literal;
+
+    /* Set whenever a shape field type changes from TYPE_UNKNOWN during a pass. */
+    bool field_progress;
+
     /* Current recursion depth. */
     uint32_t depth;
 
@@ -222,6 +231,7 @@ static const char *fn_label(checker_t *k, const fn_instance_t *inst) {
 }
 
 static type_id_t check_expr(checker_t *k, node_id_t id);
+static bool ensure_scratch(checker_t *k);
 
 /*
  * The type of the `#` constant `symbol`, whose bind item passed the
@@ -236,30 +246,17 @@ static type_id_t check_expr(checker_t *k, node_id_t id);
  */
 static type_id_t constant_type(checker_t *k, symbol_id_t symbol) {
     check_t *c = k->c;
+    if (!ensure_scratch(k)) {
+        return TYPE_ERROR;
+    }
     if (k->const_types == nullptr) {
         type_id_t *const_types = alloc_u32(c->arena, c->names.symbols.len);
-        /* Keyed like <main>, which covers every node; not registered. */
-        fn_instance_t *scratch = arena_new(c->arena, fn_instance_t);
-        if (const_types == nullptr || scratch == nullptr) {
-            set_oom(k);
-            return TYPE_ERROR;
-        }
-        *scratch = *k->main;
-        scratch->types = alloc_u32(c->arena, scratch->count);
-        scratch->targets = alloc_u32(c->arena, scratch->count);
-        scratch->slot_types = alloc_u32(c->arena, scratch->nslots);
-        scratch->diags = (diag_array_t){0};
-        scratch->kept = (diag_array_t){0};
-        if (scratch->types == nullptr || scratch->targets == nullptr ||
-            scratch->slot_types == nullptr) {
+        if (const_types == nullptr) {
             set_oom(k);
             return TYPE_ERROR;
         }
         fill_u32(const_types, c->names.symbols.len, TYPE_NONE);
-        /* A constant's value reads no slot, so these stay unset. */
-        fill_u32(scratch->slot_types, scratch->nslots, TYPE_NONE);
         k->const_types = const_types;
-        k->scratch = scratch;
     }
     type_id_t known = k->const_types[symbol];
     if (known == TYPE_UNKNOWN) {
@@ -396,7 +393,7 @@ static bool class_accepts(op_class_t cls, type_id_t type) {
     case OPS_LOGIC:
         return type == TYPE_BOOL;
     case OPS_EQUALITY:
-        return type_is_primitive(type);
+        return type_is_primitive(type) || type == TYPE_STR;
     }
     return false;
 }
@@ -412,7 +409,7 @@ static const char *class_needs(op_class_t cls) {
     case OPS_LOGIC:
         return "bool operands";
     case OPS_EQUALITY:
-        return "integer, float, or bool operands";
+        return "integer, float, bool, or str operands";
     }
     return "other operands";
 }
@@ -577,8 +574,15 @@ static type_id_t check_binary(checker_t *k, node_id_t id, const ast_node_t *node
     type_id_t sides[2] = {left, right};
     for (int i = 0; i < 2; i++) {
         if (sides[i] != TYPE_UNKNOWN && sides[i] != TYPE_ERROR && !class_accepts(cls, sides[i])) {
-            REPORT(k, id, "operator '%.*s' needs %s, found %s", STR_ARG(op), class_needs(cls),
-                   tname(k, sides[i], a));
+            if (sides[i] == TYPE_STR) {
+                REPORT(k, id, "operator '%.*s' on str is not supported yet", STR_ARG(op));
+            } else if (type_is_shape(&k->c->types, sides[i])) {
+                REPORT(k, id, "operator '%.*s' on shape %s is not supported yet", STR_ARG(op),
+                       tname(k, sides[i], a));
+            } else {
+                REPORT(k, id, "operator '%.*s' needs %s, found %s", STR_ARG(op), class_needs(cls),
+                       tname(k, sides[i], a));
+            }
             return failed;
         }
     }
@@ -677,10 +681,318 @@ static type_id_t check_cast(checker_t *k, node_id_t id, const ast_node_t *node) 
 }
 
 /*
+ * Checks a value expression `val_id` stored into field `mem` of shape `sid`
+ * (used by both named struct literals and field assignments). Returns the
+ * checked value type.
+ */
+static type_id_t check_field_value(checker_t *k, shape_id_t sid, const shape_member_t *mem,
+                                   node_id_t val_id, bool is_assign) {
+    const shape_info_t *shape = &k->c->names.shapes.items[sid];
+    uint32_t fi = mem->field_index;
+    type_id_t ft = k->c->shape_field_types[sid][fi];
+    char a[32];
+    char b[32];
+
+    if (int_literal(k, val_id) != NODE_NONE) {
+        if (type_is_int(ft)) {
+            return check_literal_as(k, val_id, ft);
+        }
+        if (ft == TYPE_UNKNOWN) {
+            k->field_saw_literal[sid][fi] = true;
+            saw_unknown(k);
+            return literal_pending(k, val_id);
+        }
+        if (ft == TYPE_ERROR) {
+            return literal_pending(k, val_id);
+        }
+    }
+
+    type_id_t vty = check_expr(k, val_id);
+    if (vty == TYPE_UNIT) {
+        REPORT(k, val_id, "cannot %s field '%.*s' with a value of type unit",
+               is_assign ? "assign" : "initialize", STR_ARG(mem->name));
+        return TYPE_ERROR;
+    }
+    if (vty == TYPE_UNKNOWN) {
+        saw_unknown(k);
+        return TYPE_UNKNOWN;
+    }
+    if (vty == TYPE_ERROR) {
+        return TYPE_ERROR;
+    }
+    const type_t *vt = type_get(&k->c->types, vty);
+    if (vt != nullptr && vt->kind == TYPE_KIND_FN) {
+        REPORT(k, val_id, "function-typed fields are not supported yet");
+        if (ft == TYPE_UNKNOWN) {
+            /* Avoid cascading "cannot infer" once this field has been diagnosed. */
+            k->c->shape_field_types[sid][fi] = TYPE_ERROR;
+        }
+        return TYPE_ERROR;
+    }
+    if (ft == TYPE_UNKNOWN) {
+        k->c->shape_field_types[sid][fi] = vty;
+        k->field_progress = true;
+        return vty;
+    }
+    if (ft != TYPE_ERROR && ft != vty) {
+        if (is_assign) {
+            REPORT(k, val_id, "cannot assign %s to field '%.*s' of shape '%.*s' of type %s",
+                   tname(k, vty, a), STR_ARG(mem->name), STR_ARG(shape->name), tname(k, ft, b));
+        } else {
+            REPORT(k, val_id, "field '%.*s' of shape '%.*s' expects %s, found %s",
+                   STR_ARG(mem->name), STR_ARG(shape->name), tname(k, ft, a), tname(k, vty, b));
+        }
+        return TYPE_ERROR;
+    }
+    return ft;
+}
+
+static type_id_t check_named_struct(checker_t *k, node_id_t id, const ast_node_t *node) {
+    shape_id_t sid = k->c->names.shape_of[id];
+    if (sid == SHAPE_NONE) {
+        const ast_node_t *obj = ast_get(k->c->ast, node->b);
+        if (obj != nullptr && obj->kind == AST_OBJECT) {
+            node_list_t fields = ast_kids(k->c->ast, node->b);
+            for (uint32_t i = 0; i < fields.len; i++) {
+                const ast_node_t *f = ast_get(k->c->ast, fields.items[i]);
+                if (f != nullptr && f->kind == AST_OBJ_FIELD) {
+                    (void)check_expr(k, f->b);
+                }
+            }
+        }
+        return TYPE_ERROR;
+    }
+    const ast_node_t *obj = ast_get(k->c->ast, node->b);
+    if (obj != nullptr && obj->kind == AST_OBJECT) {
+        node_list_t fields = ast_kids(k->c->ast, node->b);
+        for (uint32_t i = 0; i < fields.len; i++) {
+            const ast_node_t *f = ast_get(k->c->ast, fields.items[i]);
+            if (f == nullptr || f->kind != AST_OBJ_FIELD) {
+                continue;
+            }
+            str_t key = ast_node_text(k->c->ast, f->a);
+            const shape_member_t *mem = resolve_find_member(&k->c->names, sid, key);
+            if (mem == nullptr || mem->kind != MEMBER_FIELD) {
+                (void)check_expr(k, f->b);
+                continue;
+            }
+            (void)check_field_value(k, sid, mem, f->b, false);
+        }
+    }
+    type_id_t sty = type_shape(&k->c->types, sid);
+    if (sty == TYPE_NONE) {
+        set_oom(k);
+        return TYPE_ERROR;
+    }
+    return sty;
+}
+
+/* Types a field read (`AST_FIELD`) or receiver read (`AST_RECEIVER`) outside a call callee. */
+static type_id_t check_field_or_receiver(checker_t *k, node_id_t id, const ast_node_t *node) {
+    type_id_t base_ty = TYPE_ERROR;
+    node_id_t name_node = NODE_NONE;
+    if (node->kind == AST_RECEIVER) {
+        shape_id_t sid = k->c->names.shape_of[id];
+        if (sid == SHAPE_NONE) {
+            return TYPE_ERROR;
+        }
+        base_ty = type_shape(&k->c->types, sid);
+        if (base_ty == TYPE_NONE) {
+            set_oom(k);
+            return TYPE_ERROR;
+        }
+        if (node->a == NODE_NONE) {
+            return base_ty;
+        }
+        name_node = node->a;
+    } else {
+        base_ty = check_expr(k, node->a);
+        name_node = node->b;
+    }
+    if (type_is_sentinel(base_ty)) {
+        if (base_ty == TYPE_UNKNOWN) {
+            saw_unknown(k);
+        }
+        return base_ty;
+    }
+    str_t fname = ast_node_text(k->c->ast, name_node);
+    if (!type_is_shape(&k->c->types, base_ty)) {
+        char a[32];
+        REPORT(k, name_node, "cannot access field '%.*s' on value of type %s",
+               STR_ARG(fname), tname(k, base_ty, a));
+        return TYPE_ERROR;
+    }
+    shape_id_t sid = type_shape_id(&k->c->types, base_ty);
+    const shape_info_t *shape = &k->c->names.shapes.items[sid];
+    const shape_member_t *mem = resolve_find_member(&k->c->names, sid, fname);
+    if (mem == nullptr) {
+        REPORT(k, name_node, "shape '%.*s' has no field or method '%.*s'",
+               STR_ARG(shape->name), STR_ARG(fname));
+        return TYPE_ERROR;
+    }
+    if (mem->kind == MEMBER_METHOD) {
+        REPORT(k, name_node, "method '%.*s' of shape '%.*s' is not a value (call it with '()')",
+               STR_ARG(fname), STR_ARG(shape->name));
+        return TYPE_ERROR;
+    }
+    type_id_t ft = k->c->shape_field_types[sid][mem->field_index];
+    if (ft == TYPE_UNKNOWN) {
+        saw_unknown(k);
+    }
+    return ft;
+}
+
+/*
+ * Checks a method call `x.m(args)` or `.m(args)` whose argument buffer starts
+ * at `base` (reserving `base + 0` for the implicit receiver).
+ */
+static type_id_t check_method_call_at(checker_t *k, node_id_t id, const ast_node_t *node,
+                                      size_t base) {
+    const ast_node_t *callee = ast_get(k->c->ast, node->a);
+    type_id_t recv_ty = TYPE_ERROR;
+    node_id_t name_node = NODE_NONE;
+    if (callee->kind == AST_RECEIVER) {
+        shape_id_t sid = k->c->names.shape_of[node->a];
+        if (sid != SHAPE_NONE) {
+            recv_ty = type_shape(&k->c->types, sid);
+            if (recv_ty == TYPE_NONE) {
+                set_oom(k);
+                return TYPE_ERROR;
+            }
+        }
+        name_node = callee->a;
+    } else {
+        recv_ty = check_expr(k, callee->a);
+        name_node = callee->b;
+    }
+
+    node_list_t args = ast_kids(k->c->ast, id);
+    if (!array_reserve(k->c->arena, &k->arg_types, base + 1 + args.len)) {
+        set_oom(k);
+        return TYPE_ERROR;
+    }
+    k->arg_types.len = base + 1 + args.len;
+    k->arg_types.items[base] = recv_ty;
+
+    bool any_error = false;
+    bool any_unknown = false;
+    for (uint32_t i = 0; i < args.len; i++) {
+        type_id_t type = check_expr(k, args.items[i]);
+        k->arg_types.items[base + 1 + i] = type;
+        any_error = any_error || type == TYPE_ERROR;
+        any_unknown = any_unknown || type == TYPE_UNKNOWN;
+    }
+
+    if (recv_ty == TYPE_ERROR) {
+        return TYPE_ERROR;
+    }
+    if (recv_ty == TYPE_UNKNOWN) {
+        saw_unknown(k);
+        return TYPE_UNKNOWN;
+    }
+    str_t mname = ast_node_text(k->c->ast, name_node);
+    if (!type_is_shape(&k->c->types, recv_ty)) {
+        char a[32];
+        REPORT(k, name_node, "cannot call method '%.*s' on value of type %s",
+               STR_ARG(mname), tname(k, recv_ty, a));
+        return TYPE_ERROR;
+    }
+    shape_id_t sid = type_shape_id(&k->c->types, recv_ty);
+    const shape_info_t *shape = &k->c->names.shapes.items[sid];
+    const shape_member_t *mem = resolve_find_member(&k->c->names, sid, mname);
+    if (mem == nullptr) {
+        REPORT(k, name_node, "shape '%.*s' has no method '%.*s'",
+               STR_ARG(shape->name), STR_ARG(mname));
+        return TYPE_ERROR;
+    }
+    if (mem->kind != MEMBER_METHOD) {
+        REPORT(k, name_node, "'%.*s' of shape '%.*s' is a field, not a method",
+               STR_ARG(mname), STR_ARG(shape->name));
+        return TYPE_ERROR;
+    }
+    node_id_t fn = mem->fn_node;
+    type_id_t fn_ty = type_fn(&k->c->types, fn);
+    if (fn_ty == TYPE_NONE) {
+        set_oom(k);
+        return TYPE_ERROR;
+    }
+    set_type(k, node->a, fn_ty);
+
+    uint32_t fi = k->c->names.fn_index[fn];
+    if (fi == UINT32_MAX) {
+        return TYPE_ERROR;
+    }
+    const fn_info_t *info = &k->c->names.fns.items[fi];
+    if (args.len != info->nparams) {
+        REPORT(k, id, "'%.*s.%.*s' takes %" PRIu32 " argument%s, but %" PRIu32 " %s given",
+               STR_ARG(shape->name), STR_ARG(mname), info->nparams, info->nparams == 1 ? "" : "s",
+               args.len, args.len == 1 ? "was" : "were");
+        return TYPE_ERROR;
+    }
+    for (uint32_t i = 0; i < args.len; i++) {
+        if (k->arg_types.items[base + 1 + i] == TYPE_UNIT) {
+            REPORT(k, args.items[i], "cannot pass a value of type unit to '%.*s.%.*s'",
+                   STR_ARG(shape->name), STR_ARG(mname));
+            any_error = true;
+        }
+    }
+    if (any_error) {
+        return TYPE_ERROR;
+    }
+    if (any_unknown) {
+        if (info->return_unsupported) {
+            saw_unknown(k);
+            return TYPE_ERROR;
+        }
+        saw_unknown(k);
+        return TYPE_UNKNOWN;
+    }
+    fn_instance_t *callee_inst =
+        specialize(k, id, fn, k->arg_types.items + base, 1 + args.len);
+    if (callee_inst == nullptr) {
+        return TYPE_ERROR;
+    }
+    fn_instance_t *inst = k->inst;
+    if (id >= inst->lo && id - inst->lo < inst->count) {
+        inst->targets[id - inst->lo] = callee_inst->id;
+    }
+    if (callee_inst->return_type == TYPE_UNKNOWN) {
+        saw_unknown(k);
+    }
+    return callee_inst->return_type;
+}
+
+/*
  * Checks call `id`, whose argument types are at `base` of k->arg_types
  * (see check_call()).
  */
 static type_id_t check_call_at(checker_t *k, node_id_t id, const ast_node_t *node, size_t base) {
+    if ((k->c->names.flags[id] & RESOLVE_F_BUILTIN_PRINT) != 0) {
+        node_list_t args = ast_kids(k->c->ast, id);
+        for (uint32_t i = 0; i < args.len; i++) {
+            type_id_t aty = check_expr(k, args.items[i]);
+            if (args.len != 1) {
+                continue;
+            }
+            if (aty == TYPE_UNKNOWN) {
+                saw_unknown(k);
+            } else if (aty == TYPE_UNIT) {
+                REPORT(k, args.items[i], "cannot print a value of type unit");
+            } else if (aty != TYPE_ERROR) {
+                const type_t *t = type_get(&k->c->types, aty);
+                if (t != nullptr && t->kind == TYPE_KIND_FN) {
+                    REPORT(k, args.items[i], "cannot print a function value");
+                }
+            }
+        }
+        return TYPE_UNIT;
+    }
+    const ast_node_t *callee_node = ast_get(k->c->ast, node->a);
+    if (callee_node != nullptr &&
+        (callee_node->kind == AST_FIELD ||
+         (callee_node->kind == AST_RECEIVER && callee_node->a != NODE_NONE))) {
+        return check_method_call_at(k, id, node, base);
+    }
     /* The callee is a name or an error node; resolve_unsupported() did the rest. */
     type_id_t callee = check_expr(k, node->a);
     node_list_t args = ast_kids(k->c->ast, id);
@@ -795,6 +1107,8 @@ static type_id_t expr_type(checker_t *k, node_id_t id, const ast_node_t *node) {
     case AST_TRUE:
     case AST_FALSE:
         return TYPE_BOOL;
+    case AST_STRING:
+        return TYPE_STR;
     case AST_IDENT:
         return symbol_type(k, k->c->names.symbol_of[id]);
     case AST_GROUP:
@@ -807,6 +1121,11 @@ static type_id_t expr_type(checker_t *k, node_id_t id, const ast_node_t *node) {
         return check_cast(k, id, node);
     case AST_CALL:
         return check_call(k, id, node);
+    case AST_FIELD:
+    case AST_RECEIVER:
+        return check_field_or_receiver(k, id, node);
+    case AST_NAMED_STRUCT:
+        return check_named_struct(k, id, node);
     case AST_FUNCTION: {
         type_id_t type = type_fn(&k->c->types, id);
         if (type == TYPE_NONE) {
@@ -992,8 +1311,13 @@ static void check_match(checker_t *k, node_id_t id, const ast_node_t *node) {
     type_id_t subject = check_expr(k, node->a);
     char a[32];
     char b[32];
-    if (!type_is_sentinel(subject) && !type_is_primitive(subject)) {
-        REPORT(k, node->a, "cannot match on a value of type %s", tname(k, subject, a));
+    if (!type_is_sentinel(subject) && !type_is_primitive(subject) && subject != TYPE_STR) {
+        if (type_is_shape(&k->c->types, subject)) {
+            REPORT(k, node->a, "matching on shape %s is not supported yet",
+                   tname(k, subject, a));
+        } else {
+            REPORT(k, node->a, "cannot match on a value of type %s", tname(k, subject, a));
+        }
         subject = TYPE_ERROR;
     }
     node_list_t arms = ast_kids(k->c->ast, id);
@@ -1024,6 +1348,131 @@ static void check_match(checker_t *k, node_id_t id, const ast_node_t *node) {
     }
 }
 
+/* Checks a field assignment (`~ x.f = v`, `~ x.a.b = v`, `~ .f = v`, etc.). */
+static void check_field_assign(checker_t *k, const ast_node_t *node) {
+    array_t(node_id_t) path = {0};
+    node_id_t cur_id = node->a;
+    const ast_node_t *cur = ast_get(k->c->ast, cur_id);
+    while (cur != nullptr && cur->kind == AST_FIELD) {
+        if (!array_push(k->c->arena, &path, cur_id)) {
+            set_oom(k);
+            return;
+        }
+        cur_id = cur->a;
+        cur = ast_get(k->c->ast, cur_id);
+    }
+    if (cur == nullptr || cur->kind == AST_ERROR) {
+        (void)check_expr(k, node->b);
+        return;
+    }
+
+    type_id_t cur_ty = TYPE_ERROR;
+    shape_id_t last_sid = SHAPE_NONE;
+    const shape_member_t *last_mem = nullptr;
+
+    if (cur->kind == AST_RECEIVER) {
+        shape_id_t sid = k->c->names.shape_of[cur_id];
+        if (sid == SHAPE_NONE || cur->a == NODE_NONE) {
+            (void)check_expr(k, node->b);
+            return;
+        }
+        cur_ty = type_shape(&k->c->types, sid);
+        if (cur_ty == TYPE_NONE) {
+            set_oom(k);
+            return;
+        }
+        str_t fname = ast_node_text(k->c->ast, cur->a);
+        const shape_info_t *shape = &k->c->names.shapes.items[sid];
+        const shape_member_t *mem = resolve_find_member(&k->c->names, sid, fname);
+        if (mem == nullptr) {
+            REPORT(k, cur->a, "shape '%.*s' has no field '%.*s'", STR_ARG(shape->name),
+                   STR_ARG(fname));
+            (void)check_expr(k, node->b);
+            return;
+        }
+        if (mem->kind == MEMBER_METHOD) {
+            REPORT(k, cur->a, "'%.*s' of shape '%.*s' is a method, not a field", STR_ARG(fname),
+                   STR_ARG(shape->name));
+            (void)check_expr(k, node->b);
+            return;
+        }
+        if (mem->bind_kind != BIND_TILDE) {
+            const char *why = mem->bind_kind == BIND_HASH ? "it is a constant bound with '#'"
+                                                          : "it is immutable, bound with '$'";
+            REPORT(k, cur->a, "cannot assign to field '%.*s' of shape '%.*s': %s",
+                   STR_ARG(fname), STR_ARG(shape->name), why);
+        }
+        last_sid = sid;
+        last_mem = mem;
+        cur_ty = k->c->shape_field_types[sid][mem->field_index];
+        set_type(k, cur_id, cur_ty);
+    } else if (cur->kind == AST_IDENT) {
+        cur_ty = symbol_type(k, k->c->names.symbol_of[cur_id]);
+        set_type(k, cur_id, cur_ty);
+    } else {
+        /* Temporary receiver: already diagnosed in resolve. */
+        (void)check_expr(k, node->b);
+        return;
+    }
+
+    for (size_t i = path.len; i-- > 0;) {
+        node_id_t step_id = path.items[i];
+        const ast_node_t *step = ast_get(k->c->ast, step_id);
+        str_t fname = ast_node_text(k->c->ast, step->b);
+        if (type_is_sentinel(cur_ty)) {
+            if (cur_ty == TYPE_UNKNOWN) {
+                saw_unknown(k);
+            }
+            (void)check_expr(k, node->b);
+            return;
+        }
+        if (!type_is_shape(&k->c->types, cur_ty)) {
+            char a[32];
+            REPORT(k, step->b, "cannot access field '%.*s' on value of type %s",
+                   STR_ARG(fname), tname(k, cur_ty, a));
+            (void)check_expr(k, node->b);
+            return;
+        }
+        shape_id_t sid = type_shape_id(&k->c->types, cur_ty);
+        const shape_info_t *shape = &k->c->names.shapes.items[sid];
+        const shape_member_t *mem = resolve_find_member(&k->c->names, sid, fname);
+        if (mem == nullptr) {
+            REPORT(k, step->b, "shape '%.*s' has no field '%.*s'", STR_ARG(shape->name),
+                   STR_ARG(fname));
+            (void)check_expr(k, node->b);
+            return;
+        }
+        if (mem->kind == MEMBER_METHOD) {
+            REPORT(k, step->b, "'%.*s' of shape '%.*s' is a method, not a field", STR_ARG(fname),
+                   STR_ARG(shape->name));
+            (void)check_expr(k, node->b);
+            return;
+        }
+        if (mem->bind_kind != BIND_TILDE) {
+            const char *why = mem->bind_kind == BIND_HASH ? "it is a constant bound with '#'"
+                                                          : "it is immutable, bound with '$'";
+            REPORT(k, step->b, "cannot assign to field '%.*s' of shape '%.*s': %s",
+                   STR_ARG(fname), STR_ARG(shape->name), why);
+        }
+        last_sid = sid;
+        last_mem = mem;
+        cur_ty = k->c->shape_field_types[sid][mem->field_index];
+        set_type(k, step_id, cur_ty);
+    }
+
+    if (last_mem != nullptr) {
+        (void)check_field_value(k, last_sid, last_mem, node->b, true);
+    } else {
+        (void)check_expr(k, node->b);
+    }
+}
+
+static void check_shape_methods(checker_t *k, node_id_t stmt_id) {
+    (void)k;
+    (void)stmt_id;
+    /* Method bodies are checked lazily on first call, just like free functions. */
+}
+
 static void check_stmt(checker_t *k, node_id_t id) {
     const ast_node_t *node = ast_get(k->c->ast, id);
     if (node == nullptr || k->c->oom || resolve_unsupported(k->c->ast, id) != nullptr) {
@@ -1039,6 +1488,10 @@ static void check_stmt(checker_t *k, node_id_t id) {
         return;
     }
     switch (node->kind) {
+    case AST_PERCENT_SHAPE:
+    case AST_AT_SHAPE:
+        check_shape_methods(k, id);
+        break;
     case AST_EXPR_STMT:
         check_expr(k, node->a);
         break;
@@ -1052,7 +1505,12 @@ static void check_stmt(checker_t *k, node_id_t id) {
         break;
     }
     case AST_ASSIGN: {
-        /* Only an identifier target gets here; see resolve_unsupported(). */
+        const ast_node_t *target_node = ast_get(k->c->ast, node->a);
+        if (target_node != nullptr &&
+            (target_node->kind == AST_FIELD || target_node->kind == AST_RECEIVER)) {
+            check_field_assign(k, node);
+            break;
+        }
         if ((k->c->names.flags[node->a] & RESOLVE_F_ASSIGN) == 0) {
             check_expr(k, node->b);
             break;
@@ -1169,13 +1627,22 @@ static void check_pass(checker_t *k, fn_instance_t *inst) {
         /* The file's statements, like a block's: see check_stmts(). */
         check_stmts(k, 0);
     } else {
+        uint32_t param_base = 0;
+        if (info->is_method && inst->key.nargs > 0) {
+            if (info->recv_sym != SYMBOL_NONE) {
+                const symbol_t *rsym = &names->symbols.items[info->recv_sym];
+                inst->slot_types[rsym->slot.index] = inst->key.args[0];
+            }
+            param_base = 1;
+        }
         node_list_t params = ast_kids(k->c->ast, info->node);
-        for (uint32_t i = 0; i < params.len && i < inst->key.nargs; i++) {
+        for (uint32_t i = 0; i < params.len && param_base + i < inst->key.nargs; i++) {
             symbol_id_t symbol = names->symbol_of[params.items[i]];
             if (symbol != SYMBOL_NONE && names->symbols.items[symbol].decl == params.items[i]) {
-                inst->slot_types[names->symbols.items[symbol].slot.index] = inst->key.args[i];
+                inst->slot_types[names->symbols.items[symbol].slot.index] =
+                    inst->key.args[param_base + i];
             }
-            set_type(k, params.items[i], inst->key.args[i]);
+            set_type(k, params.items[i], inst->key.args[param_base + i]);
         }
         check_block(k, info->body);
     }
@@ -1185,7 +1652,8 @@ static void check_pass(checker_t *k, fn_instance_t *inst) {
          * Every `^` was checked and none gave a type: only untagged integer
          * literals did, and they default to i64 (check_literal_return()); or
          * one was already diagnosed (do not also call it uninferable); or
-         * there is no `^` with a value and the body returns unit. While some
+         * a plain method with no `^` falls off and returns its receiver `.`;
+         * or there is no `^` with a value and the body returns unit. While some
          * `^` is still unknown nothing is decided here: a later check may
          * give it a type, and resolve_unknown_returns() decides for the rest.
          */
@@ -1193,6 +1661,8 @@ static void check_pass(checker_t *k, fn_instance_t *inst) {
             inst->return_type = TYPE_I64;
         } else if (inst->returned_error) {
             fail_return(k, inst);
+        } else if (info->is_method && inst->key.nargs > 0) {
+            inst->return_type = inst->key.args[0];
         } else {
             inst->return_type = TYPE_UNIT;
         }
@@ -1333,19 +1803,166 @@ static fn_instance_t *specialize(checker_t *k, node_id_t at, node_id_t fn, const
     return inst;
 }
 
+/* Ensures k->scratch is allocated (used for constant and field-default checks). */
+static bool ensure_scratch(checker_t *k) {
+    check_t *c = k->c;
+    if (k->scratch != nullptr) {
+        return true;
+    }
+    fn_instance_t *scratch = arena_new(c->arena, fn_instance_t);
+    if (scratch == nullptr) {
+        set_oom(k);
+        return false;
+    }
+    *scratch = *k->main;
+    scratch->types = alloc_u32(c->arena, scratch->count);
+    scratch->targets = alloc_u32(c->arena, scratch->count);
+    scratch->slot_types = alloc_u32(c->arena, scratch->nslots);
+    scratch->diags = (diag_array_t){0};
+    scratch->kept = (diag_array_t){0};
+    if (scratch->types == nullptr || scratch->targets == nullptr ||
+        scratch->slot_types == nullptr) {
+        set_oom(k);
+        return false;
+    }
+    fill_u32(scratch->slot_types, scratch->nslots, TYPE_NONE);
+    k->scratch = scratch;
+    return true;
+}
+
+/* Allocates shape field type tables and evaluates default field initializers. */
+static bool init_shape_fields(checker_t *k) {
+    check_t *c = k->c;
+    size_t nshapes = c->names.shapes.len;
+    if (nshapes == 0) {
+        return true;
+    }
+    c->shape_field_types = arena_alloc_zeroed(c->arena, nshapes * sizeof *c->shape_field_types);
+    k->field_saw_literal = arena_alloc_zeroed(c->arena, nshapes * sizeof *k->field_saw_literal);
+    if (c->shape_field_types == nullptr || k->field_saw_literal == nullptr) {
+        set_oom(k);
+        return false;
+    }
+    for (size_t s = 0; s < nshapes; s++) {
+        const shape_info_t *shape = &c->names.shapes.items[s];
+        if (shape->nfields == 0) {
+            continue;
+        }
+        c->shape_field_types[s] = alloc_u32(c->arena, shape->nfields);
+        k->field_saw_literal[s] = arena_alloc_zeroed(c->arena, shape->nfields * sizeof(bool));
+        if (c->shape_field_types[s] == nullptr || k->field_saw_literal[s] == nullptr) {
+            set_oom(k);
+            return false;
+        }
+        fill_u32(c->shape_field_types[s], shape->nfields, TYPE_UNKNOWN);
+    }
+    if (!ensure_scratch(k)) {
+        return false;
+    }
+    for (size_t s = 0; s < nshapes && !c->oom; s++) {
+        const shape_info_t *shape = &c->names.shapes.items[s];
+        for (size_t m = 0; m < shape->members.len && !c->oom; m++) {
+            const shape_member_t *mem = &shape->members.items[m];
+            if (mem->kind != MEMBER_FIELD || !mem->has_default ||
+                mem->default_expr == NODE_NONE) {
+                continue;
+            }
+            fn_instance_t *outer = k->inst;
+            k->inst = k->scratch;
+            k->scratch->diags.len = 0;
+            type_id_t ty = check_expr(k, mem->default_expr);
+            for (size_t d = 0; d < k->scratch->diags.len && !c->oom; d++) {
+                if (!array_push(c->arena, &k->persist, k->scratch->diags.items[d]) ||
+                    !array_push(c->arena, &k->persist_from, INSTANCE_NONE)) {
+                    set_oom(k);
+                }
+            }
+            k->scratch->diags.len = 0;
+            k->inst = outer;
+            if (ty == TYPE_UNIT) {
+                REPORT_PERSIST(k, nullptr, mem->default_expr,
+                               "field '%.*s' of shape '%.*s' cannot have type unit",
+                               STR_ARG(mem->name), STR_ARG(shape->name));
+                ty = TYPE_ERROR;
+            } else {
+                const type_t *dt = type_get(&c->types, ty);
+                if (dt != nullptr && dt->kind == TYPE_KIND_FN) {
+                    REPORT_PERSIST(k, nullptr, mem->default_expr,
+                                   "function-typed fields are not supported yet");
+                    ty = TYPE_ERROR;
+                }
+            }
+            if (type_is_sentinel(ty)) {
+                ty = TYPE_ERROR;
+            }
+            c->shape_field_types[s][mem->field_index] = ty;
+        }
+    }
+    return !c->oom;
+}
+
+/* Detects value-containment cycles among shapes using 3-color DFS. */
+static bool shape_cycle_dfs(checker_t *k, shape_id_t sid, uint8_t *color) {
+    color[sid] = 1;
+    shape_info_t *shape = &k->c->names.shapes.items[sid];
+    bool in_cycle = false;
+    for (size_t m = 0; m < shape->members.len; m++) {
+        const shape_member_t *mem = &shape->members.items[m];
+        if (mem->kind != MEMBER_FIELD) {
+            continue;
+        }
+        type_id_t ft = k->c->shape_field_types[sid][mem->field_index];
+        if (!type_is_shape(&k->c->types, ft)) {
+            continue;
+        }
+        shape_id_t child = type_shape_id(&k->c->types, ft);
+        if (color[child] == 1) {
+            in_cycle = true;
+        } else if (color[child] == 0 && shape_cycle_dfs(k, child, color)) {
+            in_cycle = true;
+        }
+    }
+    color[sid] = 2;
+    if (in_cycle && !shape->cyclic) {
+        shape->cyclic = true;
+        REPORT_PERSIST(k, nullptr, shape->decl, "shape '%.*s' contains itself by value",
+                       STR_ARG(shape->name));
+    }
+    return in_cycle;
+}
+
+static void check_shape_cycles(checker_t *k) {
+    size_t nshapes = k->c->names.shapes.len;
+    if (nshapes == 0) {
+        return;
+    }
+    uint8_t *color = arena_alloc_zeroed(k->c->arena, nshapes);
+    if (color == nullptr) {
+        set_oom(k);
+        return;
+    }
+    for (size_t s = 0; s < nshapes && !k->c->oom; s++) {
+        if (color[s] == 0) {
+            (void)shape_cycle_dfs(k, (shape_id_t)s, color);
+        }
+    }
+}
+
 /*
  * Repeats check_pass() on instances that saw TYPE_UNKNOWN (callees before
- * callers) until no return type changes and no new instance is created.
- * When stuck, settles any unknown instance with an untagged literal `^` to
- * i64 or an already-diagnosed `^` to TYPE_ERROR first and repeats; whatever
- * remains unknown reports one "cannot infer" error per stuck function
- * instance (or on `<main>` if no function is stuck) and gets TYPE_ERROR,
- * followed by another fixpoint pass so callers do not cascade.
+ * callers) until no return type or shape field type changes and no new
+ * instance is created.
+ * When stuck, settles any unknown shape field that saw an untagged integer
+ * literal to i64, then unknown instances with an untagged literal `^` to
+ * i64 or an already-diagnosed `^` to TYPE_ERROR; whatever remains unknown
+ * reports one "cannot infer" error and gets TYPE_ERROR, followed by another
+ * fixpoint pass so callers do not cascade.
  */
 static void resolve_unknown_returns(checker_t *k) {
     check_t *c = k->c;
-    for (size_t round = 0; round <= (size_t)CHECK_MAX_INSTANCES * 2 + 4 && !c->oom; round++) {
-        bool progress = false;
+    for (size_t round = 0; round <= (size_t)CHECK_MAX_INSTANCES * 2 + 64 && !c->oom; round++) {
+        bool progress = k->field_progress;
+        k->field_progress = false;
         for (size_t i = c->instances.len; i-- > 0 && !c->oom;) {
             fn_instance_t *inst = c->instances.items[i];
             if (!inst->saw_unknown) {
@@ -1355,7 +1972,7 @@ static void resolve_unknown_returns(checker_t *k) {
             size_t count = c->instances.len;
             run_passes(k, inst);
             if ((before == TYPE_UNKNOWN && inst->return_type != TYPE_UNKNOWN) ||
-                c->instances.len != count) {
+                c->instances.len != count || k->field_progress) {
                 progress = true;
             }
         }
@@ -1364,6 +1981,19 @@ static void resolve_unknown_returns(checker_t *k) {
         }
         bool has_unknown = false;
         bool settled_quiet = false;
+        for (size_t s = 0; s < c->names.shapes.len && !c->oom; s++) {
+            const shape_info_t *shape = &c->names.shapes.items[s];
+            for (uint32_t f = 0; f < shape->nfields; f++) {
+                if (c->shape_field_types[s][f] != TYPE_UNKNOWN) {
+                    continue;
+                }
+                has_unknown = true;
+                if (k->field_saw_literal[s][f]) {
+                    c->shape_field_types[s][f] = TYPE_I64;
+                    settled_quiet = true;
+                }
+            }
+        }
         for (size_t i = 0; i < c->instances.len && !c->oom; i++) {
             fn_instance_t *inst = c->instances.items[i];
             if (inst->return_type != TYPE_UNKNOWN) {
@@ -1386,6 +2016,22 @@ static void resolve_unknown_returns(checker_t *k) {
         if (settled_quiet) {
             continue;
         }
+        bool reported_field = false;
+        for (size_t s = 0; s < c->names.shapes.len && !c->oom; s++) {
+            const shape_info_t *shape = &c->names.shapes.items[s];
+            for (size_t m = 0; m < shape->members.len && !c->oom; m++) {
+                const shape_member_t *mem = &shape->members.items[m];
+                if (mem->kind != MEMBER_FIELD ||
+                    c->shape_field_types[s][mem->field_index] != TYPE_UNKNOWN) {
+                    continue;
+                }
+                REPORT_PERSIST(k, nullptr, mem->decl,
+                               "cannot infer the type of field '%.*s' of shape '%.*s'",
+                               STR_ARG(mem->name), STR_ARG(shape->name));
+                c->shape_field_types[s][mem->field_index] = TYPE_ERROR;
+                reported_field = true;
+            }
+        }
         bool reported_fn = false;
         for (size_t i = 1; i < c->instances.len && !c->oom; i++) {
             fn_instance_t *inst = c->instances.items[i];
@@ -1400,7 +2046,8 @@ static void resolve_unknown_returns(checker_t *k) {
             inst->saw_unknown = true;
             reported_fn = true;
         }
-        if (!reported_fn && !c->oom && c->instances.items[0]->return_type == TYPE_UNKNOWN) {
+        if (!reported_field && !reported_fn && !c->oom &&
+            c->instances.items[0]->return_type == TYPE_UNKNOWN) {
             fn_instance_t *main_inst = c->instances.items[0];
             REPORT_PERSIST(k, main_inst, 0,
                            "cannot infer the return type of the script: every '^' depends on its own result");
@@ -1556,6 +2203,9 @@ check_t check_file(arena_t *arena, const ast_t *ast, diag_array_t *diags) {
         c.oom = true;
         return c;
     }
+    if (c.names.shapes.len > 0) {
+        type_table_set_shape_names(&c.types, c.names.shape_names, (uint32_t)c.names.shapes.len);
+    }
     c.has_errors = c.names.has_errors;
 
     checker_t k = {.c = &c};
@@ -1568,9 +2218,13 @@ check_t check_file(arena_t *arena, const ast_t *ast, diag_array_t *diags) {
     if (k.main == nullptr) {
         return c;
     }
+    if (!init_shape_fields(&k)) {
+        return c;
+    }
     k.inst = k.main;
     check_new_instance(&k, k.main, 0);
     resolve_unknown_returns(&k);
+    check_shape_cycles(&k);
 
     if (diags != nullptr && !c.oom) {
         map_t seen;
@@ -1648,6 +2302,18 @@ instance_id_t check_call_target(const check_t *check, instance_id_t id, node_id_
     return inst->targets[node - inst->lo];
 }
 
+type_id_t check_field_type(const check_t *check, shape_id_t sid, uint32_t field_index) {
+    if (check == nullptr || check->oom || check->shape_field_types == nullptr ||
+        sid == SHAPE_NONE || (size_t)sid >= check->names.shapes.len) {
+        return TYPE_NONE;
+    }
+    const shape_info_t *shape = &check->names.shapes.items[sid];
+    if (field_index >= shape->nfields) {
+        return TYPE_NONE;
+    }
+    return check->shape_field_types[sid][field_index];
+}
+
 local_slot_t check_slot_of(const check_t *check, instance_id_t id, node_id_t node) {
     symbol_id_t symbol = check_symbol_of(check, id, node);
     if (symbol == SYMBOL_NONE) {
@@ -1696,6 +2362,22 @@ bool check_print(const check_t *check, FILE *out) {
         return false;
     }
     char buf[32];
+    for (size_t s = 0; s < check->names.shapes.len; s++) {
+        const shape_info_t *shape = &check->names.shapes.items[s];
+        fprintf(out, "shape %.*s\n", STR_ARG(shape->name));
+        for (size_t m = 0; m < shape->members.len; m++) {
+            const shape_member_t *mem = &shape->members.items[m];
+            if (mem->kind == MEMBER_FIELD) {
+                type_id_t ft = check_field_type(check, (shape_id_t)s, mem->field_index);
+                fprintf(out, "  %s field %.*s: %s%s\n", bind_kind_name(mem->bind_kind),
+                        STR_ARG(mem->name), type_name(&check->types, ft, buf, sizeof buf),
+                        mem->has_default ? " (default)" : "");
+            } else {
+                fprintf(out, "  %s method %.*s\n", bind_kind_name(mem->bind_kind),
+                        STR_ARG(mem->name));
+            }
+        }
+    }
     for (size_t i = 0; i < check->instances.len; i++) {
         const fn_instance_t *inst = check->instances.items[i];
         print_header(out, check, inst);

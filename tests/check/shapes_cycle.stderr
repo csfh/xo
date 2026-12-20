@@ -1,0 +1,3 @@
+tests/check/shapes_cycle.xo:2:1: error: shape 'a' contains itself by value
+tests/check/shapes_cycle.xo:5:1: error: shape 'b' contains itself by value
+tests/check/shapes_cycle.xo:23:25: error: field 'b' of shape 'a' expects b, found i64

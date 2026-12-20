@@ -6,6 +6,7 @@
 
 #include <float.h>
 #include <inttypes.h>
+#include <string.h>
 
 void xo_fprint_i64(FILE *out, int64_t val) {
     fprintf(out, "%" PRId64 "\n", val);
@@ -27,6 +28,56 @@ void xo_fprint_bool(FILE *out, uint8_t val) {
     fprintf(out, "%s\n", (val & 1u) != 0 ? "|" : "_");
 }
 
+void xo_write_str(const char *s) {
+    if (s != nullptr) {
+        fputs(s, stdout);
+    }
+}
+
+void xo_write_bytes(const char *ptr, int64_t len) {
+    if (ptr != nullptr && len > 0) {
+        fwrite(ptr, 1, (size_t)len, stdout);
+    }
+}
+
+void xo_write_str_quoted(const char *ptr, int64_t len) {
+    fputc('"', stdout);
+    if (ptr != nullptr && len > 0) {
+        for (int64_t i = 0; i < len; i++) {
+            unsigned char c = (unsigned char)ptr[i];
+            if (c == '"' || c == '\\') {
+                fputc('\\', stdout);
+            }
+            fputc((int)c, stdout);
+        }
+    }
+    fputc('"', stdout);
+}
+
+void xo_write_i64(int64_t val) {
+    printf("%" PRId64, val);
+}
+
+void xo_write_ui64(uint64_t val) {
+    printf("%" PRIu64, val);
+}
+
+void xo_write_f32(float val) {
+    printf("%.*g", FLT_DECIMAL_DIG, (double)val);
+}
+
+void xo_write_f64(double val) {
+    printf("%.*g", DBL_DECIMAL_DIG, val);
+}
+
+void xo_write_bool(uint8_t val) {
+    fputs((val & 1u) != 0 ? "|" : "_", stdout);
+}
+
+void xo_write_nl(void) {
+    fputc('\n', stdout);
+}
+
 void xo_print_i64(int64_t val) {
     xo_fprint_i64(stdout, val);
 }
@@ -45,4 +96,22 @@ void xo_print_f64(double val) {
 
 void xo_print_bool(uint8_t val) {
     xo_fprint_bool(stdout, val);
+}
+
+void xo_print_bytes(const char *ptr, int64_t len) {
+    xo_write_bytes(ptr, len);
+    xo_write_nl();
+}
+
+bool xo_str_eq(const char *a, int64_t alen, const char *b, int64_t blen) {
+    if (alen != blen) {
+        return false;
+    }
+    if (alen <= 0) {
+        return true;
+    }
+    if (a == nullptr || b == nullptr) {
+        return false;
+    }
+    return memcmp(a, b, (size_t)alen) == 0;
 }

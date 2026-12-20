@@ -1,0 +1,20 @@
+; Builtin print() across every printable type.
+% point {
+  $ x = 1
+  $ y = 2
+}
+
+print(<i8> -8)
+print(<i16> -16)
+print(<i32> -32)
+print(<i64> -64)
+print(<ui8> 8)
+print(<ui16> 16)
+print(<ui32> 32)
+print(<ui64> 64)
+print(<f32> 1.5)
+print(2.25)
+print(|)
+print(_)
+print("hello")
+print(point{})

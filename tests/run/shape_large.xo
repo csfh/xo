@@ -1,0 +1,16 @@
+; Returning a >16-byte shape (5 i64 fields) from a function and from <main>.
+% big {
+  ~ a = 0
+  ~ b = 0
+  ~ c = 0
+  ~ d = 0
+  ~ e = 0
+}
+
+$ make_big = (n) {
+  ~ s = big{ a: n, b: n + 1, c: n + 2, d: n + 3, e: n + 4 }
+  ~ s.e = s.e * 10
+  ^ s
+}
+
+^ make_big(1)

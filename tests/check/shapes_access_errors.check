@@ -1,0 +1,20 @@
+shape point
+  $ field x: i64 (default)
+  ~ field y: i64 (default)
+  $ method sum
+instance 0 <main>() -> <error>
+  #24 bind_item: point $ sym 1 imm slot 0:0
+  #29 named_struct: point
+  #31 bind_item: point ~ sym 2 mu slot 0:1
+  #36 named_struct: point
+  #38 ident: point sym 1 imm
+  #39 field: i64
+  #41 number: i64
+  #43 ident: point sym 2 mu
+  #44 field: i64
+  #46 number: i64
+  #49 bind_item: <error> $ sym 3 fval slot 0:2
+  #51 ident: point sym 1 imm
+  #52 field: <error>
+  #55 bind_item: <error> $ sym 4 bad_recv slot 0:3
+  #57 receiver: <error>

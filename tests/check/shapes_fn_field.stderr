@@ -1,0 +1,1 @@
+tests/check/shapes_fn_field.xo:10:9: error: function-typed fields are not supported yet

@@ -70,7 +70,8 @@ constexpr type_id_t TYPE_UI32 = 10;
 constexpr type_id_t TYPE_UI64 = 11;
 constexpr type_id_t TYPE_F32 = 12;
 constexpr type_id_t TYPE_F64 = 13;
-constexpr type_id_t TYPE_FIRST_FN = 14;
+constexpr type_id_t TYPE_STR = 14;
+constexpr type_id_t TYPE_FIRST_FN = 15;
 
 /* What a type is. The underlying type keeps type_t small. */
 typedef enum : uint8_t {
@@ -80,12 +81,14 @@ typedef enum : uint8_t {
     TYPE_KIND_BOOL,    /* `|` and `_` */
     TYPE_KIND_INT,     /* signed or unsigned integer; see `is_signed`, `bits` */
     TYPE_KIND_FLOAT,   /* f32 or f64; see `bits` */
+    TYPE_KIND_STR,     /* immutable UTF-8 slice `{ ptr, i64 }` */
     TYPE_KIND_FN,      /* a function value; see `fn_node` */
+    TYPE_KIND_SHAPE,   /* a named shape value type; see `shape_id` */
 } type_kind_t;
 
 /*
  * One interned type, 8 bytes. Fields that do not apply to `kind` are zero
- * (or NODE_NONE for `fn_node`), which keeps the interning key canonical.
+ * (or NODE_NONE for `fn_node`/`shape_id`), which keeps the interning key canonical.
  */
 typedef struct type_t {
     /* Discriminator. */
@@ -97,8 +100,11 @@ typedef struct type_t {
     /* TYPE_KIND_INT and TYPE_KIND_FLOAT: width in bits (8, 16, 32, 64). */
     uint8_t bits;
 
-    /* TYPE_KIND_FN: the AST_FUNCTION node the value was written as. */
-    node_id_t fn_node;
+    /* TYPE_KIND_FN: AST_FUNCTION node id. TYPE_KIND_SHAPE: shape index. */
+    union {
+        node_id_t fn_node;
+        uint32_t shape_id;
+    };
 } type_t;
 
 static_assert(sizeof(type_t) == 8, "type_t must stay 8 bytes");
@@ -122,6 +128,10 @@ typedef struct type_table_t {
 
     /* Canonical key bytes -> id, stored as (void *)(uintptr_t)id. */
     map_t index;
+
+    /* Optional shape names indexed by shape_id (for type_name()). Not owned. */
+    const str_t *shape_names;
+    uint32_t nshapes;
 } type_table_t;
 
 /*
@@ -146,8 +156,26 @@ typedef struct type_table_t {
  */
 [[nodiscard]] type_id_t type_fn(type_table_t *table, node_id_t fn_node);
 
+/*
+ * Returns the shape value type for `shape_id`, interning it on first use.
+ * TYPE_NONE when an allocation fails.
+ */
+[[nodiscard]] type_id_t type_shape(type_table_t *table, uint32_t shape_id);
+
+/*
+ * Registers `names[0..count-1]` so type_name() can print shape names.
+ * The slice array must outlive `table`.
+ */
+void type_table_set_shape_names(type_table_t *table, const str_t *names, uint32_t count);
+
 /* The type with `id`, or NULL when `id` is not in the table. */
 const type_t *type_get(const type_table_t *table, type_id_t id);
+
+/* True when `id` is a named shape type. */
+bool type_is_shape(const type_table_t *table, type_id_t id);
+
+/* The shape index of shape type `id`, or UINT32_MAX when not a shape. */
+uint32_t type_shape_id(const type_table_t *table, type_id_t id);
 
 /* True for i8..i64 and ui8..ui64. */
 bool type_is_int(type_id_t id);
@@ -273,6 +301,26 @@ literal_status_t type_eval_literal(const ast_t *ast, node_id_t id, bool negated,
  * error is the resolve pass's.
  */
 bool type_literal_range_deferred(const ast_t *ast, node_id_t id, bool negated);
+
+/* Outcome of type_decode_string(). */
+typedef enum : uint8_t {
+    STRING_OK,            /* decoded cleanly into *out (when non-NULL) */
+    STRING_NOT_STRING,    /* node is not AST_STRING or has invalid delimiters */
+    STRING_INTERPOLATION, /* rich string contains an unescaped '{' */
+    STRING_OOM,           /* arena allocation failed */
+} string_status_t;
+
+/*
+ * Decodes AST_STRING node `id` according to NORTHSTAR.md section 2:
+ *   - pure `'...'`: raw bytes (backslash has no escape meaning)
+ *   - rich `"..."`: decodes \n \t \r \\ \" \{ \} and \xHH / \XHH; rejects
+ *     any unescaped '{' with STRING_INTERPOLATION.
+ *
+ * When `out` is NULL, only validates the string (zero allocation). When
+ * `out` is non-NULL, pure strings alias `ast->src` and rich strings are
+ * decoded into `arena`.
+ */
+string_status_t type_decode_string(arena_t *arena, const ast_t *ast, node_id_t id, str_t *out);
 
 /*
  * Appends a diagnostic positioned at the first token of node `id`, with a

@@ -34,8 +34,13 @@
 
 #include "xo_rt.h"
 
-/* Optimization pipeline run on the verified module before JIT execution. */
-static const char *const JIT_OPT_PIPELINE = "mem2reg,instcombine,simplifycfg";
+/*
+ * Optimization pipeline run on verified modules before JIT execution.
+ * Matches AOT_OPT_PIPELINE: `mem2reg,instcombine,simplifycfg` aborts in LLVM 23
+ * on loops that read and write shape fields (mem2reg leaves struct allocas
+ * unpromoted, so instcombine fails its 1-iteration fixpoint check).
+ */
+static const char *const JIT_OPT_PIPELINE = "default<O2>";
 
 /* Optimization pipeline run on AOT modules before object-file emission. */
 static const char *const AOT_OPT_PIPELINE = "default<O2>";
@@ -60,6 +65,16 @@ typedef struct gen_t {
     /* One LLVM function and its LLVMFunctionType per fn_instance_t. */
     LLVMValueRef *fn_vals;
     LLVMTypeRef *fn_types;
+
+    /* One named LLVM struct type (`xo.shape.<id>`) per shape. */
+    LLVMTypeRef *shape_types;
+
+    /* Arena-owned shape print metadata (shared with `print(shape)` and result printers). */
+    llvmgen_shape_t *shape_descs;
+    uint32_t nshape_descs;
+
+    /* Counter for private string literal globals (`@.str.<n>`). */
+    uint32_t str_counter;
 
     /* Lazily declared @llvm.trap() intrinsic. */
     LLVMValueRef trap_fn;
@@ -166,6 +181,12 @@ static unsigned type_bits(type_id_t id) {
     }
 }
 
+/* Returns the LLVM literal struct type `{ ptr, i64 }` representing `str`. */
+static LLVMTypeRef llvm_str_type(LLVMContextRef ctx) {
+    LLVMTypeRef fields[2] = {LLVMPointerTypeInContext(ctx, 0), LLVMInt64TypeInContext(ctx)};
+    return LLVMStructTypeInContext(ctx, fields, 2, /*Packed=*/0);
+}
+
 /* Maps a checked xo type_id_t to its LLVMTypeRef. */
 static LLVMTypeRef llvm_type_of(gen_t *g, type_id_t id) {
     switch (id) {
@@ -189,11 +210,17 @@ static LLVMTypeRef llvm_type_of(gen_t *g, type_id_t id) {
         return LLVMFloatTypeInContext(g->ctx);
     case TYPE_F64:
         return LLVMDoubleTypeInContext(g->ctx);
+    case TYPE_STR:
+        return llvm_str_type(g->ctx);
     default: {
         const type_t *t = type_get(&g->check->types, id);
         if (t != nullptr && t->kind == TYPE_KIND_FN) {
             /* Function values are not called indirectly in v0; opaque ptr placeholder. */
             return LLVMPointerTypeInContext(g->ctx, 0);
+        }
+        if (t != nullptr && t->kind == TYPE_KIND_SHAPE && g->shape_types != nullptr &&
+            t->shape_id < g->check->names.shapes.len) {
+            return g->shape_types[t->shape_id];
         }
         fail(g, "cannot lower type id %" PRIu32, id);
         return nullptr;
@@ -359,9 +386,30 @@ static LLVMValueRef emit_cast(gen_t *g, LLVMValueRef val, type_id_t src, type_id
     return nullptr;
 }
 
-/* Emits equality (`==`/`===`) or inequality (`!=`/`!==`) for primitive type `ty`. */
+/* Emits equality (`==`/`===`) or inequality (`!=`/`!==`) for primitive type `ty` or `str`. */
 static LLVMValueRef emit_eq(gen_t *g, LLVMValueRef lhs, LLVMValueRef rhs, type_id_t ty,
                             bool negate) {
+    if (ty == TYPE_STR) {
+        LLVMTypeRef ptr_ty = LLVMPointerTypeInContext(g->ctx, 0);
+        LLVMTypeRef i64_ty = LLVMInt64TypeInContext(g->ctx);
+        LLVMTypeRef i8_ty = LLVMInt8TypeInContext(g->ctx);
+        LLVMTypeRef params[4] = {ptr_ty, i64_ty, ptr_ty, i64_ty};
+        LLVMTypeRef fn_ty = LLVMFunctionType(i8_ty, params, 4, 0);
+        LLVMValueRef fn = LLVMGetNamedFunction(g->mod, "xo_str_eq");
+        if (fn == nullptr) {
+            fn = LLVMAddFunction(g->mod, "xo_str_eq", fn_ty);
+        }
+        LLVMValueRef args[4] = {
+            LLVMBuildExtractValue(g->builder, lhs, 0, "aptr"),
+            LLVMBuildExtractValue(g->builder, lhs, 1, "alen"),
+            LLVMBuildExtractValue(g->builder, rhs, 0, "bptr"),
+            LLVMBuildExtractValue(g->builder, rhs, 1, "blen"),
+        };
+        LLVMValueRef raw = LLVMBuildCall2(g->builder, fn_ty, fn, args, 4, "streq");
+        LLVMIntPredicate pred = negate ? LLVMIntEQ : LLVMIntNE;
+        return LLVMBuildICmp(g->builder, pred, raw, LLVMConstInt(i8_ty, 0, 0),
+                             negate ? "sne" : "seq");
+    }
     if (type_is_float(ty)) {
         /* IEEE-754: NaN != NaN is true (unordered); ==/=== stays ordered. */
         LLVMRealPredicate pred = negate ? LLVMRealUNE : LLVMRealOEQ;
@@ -369,6 +417,44 @@ static LLVMValueRef emit_eq(gen_t *g, LLVMValueRef lhs, LLVMValueRef rhs, type_i
     }
     LLVMIntPredicate pred = negate ? LLVMIntNE : LLVMIntEQ;
     return LLVMBuildICmp(g->builder, pred, lhs, rhs, negate ? "ne" : "eq");
+}
+
+/*
+ * Decodes an AST_STRING literal and returns a constant `{ ptr, i64 }` fat
+ * slice backed by a private unnamed constant global (no NUL requirement).
+ */
+static LLVMValueRef emit_str_literal(gen_t *g, node_id_t id) {
+    str_t decoded = {0};
+    string_status_t st = type_decode_string(g->arena, g->check->ast, id, &decoded);
+    if (st == STRING_OOM) {
+        g->oom = true;
+        return nullptr;
+    }
+    if (st != STRING_OK) {
+        fail(g, "failed to decode string literal at node #%" PRIu32 " (status %d)", id, (int)st);
+        return nullptr;
+    }
+    LLVMTypeRef ptr_ty = LLVMPointerTypeInContext(g->ctx, 0);
+    LLVMTypeRef i64_ty = LLVMInt64TypeInContext(g->ctx);
+    LLVMValueRef ptr_val = nullptr;
+    if (decoded.len == 0) {
+        ptr_val = LLVMConstNull(ptr_ty);
+    } else {
+        LLVMValueRef init =
+            LLVMConstStringInContext(g->ctx, decoded.ptr, (unsigned)decoded.len,
+                                     /*DontNullTerminate=*/1);
+        LLVMTypeRef arr_ty = LLVMArrayType2(LLVMInt8TypeInContext(g->ctx), decoded.len);
+        char name[32];
+        snprintf(name, sizeof name, ".str.%" PRIu32, g->str_counter++);
+        LLVMValueRef gv = LLVMAddGlobal(g->mod, arr_ty, name);
+        LLVMSetInitializer(gv, init);
+        LLVMSetGlobalConstant(gv, 1);
+        LLVMSetLinkage(gv, LLVMPrivateLinkage);
+        LLVMSetUnnamedAddress(gv, LLVMGlobalUnnamedAddr);
+        ptr_val = gv;
+    }
+    LLVMValueRef parts[2] = {ptr_val, LLVMConstInt(i64_ty, decoded.len, 0)};
+    return LLVMConstStructInContext(g->ctx, parts, 2, /*Packed=*/0);
 }
 
 /*
@@ -511,6 +597,8 @@ static type_id_t const_expr_type(gen_t *g, node_id_t id, type_id_t int_hint) {
     case AST_TRUE:
     case AST_FALSE:
         return TYPE_BOOL;
+    case AST_STRING:
+        return TYPE_STR;
     case AST_NUMBER:
     case AST_TAGGED: {
         if (node->kind == AST_NUMBER && type_is_int_literal(ast, id) && type_is_int(int_hint)) {
@@ -634,6 +722,11 @@ static LLVMValueRef emit_const_expr(gen_t *g, node_id_t id, type_id_t int_hint, 
             *ty_out = TYPE_BOOL;
         }
         return LLVMConstInt(LLVMInt1TypeInContext(g->ctx), 0, 0);
+    case AST_STRING:
+        if (ty_out != nullptr) {
+            *ty_out = TYPE_STR;
+        }
+        return emit_str_literal(g, id);
     case AST_NUMBER:
     case AST_TAGGED: {
         type_id_t ty = const_expr_type(g, id, int_hint);
@@ -778,6 +871,164 @@ static LLVMValueRef emit_logical_binary(gen_t *g, node_id_t left_id, node_id_t r
     return phi;
 }
 
+/* Loads the implicit receiver `.` from slot 0 of the current method. */
+static LLVMValueRef load_receiver(gen_t *g, shape_id_t sid) {
+    const fn_info_t *info = &g->check->names.fns.items[g->inst->fn_info];
+    if (!info->is_method || info->recv_sym == SYMBOL_NONE) {
+        fail(g, "receiver used outside method in instance %" PRIu32, g->inst->id);
+        return nullptr;
+    }
+    const symbol_t *rsym = &g->check->names.symbols.items[info->recv_sym];
+    if (rsym->slot.index >= g->inst->nslots || g->slots[rsym->slot.index] == nullptr) {
+        fail(g, "missing receiver slot in instance %" PRIu32, g->inst->id);
+        return nullptr;
+    }
+    return LLVMBuildLoad2(g->builder, g->shape_types[sid], g->slots[rsym->slot.index], "self");
+}
+
+/* Emits a named shape literal `name{ f: v, ... }`, filling defaults for omitted fields. */
+static LLVMValueRef emit_named_struct(gen_t *g, node_id_t id, const ast_node_t *node) {
+    shape_id_t sid = g->check->names.shape_of[id];
+    if (sid == SHAPE_NONE || (size_t)sid >= g->check->names.shapes.len) {
+        fail(g, "missing shape for struct literal #%" PRIu32, id);
+        return nullptr;
+    }
+    const shape_info_t *shape = &g->check->names.shapes.items[sid];
+    LLVMValueRef agg = LLVMGetUndef(g->shape_types[sid]);
+    bool *set = shape->nfields > 0 ? arena_alloc_zeroed(g->arena, shape->nfields * sizeof(bool))
+                                   : nullptr;
+    if (shape->nfields > 0 && set == nullptr) {
+        g->oom = true;
+        return nullptr;
+    }
+
+    const ast_node_t *obj = ast_get(g->check->ast, node->b);
+    if (obj != nullptr && obj->kind == AST_OBJECT) {
+        node_list_t fields = ast_kids(g->check->ast, node->b);
+        for (uint32_t i = 0; i < fields.len; i++) {
+            const ast_node_t *f = ast_get(g->check->ast, fields.items[i]);
+            if (f == nullptr || f->kind != AST_OBJ_FIELD) {
+                continue;
+            }
+            str_t key = ast_node_text(g->check->ast, f->a);
+            const shape_member_t *mem = resolve_find_member(&g->check->names, sid, key);
+            if (mem == nullptr || mem->kind != MEMBER_FIELD) {
+                fail(g, "invalid field '%.*s' in shape '%.*s'", STR_ARG(key),
+                     STR_ARG(shape->name));
+                return nullptr;
+            }
+            LLVMValueRef val = emit_expr(g, f->b);
+            if (val == nullptr) {
+                return nullptr;
+            }
+            agg = LLVMBuildInsertValue(g->builder, agg, val, mem->field_index, "ins");
+            set[mem->field_index] = true;
+        }
+    }
+
+    for (size_t i = 0; i < shape->members.len; i++) {
+        const shape_member_t *mem = &shape->members.items[i];
+        if (mem->kind != MEMBER_FIELD || set[mem->field_index]) {
+            continue;
+        }
+        if (mem->default_expr == NODE_NONE) {
+            fail(g, "missing required field '%.*s' in shape '%.*s'", STR_ARG(mem->name),
+                 STR_ARG(shape->name));
+            return nullptr;
+        }
+        type_id_t ft = check_field_type(g->check, sid, mem->field_index);
+        type_id_t dummy = TYPE_NONE;
+        LLVMValueRef val = emit_const_expr(g, mem->default_expr, type_is_int(ft) ? ft : TYPE_NONE,
+                                           &dummy);
+        if (val == nullptr) {
+            return nullptr;
+        }
+        agg = LLVMBuildInsertValue(g->builder, agg, val, mem->field_index, "def");
+    }
+    return agg;
+}
+
+static LLVMValueRef emit_shape_printer_raw(arena_t *arena, LLVMContextRef ctx, LLVMModuleRef mod,
+                                           const llvmgen_shape_t *shapes, uint32_t nshapes,
+                                           shape_id_t sid, const char **err_out, bool *oom_out);
+
+static LLVMValueRef get_rt_helper(LLVMModuleRef mod, LLVMContextRef ctx, const char *name,
+                                  LLVMTypeRef *params, unsigned nparams, LLVMTypeRef *ty_out);
+
+/* Emits a call to the runtime print helper matching `ty` (followed by a newline). */
+static void emit_print_value(arena_t *arena, LLVMContextRef ctx, LLVMModuleRef mod,
+                             LLVMBuilderRef builder, const llvmgen_shape_t *shapes,
+                             uint32_t nshapes, type_id_t ty, LLVMValueRef val,
+                             const char **err_out, bool *oom_out) {
+    if (type_is_signed_int(ty)) {
+        LLVMTypeRef i64_ty = LLVMInt64TypeInContext(ctx);
+        if (type_bits(ty) < 64) {
+            val = LLVMBuildSExt(builder, val, i64_ty, "sext");
+        }
+        LLVMTypeRef fn_ty = nullptr;
+        LLVMValueRef fn = get_rt_helper(mod, ctx, "xo_print_i64", &i64_ty, 1, &fn_ty);
+        LLVMValueRef args[1] = {val};
+        LLVMBuildCall2(builder, fn_ty, fn, args, 1, "");
+    } else if (type_is_unsigned_int(ty)) {
+        LLVMTypeRef i64_ty = LLVMInt64TypeInContext(ctx);
+        if (type_bits(ty) < 64) {
+            val = LLVMBuildZExt(builder, val, i64_ty, "zext");
+        }
+        LLVMTypeRef fn_ty = nullptr;
+        LLVMValueRef fn = get_rt_helper(mod, ctx, "xo_print_ui64", &i64_ty, 1, &fn_ty);
+        LLVMValueRef args[1] = {val};
+        LLVMBuildCall2(builder, fn_ty, fn, args, 1, "");
+    } else if (ty == TYPE_BOOL) {
+        LLVMTypeRef i8_ty = LLVMInt8TypeInContext(ctx);
+        val = LLVMBuildZExt(builder, val, i8_ty, "zext");
+        LLVMTypeRef fn_ty = nullptr;
+        LLVMValueRef fn = get_rt_helper(mod, ctx, "xo_print_bool", &i8_ty, 1, &fn_ty);
+        LLVMValueRef args[1] = {val};
+        LLVMBuildCall2(builder, fn_ty, fn, args, 1, "");
+    } else if (ty == TYPE_F32) {
+        LLVMTypeRef f32_ty = LLVMFloatTypeInContext(ctx);
+        LLVMTypeRef fn_ty = nullptr;
+        LLVMValueRef fn = get_rt_helper(mod, ctx, "xo_print_f32", &f32_ty, 1, &fn_ty);
+        LLVMValueRef args[1] = {val};
+        LLVMBuildCall2(builder, fn_ty, fn, args, 1, "");
+    } else if (ty == TYPE_F64) {
+        LLVMTypeRef f64_ty = LLVMDoubleTypeInContext(ctx);
+        LLVMTypeRef fn_ty = nullptr;
+        LLVMValueRef fn = get_rt_helper(mod, ctx, "xo_print_f64", &f64_ty, 1, &fn_ty);
+        LLVMValueRef args[1] = {val};
+        LLVMBuildCall2(builder, fn_ty, fn, args, 1, "");
+    } else if (ty == TYPE_STR) {
+        LLVMTypeRef ptr_ty = LLVMPointerTypeInContext(ctx, 0);
+        LLVMTypeRef i64_ty = LLVMInt64TypeInContext(ctx);
+        LLVMTypeRef params[2] = {ptr_ty, i64_ty};
+        LLVMTypeRef fn_ty = nullptr;
+        LLVMValueRef fn = get_rt_helper(mod, ctx, "xo_print_bytes", params, 2, &fn_ty);
+        LLVMValueRef args[2] = {
+            LLVMBuildExtractValue(builder, val, 0, "sptr"),
+            LLVMBuildExtractValue(builder, val, 1, "slen"),
+        };
+        LLVMBuildCall2(builder, fn_ty, fn, args, 2, "");
+    } else if (shapes != nullptr) {
+        for (uint32_t sid = 0; sid < nshapes; sid++) {
+            char sname[32];
+            snprintf(sname, sizeof sname, "xo.shape.%" PRIu32, sid);
+            if (LLVMTypeOf(val) == LLVMGetTypeByName2(ctx, sname)) {
+                LLVMValueRef pfn =
+                    emit_shape_printer_raw(arena, ctx, mod, shapes, nshapes, sid, err_out, oom_out);
+                if (pfn == nullptr) {
+                    return;
+                }
+                LLVMValueRef pargs[1] = {val};
+                LLVMBuildCall2(builder, LLVMGlobalGetValueType(pfn), pfn, pargs, 1, "");
+                LLVMTypeRef nl_ty = nullptr;
+                LLVMValueRef nl_fn = get_rt_helper(mod, ctx, "xo_write_nl", nullptr, 0, &nl_ty);
+                LLVMBuildCall2(builder, nl_ty, nl_fn, nullptr, 0, "");
+                return;
+            }
+        }
+    }
+}
+
 static LLVMValueRef emit_expr(gen_t *g, node_id_t id) {
     const ast_t *ast = g->check->ast;
     const ast_node_t *node = ast_get(ast, id);
@@ -800,6 +1051,8 @@ static LLVMValueRef emit_expr(gen_t *g, node_id_t id) {
         return LLVMConstInt(LLVMInt1TypeInContext(g->ctx), 1, 0);
     case AST_FALSE:
         return LLVMConstInt(LLVMInt1TypeInContext(g->ctx), 0, 0);
+    case AST_STRING:
+        return emit_str_literal(g, id);
     case AST_GROUP:
         return emit_expr(g, node->a);
     case AST_FUNCTION:
@@ -872,31 +1125,95 @@ static LLVMValueRef emit_expr(gen_t *g, node_id_t id) {
         type_id_t src = check_type_of(g->check, g->inst->id, node->b);
         return emit_cast(g, operand, src, ty);
     }
+    case AST_NAMED_STRUCT:
+        return emit_named_struct(g, id, node);
+    case AST_FIELD: {
+        LLVMValueRef base = emit_expr(g, node->a);
+        if (base == nullptr) {
+            return nullptr;
+        }
+        type_id_t base_ty = check_type_of(g->check, g->inst->id, node->a);
+        shape_id_t sid = type_shape_id(&g->check->types, base_ty);
+        str_t fname = ast_node_text(ast, node->b);
+        const shape_member_t *mem = resolve_find_member(&g->check->names, sid, fname);
+        if (mem == nullptr || mem->kind != MEMBER_FIELD) {
+            fail(g, "missing field '%.*s' at node #%" PRIu32, STR_ARG(fname), id);
+            return nullptr;
+        }
+        return LLVMBuildExtractValue(g->builder, base, mem->field_index, "fld");
+    }
+    case AST_RECEIVER: {
+        shape_id_t sid = g->check->names.shape_of[id];
+        LLVMValueRef self = load_receiver(g, sid);
+        if (self == nullptr || node->a == NODE_NONE) {
+            return self;
+        }
+        str_t fname = ast_node_text(ast, node->a);
+        const shape_member_t *mem = resolve_find_member(&g->check->names, sid, fname);
+        if (mem == nullptr || mem->kind != MEMBER_FIELD) {
+            fail(g, "missing receiver field '%.*s' at node #%" PRIu32, STR_ARG(fname), id);
+            return nullptr;
+        }
+        return LLVMBuildExtractValue(g->builder, self, mem->field_index, "rfld");
+    }
     case AST_CALL: {
+        if ((g->check->names.flags[id] & RESOLVE_F_BUILTIN_PRINT) != 0) {
+            node_list_t arg_nodes = ast_kids(ast, id);
+            if (arg_nodes.len != 1) {
+                fail(g, "invalid arity for builtin print");
+                return nullptr;
+            }
+            LLVMValueRef arg = emit_expr(g, arg_nodes.items[0]);
+            if (arg == nullptr) {
+                return nullptr;
+            }
+            type_id_t aty = check_type_of(g->check, g->inst->id, arg_nodes.items[0]);
+            emit_print_value(g->arena, g->ctx, g->mod, g->builder, g->shape_descs, g->nshape_descs,
+                             aty, arg, &g->error, &g->oom);
+            /* print() returns unit; never consumed as a value expression. */
+            return LLVMGetUndef(LLVMInt1TypeInContext(g->ctx));
+        }
         instance_id_t target = check_call_target(g->check, g->inst->id, id);
         if (target == INSTANCE_NONE || target >= g->check->instances.len) {
             fail(g, "missing call target for call #%" PRIu32 " in instance %" PRIu32, id,
                  g->inst->id);
             return nullptr;
         }
+        const ast_node_t *callee = ast_get(ast, node->a);
+        bool is_method = callee != nullptr &&
+                         (callee->kind == AST_FIELD ||
+                          (callee->kind == AST_RECEIVER && callee->a != NODE_NONE));
         node_list_t arg_nodes = ast_kids(ast, id);
+        uint32_t total_args = arg_nodes.len + (is_method ? 1u : 0u);
         LLVMValueRef *args = nullptr;
-        if (arg_nodes.len > 0) {
-            args = arena_alloc(g->arena, (size_t)arg_nodes.len * sizeof *args);
+        if (total_args > 0) {
+            args = arena_alloc(g->arena, (size_t)total_args * sizeof *args);
             if (args == nullptr) {
                 g->oom = true;
                 return nullptr;
             }
+            uint32_t base = 0;
+            if (is_method) {
+                if (callee->kind == AST_RECEIVER) {
+                    args[0] = load_receiver(g, g->check->names.shape_of[node->a]);
+                } else {
+                    args[0] = emit_expr(g, callee->a);
+                }
+                if (args[0] == nullptr) {
+                    return nullptr;
+                }
+                base = 1;
+            }
             for (uint32_t i = 0; i < arg_nodes.len; i++) {
-                args[i] = emit_expr(g, arg_nodes.items[i]);
-                if (args[i] == nullptr) {
+                args[base + i] = emit_expr(g, arg_nodes.items[i]);
+                if (args[base + i] == nullptr) {
                     return nullptr;
                 }
             }
         }
         const char *name = ty == TYPE_UNIT ? "" : "call";
         return LLVMBuildCall2(g->builder, g->fn_types[target], g->fn_vals[target], args,
-                              arg_nodes.len, name);
+                              total_args, name);
     }
     default:
         fail(g, "unsupported expression %s (#%" PRIu32 ")", ast_kind_name(node->kind), id);
@@ -1176,6 +1493,78 @@ static void emit_return(gen_t *g, const ast_node_t *node) {
     LLVMBuildRet(g->builder, val);
 }
 
+/* Emits a field or nested-field assignment (`~ x.f = v`, `~ x.a.b = v`, `~ .f = v`). */
+static void emit_field_assign(gen_t *g, const ast_node_t *node) {
+    const ast_t *ast = g->check->ast;
+    array_t(node_id_t) path = {0};
+    node_id_t cur_id = node->a;
+    const ast_node_t *cur = ast_get(ast, cur_id);
+    while (cur != nullptr && cur->kind == AST_FIELD) {
+        if (!array_push(g->arena, &path, cur_id)) {
+            g->oom = true;
+            return;
+        }
+        cur_id = cur->a;
+        cur = ast_get(ast, cur_id);
+    }
+    if (cur == nullptr) {
+        fail(g, "missing field assignment target");
+        return;
+    }
+
+    LLVMValueRef ptr = nullptr;
+    shape_id_t sid = SHAPE_NONE;
+    if (cur->kind == AST_RECEIVER) {
+        const fn_info_t *info = &g->check->names.fns.items[g->inst->fn_info];
+        if (!info->is_method || info->recv_sym == SYMBOL_NONE) {
+            fail(g, "receiver assignment outside method in instance %" PRIu32, g->inst->id);
+            return;
+        }
+        const symbol_t *rsym = &g->check->names.symbols.items[info->recv_sym];
+        ptr = g->slots[rsym->slot.index];
+        sid = g->check->names.shape_of[cur_id];
+        str_t fname = ast_node_text(ast, cur->a);
+        const shape_member_t *mem = resolve_find_member(&g->check->names, sid, fname);
+        if (mem == nullptr || mem->kind != MEMBER_FIELD) {
+            fail(g, "missing receiver field '%.*s'", STR_ARG(fname));
+            return;
+        }
+        ptr = LLVMBuildStructGEP2(g->builder, g->shape_types[sid], ptr, mem->field_index, "fgep");
+        sid = type_shape_id(&g->check->types, check_field_type(g->check, sid, mem->field_index));
+    } else if (cur->kind == AST_IDENT) {
+        symbol_id_t sym_id = check_symbol_of(g->check, g->inst->id, cur_id);
+        if (sym_id == SYMBOL_NONE) {
+            fail(g, "missing symbol for field assignment root #%" PRIu32, cur_id);
+            return;
+        }
+        const symbol_t *sym = &g->check->names.symbols.items[sym_id];
+        ptr = g->slots[sym->slot.index];
+        sid = type_shape_id(&g->check->types, g->inst->slot_types[sym->slot.index]);
+    } else {
+        fail(g, "unsupported field assignment root %s (#%" PRIu32 ")", ast_kind_name(cur->kind),
+             cur_id);
+        return;
+    }
+
+    for (size_t i = path.len; i-- > 0;) {
+        const ast_node_t *step = ast_get(ast, path.items[i]);
+        str_t fname = ast_node_text(ast, step->b);
+        const shape_member_t *mem = resolve_find_member(&g->check->names, sid, fname);
+        if (mem == nullptr || mem->kind != MEMBER_FIELD) {
+            fail(g, "missing field '%.*s' in assignment path", STR_ARG(fname));
+            return;
+        }
+        ptr = LLVMBuildStructGEP2(g->builder, g->shape_types[sid], ptr, mem->field_index, "fgep");
+        sid = type_shape_id(&g->check->types, check_field_type(g->check, sid, mem->field_index));
+    }
+
+    LLVMValueRef val = emit_expr(g, node->b);
+    if (val == nullptr) {
+        return;
+    }
+    LLVMBuildStore(g->builder, val, ptr);
+}
+
 /* Emits a list of statements (stopping at RESOLVE_F_UNREACHABLE). */
 static void emit_stmts(gen_t *g, node_id_t container_id) {
     const ast_t *ast = g->check->ast;
@@ -1195,6 +1584,10 @@ static void emit_stmts(gen_t *g, node_id_t container_id) {
             continue;
         }
         switch (node->kind) {
+        case AST_PERCENT_SHAPE:
+        case AST_AT_SHAPE:
+            i++;
+            break;
         case AST_DOLLAR_BIND:
         case AST_TILDE_BIND:
         case AST_HASH_BIND: {
@@ -1206,6 +1599,12 @@ static void emit_stmts(gen_t *g, node_id_t container_id) {
             break;
         }
         case AST_ASSIGN: {
+            const ast_node_t *target = ast_get(ast, node->a);
+            if (target != nullptr && (target->kind == AST_FIELD || target->kind == AST_RECEIVER)) {
+                emit_field_assign(g, node);
+                i++;
+                break;
+            }
             LLVMValueRef val = emit_expr(g, node->b);
             if (val == nullptr) {
                 return;
@@ -1343,16 +1742,27 @@ static void emit_instance(gen_t *g, const fn_instance_t *inst) {
         g->main_exit = append_block(g, "main.exit");
     }
 
-    /* Store incoming parameters into their frame slots. */
+    /* Store incoming receiver (for methods) and parameters into their frame slots. */
     if (!is_main) {
+        uint32_t param_base = 0;
+        if (info->is_method && inst->key.nargs > 0) {
+            if (info->recv_sym != SYMBOL_NONE) {
+                const symbol_t *rsym = &g->check->names.symbols.items[info->recv_sym];
+                if (rsym->slot.index < inst->nslots && g->slots[rsym->slot.index] != nullptr) {
+                    LLVMBuildStore(g->builder, LLVMGetParam(g->cur_fn, 0),
+                                   g->slots[rsym->slot.index]);
+                }
+            }
+            param_base = 1;
+        }
         node_list_t params = ast_kids(g->check->ast, info->node);
-        for (uint32_t i = 0; i < params.len && i < inst->key.nargs; i++) {
+        for (uint32_t i = 0; i < params.len && param_base + i < inst->key.nargs; i++) {
             symbol_id_t sym_id = g->check->names.symbol_of[params.items[i]];
             if (sym_id == SYMBOL_NONE) {
                 continue;
             }
             const symbol_t *sym = &g->check->names.symbols.items[sym_id];
-            LLVMValueRef param_val = LLVMGetParam(g->cur_fn, i);
+            LLVMValueRef param_val = LLVMGetParam(g->cur_fn, param_base + i);
             if (sym->slot.index < inst->nslots && g->slots[sym->slot.index] != nullptr) {
                 LLVMBuildStore(g->builder, param_val, g->slots[sym->slot.index]);
             }
@@ -1372,6 +1782,12 @@ static void emit_instance(gen_t *g, const fn_instance_t *inst) {
     if (!block_terminated(g)) {
         if (inst->return_type == TYPE_UNIT) {
             LLVMBuildRetVoid(g->builder);
+        } else if (info->is_method && info->falls_off && info->recv_sym != SYMBOL_NONE) {
+            /* A plain method that falls off returns its receiver `.`. */
+            LLVMValueRef self = load_receiver(g, info->shape);
+            if (self != nullptr) {
+                LLVMBuildRet(g->builder, self);
+            }
         } else {
             /* Exhaustive control flow (e.g. `|` + `_` match) can leave a dead fallthrough. */
             LLVMBuildUnreachable(g->builder);
@@ -1424,6 +1840,7 @@ llvmgen_result_t llvmgen_emit(arena_t *arena, const check_t *check, const char *
         return res;
     }
 
+    size_t nshapes = check->names.shapes.len;
     gen_t g = {
         .arena = arena,
         .check = check,
@@ -1432,9 +1849,72 @@ llvmgen_result_t llvmgen_emit(arena_t *arena, const check_t *check, const char *
         .builder = builder,
         .fn_vals = arena_alloc_zeroed(arena, ninst * sizeof *g.fn_vals),
         .fn_types = arena_alloc_zeroed(arena, ninst * sizeof *g.fn_types),
+        .shape_types = nshapes > 0 ? arena_alloc_zeroed(arena, nshapes * sizeof *g.shape_types)
+                                   : nullptr,
     };
-    if (g.fn_vals == nullptr || g.fn_types == nullptr) {
+    if (g.fn_vals == nullptr || g.fn_types == nullptr || (nshapes > 0 && g.shape_types == nullptr)) {
         g.oom = true;
+    }
+
+    /* Declare named struct types first so nested shapes work in any order. */
+    for (size_t s = 0; s < nshapes && !g.oom && g.error == nullptr; s++) {
+        char sname[32];
+        snprintf(sname, sizeof sname, "xo.shape.%zu", s);
+        g.shape_types[s] = LLVMStructCreateNamed(ctx, sname);
+    }
+    for (size_t s = 0; s < nshapes && !g.oom && g.error == nullptr; s++) {
+        const shape_info_t *shape = &check->names.shapes.items[s];
+        LLVMTypeRef *ftys = nullptr;
+        if (shape->nfields > 0) {
+            ftys = arena_alloc(arena, (size_t)shape->nfields * sizeof *ftys);
+            if (ftys == nullptr) {
+                g.oom = true;
+                break;
+            }
+            for (uint32_t f = 0; f < shape->nfields; f++) {
+                ftys[f] = llvm_type_of(&g, check_field_type(check, (shape_id_t)s, f));
+                if (ftys[f] == nullptr) {
+                    break;
+                }
+            }
+        }
+        if (!g.oom && g.error == nullptr) {
+            LLVMStructSetBody(g.shape_types[s], ftys, shape->nfields, /*Packed=*/0);
+        }
+    }
+
+    /* Build arena-owned shape print metadata before emitting bodies (needed by print()). */
+    if (nshapes > 0 && !g.oom && g.error == nullptr) {
+        g.nshape_descs = (uint32_t)nshapes;
+        g.shape_descs = arena_alloc_zeroed(arena, nshapes * sizeof *g.shape_descs);
+        if (g.shape_descs == nullptr) {
+            g.oom = true;
+        }
+        for (size_t s = 0; s < nshapes && !g.oom && g.error == nullptr; s++) {
+            const shape_info_t *shape = &check->names.shapes.items[s];
+            g.shape_descs[s].name = shape->name;
+            g.shape_descs[s].nfields = shape->nfields;
+            if (shape->nfields > 0) {
+                g.shape_descs[s].fields =
+                    arena_alloc_zeroed(arena, shape->nfields * sizeof *g.shape_descs[s].fields);
+                if (g.shape_descs[s].fields == nullptr) {
+                    g.oom = true;
+                    break;
+                }
+                for (size_t m = 0; m < shape->members.len; m++) {
+                    const shape_member_t *mem = &shape->members.items[m];
+                    if (mem->kind != MEMBER_FIELD) {
+                        continue;
+                    }
+                    type_id_t ft = check_field_type(check, (shape_id_t)s, mem->field_index);
+                    g.shape_descs[s].fields[mem->field_index] = (llvmgen_shape_field_t){
+                        .name = mem->name,
+                        .type = ft,
+                        .child_shape = type_shape_id(&check->types, ft),
+                    };
+                }
+            }
+        }
     }
 
     for (size_t i = 0; i < ninst && !g.oom && g.error == nullptr; i++) {
@@ -1475,6 +1955,11 @@ llvmgen_result_t llvmgen_emit(arena_t *arena, const check_t *check, const char *
     res.ctx = ctx;
     res.mod = mod;
     res.main_return_type = check->instances.items[0]->return_type;
+    res.main_shape_id = type_is_shape(&check->types, res.main_return_type)
+                            ? type_shape_id(&check->types, res.main_return_type)
+                            : UINT32_MAX;
+    res.shapes = g.shape_descs;
+    res.nshapes = g.nshape_descs;
     res.ok = true;
     return res;
 }
@@ -1587,6 +2072,222 @@ static void print_result(type_id_t ty, LLVMOrcExecutorAddress addr, FILE *out) {
     }
 }
 
+/* Gets or declares an external `xo_write_*` helper function in `mod`. */
+static LLVMValueRef get_rt_helper(LLVMModuleRef mod, LLVMContextRef ctx, const char *name,
+                                  LLVMTypeRef *params, unsigned nparams, LLVMTypeRef *ty_out) {
+    LLVMValueRef fn = LLVMGetNamedFunction(mod, name);
+    LLVMTypeRef fn_ty = LLVMFunctionType(LLVMVoidTypeInContext(ctx), params, nparams, 0);
+    if (fn == nullptr) {
+        fn = LLVMAddFunction(mod, name, fn_ty);
+    }
+    *ty_out = fn_ty;
+    return fn;
+}
+
+/* Emits a call to `xo_write_str(s)` with an internal NUL-terminated global. */
+static void emit_write_str(LLVMModuleRef mod, LLVMContextRef ctx, LLVMBuilderRef builder,
+                           const char *s) {
+    LLVMTypeRef ptr_ty = LLVMPointerTypeInContext(ctx, 0);
+    LLVMTypeRef fn_ty = nullptr;
+    LLVMValueRef fn = get_rt_helper(mod, ctx, "xo_write_str", &ptr_ty, 1, &fn_ty);
+    LLVMValueRef str_val = LLVMBuildGlobalStringPtr(builder, s, "str");
+    LLVMValueRef args[1] = {str_val};
+    LLVMBuildCall2(builder, fn_ty, fn, args, 1, "");
+}
+
+/*
+ * Emits (once) `xo.print.<sid>(%xo.shape.<sid> %v) -> void`, printing
+ * `name{ f1: v1, f2: v2 }` (or `name{}` for an empty shape) using the shared
+ * `xo_write_*` runtime helpers. Works identically in `xo run` and `xo build`.
+ */
+static LLVMValueRef emit_shape_printer_raw(arena_t *arena, LLVMContextRef ctx, LLVMModuleRef mod,
+                                           const llvmgen_shape_t *shapes, uint32_t nshapes,
+                                           shape_id_t sid, const char **err_out, bool *oom_out) {
+    char pname[48];
+    snprintf(pname, sizeof pname, "xo.print.%" PRIu32, sid);
+    LLVMValueRef existing = LLVMGetNamedFunction(mod, pname);
+    if (existing != nullptr) {
+        return existing;
+    }
+    if (shapes == nullptr || sid >= nshapes) {
+        if (err_out != nullptr) {
+            *err_out = fmt_error(arena, "missing shape print metadata for shape %" PRIu32, sid);
+        }
+        return nullptr;
+    }
+    const llvmgen_shape_t *shape = &shapes[sid];
+    char sname[32];
+    snprintf(sname, sizeof sname, "xo.shape.%" PRIu32, sid);
+    LLVMTypeRef st_ty = LLVMGetTypeByName2(ctx, sname);
+    if (st_ty == nullptr) {
+        if (err_out != nullptr) {
+            *err_out = fmt_error(arena, "missing struct type %s", sname);
+        }
+        return nullptr;
+    }
+
+    LLVMTypeRef params[1] = {st_ty};
+    LLVMTypeRef pfn_ty = LLVMFunctionType(LLVMVoidTypeInContext(ctx), params, 1, 0);
+    LLVMValueRef pfn = LLVMAddFunction(mod, pname, pfn_ty);
+    LLVMSetLinkage(pfn, LLVMInternalLinkage);
+
+    LLVMBuilderRef builder = LLVMCreateBuilderInContext(ctx);
+    LLVMBasicBlockRef entry = LLVMAppendBasicBlockInContext(ctx, pfn, "entry");
+    LLVMPositionBuilderAtEnd(builder, entry);
+    LLVMValueRef agg = LLVMGetParam(pfn, 0);
+
+    char *open_str = arena_alloc(arena, shape->name.len + 4);
+    if (open_str == nullptr) {
+        LLVMDisposeBuilder(builder);
+        if (oom_out != nullptr) {
+            *oom_out = true;
+        }
+        return nullptr;
+    }
+    memcpy(open_str, shape->name.ptr, shape->name.len);
+    if (shape->nfields == 0) {
+        open_str[shape->name.len] = '{';
+        open_str[shape->name.len + 1] = '}';
+        open_str[shape->name.len + 2] = '\0';
+        emit_write_str(mod, ctx, builder, open_str);
+        LLVMBuildRetVoid(builder);
+        LLVMDisposeBuilder(builder);
+        return pfn;
+    }
+    open_str[shape->name.len] = '{';
+    open_str[shape->name.len + 1] = ' ';
+    open_str[shape->name.len + 2] = '\0';
+    emit_write_str(mod, ctx, builder, open_str);
+
+    for (uint32_t f = 0; f < shape->nfields; f++) {
+        const llvmgen_shape_field_t *fld = &shape->fields[f];
+        size_t label_len = (f > 0 ? 2 : 0) + fld->name.len + 2;
+        char *label = arena_alloc(arena, label_len + 1);
+        if (label == nullptr) {
+            LLVMDisposeBuilder(builder);
+            if (oom_out != nullptr) {
+                *oom_out = true;
+            }
+            return nullptr;
+        }
+        size_t pos = 0;
+        if (f > 0) {
+            label[pos++] = ',';
+            label[pos++] = ' ';
+        }
+        memcpy(label + pos, fld->name.ptr, fld->name.len);
+        pos += fld->name.len;
+        label[pos++] = ':';
+        label[pos++] = ' ';
+        label[pos] = '\0';
+        emit_write_str(mod, ctx, builder, label);
+
+        LLVMValueRef fval = LLVMBuildExtractValue(builder, agg, f, "pfld");
+        type_id_t fty = fld->type;
+        if (fld->child_shape != UINT32_MAX) {
+            LLVMValueRef child_pfn = emit_shape_printer_raw(arena, ctx, mod, shapes, nshapes,
+                                                            fld->child_shape, err_out, oom_out);
+            if (child_pfn == nullptr) {
+                LLVMDisposeBuilder(builder);
+                return nullptr;
+            }
+            LLVMTypeRef child_fn_ty = LLVMGlobalGetValueType(child_pfn);
+            LLVMValueRef cargs[1] = {fval};
+            LLVMBuildCall2(builder, child_fn_ty, child_pfn, cargs, 1, "");
+        } else if (type_is_signed_int(fty)) {
+            LLVMTypeRef i64_ty = LLVMInt64TypeInContext(ctx);
+            if (type_bits(fty) < 64) {
+                fval = LLVMBuildSExt(builder, fval, i64_ty, "sext");
+            }
+            LLVMTypeRef wty = nullptr;
+            LLVMValueRef wfn = get_rt_helper(mod, ctx, "xo_write_i64", &i64_ty, 1, &wty);
+            LLVMValueRef wargs[1] = {fval};
+            LLVMBuildCall2(builder, wty, wfn, wargs, 1, "");
+        } else if (type_is_unsigned_int(fty)) {
+            LLVMTypeRef i64_ty = LLVMInt64TypeInContext(ctx);
+            if (type_bits(fty) < 64) {
+                fval = LLVMBuildZExt(builder, fval, i64_ty, "zext");
+            }
+            LLVMTypeRef wty = nullptr;
+            LLVMValueRef wfn = get_rt_helper(mod, ctx, "xo_write_ui64", &i64_ty, 1, &wty);
+            LLVMValueRef wargs[1] = {fval};
+            LLVMBuildCall2(builder, wty, wfn, wargs, 1, "");
+        } else if (fty == TYPE_BOOL) {
+            LLVMTypeRef i8_ty = LLVMInt8TypeInContext(ctx);
+            fval = LLVMBuildZExt(builder, fval, i8_ty, "zext");
+            LLVMTypeRef wty = nullptr;
+            LLVMValueRef wfn = get_rt_helper(mod, ctx, "xo_write_bool", &i8_ty, 1, &wty);
+            LLVMValueRef wargs[1] = {fval};
+            LLVMBuildCall2(builder, wty, wfn, wargs, 1, "");
+        } else if (fty == TYPE_F32) {
+            LLVMTypeRef f32_ty = LLVMFloatTypeInContext(ctx);
+            LLVMTypeRef wty = nullptr;
+            LLVMValueRef wfn = get_rt_helper(mod, ctx, "xo_write_f32", &f32_ty, 1, &wty);
+            LLVMValueRef wargs[1] = {fval};
+            LLVMBuildCall2(builder, wty, wfn, wargs, 1, "");
+        } else if (fty == TYPE_F64) {
+            LLVMTypeRef f64_ty = LLVMDoubleTypeInContext(ctx);
+            LLVMTypeRef wty = nullptr;
+            LLVMValueRef wfn = get_rt_helper(mod, ctx, "xo_write_f64", &f64_ty, 1, &wty);
+            LLVMValueRef wargs[1] = {fval};
+            LLVMBuildCall2(builder, wty, wfn, wargs, 1, "");
+        } else if (fty == TYPE_STR) {
+            LLVMTypeRef ptr_ty = LLVMPointerTypeInContext(ctx, 0);
+            LLVMTypeRef i64_ty = LLVMInt64TypeInContext(ctx);
+            LLVMTypeRef wparams[2] = {ptr_ty, i64_ty};
+            LLVMTypeRef wty = nullptr;
+            LLVMValueRef wfn = get_rt_helper(mod, ctx, "xo_write_str_quoted", wparams, 2, &wty);
+            LLVMValueRef wargs[2] = {
+                LLVMBuildExtractValue(builder, fval, 0, "sptr"),
+                LLVMBuildExtractValue(builder, fval, 1, "slen"),
+            };
+            LLVMBuildCall2(builder, wty, wfn, wargs, 2, "");
+        }
+    }
+
+    emit_write_str(mod, ctx, builder, " }");
+    LLVMBuildRetVoid(builder);
+    LLVMDisposeBuilder(builder);
+    return pfn;
+}
+
+/* Emits a wrapper calling `xo.0`, printing its shape or str result, and emitting a newline. */
+static bool emit_main_value_printer(arena_t *arena, llvmgen_result_t *res, const char *fn_name,
+                                    bool returns_i32) {
+    LLVMValueRef xo_main = LLVMGetNamedFunction(res->mod, "xo.0");
+    if (xo_main == nullptr) {
+        res->error = fmt_error(arena, "missing entry function xo.0");
+        res->ok = false;
+        return false;
+    }
+    LLVMTypeRef ret_ty = returns_i32 ? LLVMInt32TypeInContext(res->ctx)
+                                     : LLVMVoidTypeInContext(res->ctx);
+    LLVMTypeRef wrap_ty = LLVMFunctionType(ret_ty, nullptr, 0, 0);
+    LLVMValueRef wrap = LLVMAddFunction(res->mod, fn_name, wrap_ty);
+    LLVMSetLinkage(wrap, LLVMExternalLinkage);
+
+    LLVMBuilderRef builder = LLVMCreateBuilderInContext(res->ctx);
+    LLVMBasicBlockRef entry = LLVMAppendBasicBlockInContext(res->ctx, wrap, "entry");
+    LLVMPositionBuilderAtEnd(builder, entry);
+
+    LLVMValueRef val = LLVMBuildCall2(builder, LLVMGlobalGetValueType(xo_main), xo_main, nullptr,
+                                      0, "res");
+    emit_print_value(arena, res->ctx, res->mod, builder, res->shapes, res->nshapes,
+                     res->main_return_type, val, &res->error, &res->oom);
+    if (res->error != nullptr || res->oom) {
+        res->ok = false;
+        LLVMDisposeBuilder(builder);
+        return false;
+    }
+    if (returns_i32) {
+        LLVMBuildRet(builder, LLVMConstInt(ret_ty, 0, 0));
+    } else {
+        LLVMBuildRetVoid(builder);
+    }
+    LLVMDisposeBuilder(builder);
+    return true;
+}
+
 bool llvmgen_jit_run(arena_t *arena, llvmgen_result_t *res, FILE *out, const char **err_out) {
     if (res == nullptr || !res->ok || res->mod == nullptr || res->ctx == nullptr) {
         if (err_out != nullptr) {
@@ -1594,6 +2295,17 @@ bool llvmgen_jit_run(arena_t *arena, llvmgen_result_t *res, FILE *out, const cha
         }
         llvmgen_dispose(res);
         return false;
+    }
+
+    bool main_uses_wrapper = res->main_shape_id != UINT32_MAX || res->main_return_type == TYPE_STR;
+    if (main_uses_wrapper) {
+        if (!emit_main_value_printer(arena, res, "xo.main_print", false)) {
+            if (err_out != nullptr) {
+                *err_out = res->error;
+            }
+            llvmgen_dispose(res);
+            return false;
+        }
     }
 
     if (!llvmgen_optimize(arena, res)) {
@@ -1619,6 +2331,54 @@ bool llvmgen_jit_run(arena_t *arena, llvmgen_result_t *res, FILE *out, const cha
         return false;
     }
 
+    LLVMOrcJITDylibRef jd = LLVMOrcLLJITGetMainJITDylib(jit);
+    {
+        static const struct {
+            const char *name;
+            void (*addr)(void);
+        } rt_syms[] = {
+            {"xo_write_str", (void (*)(void))(uintptr_t)&xo_write_str},
+            {"xo_write_bytes", (void (*)(void))(uintptr_t)&xo_write_bytes},
+            {"xo_write_str_quoted", (void (*)(void))(uintptr_t)&xo_write_str_quoted},
+            {"xo_write_i64", (void (*)(void))(uintptr_t)&xo_write_i64},
+            {"xo_write_ui64", (void (*)(void))(uintptr_t)&xo_write_ui64},
+            {"xo_write_f32", (void (*)(void))(uintptr_t)&xo_write_f32},
+            {"xo_write_f64", (void (*)(void))(uintptr_t)&xo_write_f64},
+            {"xo_write_bool", (void (*)(void))(uintptr_t)&xo_write_bool},
+            {"xo_write_nl", (void (*)(void))(uintptr_t)&xo_write_nl},
+            {"xo_print_i64", (void (*)(void))(uintptr_t)&xo_print_i64},
+            {"xo_print_ui64", (void (*)(void))(uintptr_t)&xo_print_ui64},
+            {"xo_print_f32", (void (*)(void))(uintptr_t)&xo_print_f32},
+            {"xo_print_f64", (void (*)(void))(uintptr_t)&xo_print_f64},
+            {"xo_print_bool", (void (*)(void))(uintptr_t)&xo_print_bool},
+            {"xo_print_bytes", (void (*)(void))(uintptr_t)&xo_print_bytes},
+            {"xo_str_eq", (void (*)(void))(uintptr_t)&xo_str_eq},
+        };
+        constexpr size_t nrt = sizeof rt_syms / sizeof rt_syms[0];
+        LLVMOrcCSymbolMapPair pairs[nrt];
+        for (size_t i = 0; i < nrt; i++) {
+            pairs[i].Name = LLVMOrcLLJITMangleAndIntern(jit, rt_syms[i].name);
+            pairs[i].Sym.Address = (LLVMOrcExecutorAddress)(uintptr_t)rt_syms[i].addr;
+            pairs[i].Sym.Flags.GenericFlags = LLVMJITSymbolGenericFlagsExported;
+            pairs[i].Sym.Flags.TargetFlags = 0;
+        }
+        LLVMOrcMaterializationUnitRef mu = LLVMOrcAbsoluteSymbols(pairs, nrt);
+        err = LLVMOrcJITDylibDefine(jd, mu);
+        if (err != nullptr) {
+            if (err_out != nullptr) {
+                *err_out = take_llvm_error(arena, err, "failed to define runtime symbols in JIT");
+            } else {
+                LLVMConsumeError(err);
+            }
+            LLVMErrorRef disp_err = LLVMOrcDisposeLLJIT(jit);
+            if (disp_err != nullptr) {
+                LLVMConsumeError(disp_err);
+            }
+            llvmgen_dispose(res);
+            return false;
+        }
+    }
+
     /* Transfer ownership of ctx and mod into the ORC ThreadSafeModule. */
     LLVMOrcThreadSafeContextRef ts_ctx = LLVMOrcCreateNewThreadSafeContextFromLLVMContext(res->ctx);
     res->ctx = nullptr;
@@ -1626,7 +2386,6 @@ bool llvmgen_jit_run(arena_t *arena, llvmgen_result_t *res, FILE *out, const cha
     res->mod = nullptr;
     LLVMOrcDisposeThreadSafeContext(ts_ctx);
 
-    LLVMOrcJITDylibRef jd = LLVMOrcLLJITGetMainJITDylib(jit);
     err = LLVMOrcLLJITAddLLVMIRModule(jit, jd, ts_mod);
     if (err != nullptr) {
         if (err_out != nullptr) {
@@ -1641,11 +2400,12 @@ bool llvmgen_jit_run(arena_t *arena, llvmgen_result_t *res, FILE *out, const cha
         return false;
     }
 
+    const char *entry_name = main_uses_wrapper ? "xo.main_print" : "xo.0";
     LLVMOrcExecutorAddress addr = 0;
-    err = LLVMOrcLLJITLookup(jit, &addr, "xo.0");
+    err = LLVMOrcLLJITLookup(jit, &addr, entry_name);
     if (err != nullptr) {
         if (err_out != nullptr) {
-            *err_out = take_llvm_error(arena, err, "failed to look up xo.0");
+            *err_out = take_llvm_error(arena, err, "failed to look up entry symbol");
         } else {
             LLVMConsumeError(err);
         }
@@ -1656,7 +2416,14 @@ bool llvmgen_jit_run(arena_t *arena, llvmgen_result_t *res, FILE *out, const cha
         return false;
     }
 
-    print_result(res->main_return_type, addr, out != nullptr ? out : stdout);
+    if (main_uses_wrapper) {
+        void (*fn)(void) = (void (*)(void))(uintptr_t)addr;
+        fn();
+        fflush(stdout);
+    } else {
+        print_result(res->main_return_type, addr, out != nullptr ? out : stdout);
+        fflush(out != nullptr ? out : stdout);
+    }
 
     err = LLVMOrcDisposeLLJIT(jit);
     if (err != nullptr) {
@@ -1672,10 +2439,14 @@ bool llvmgen_jit_run(arena_t *arena, llvmgen_result_t *res, FILE *out, const cha
 
 /*
  * Appends a C `main(void) -> i32` function to `res->mod` that calls `xo.0`,
- * passes its return value to the matching `xo_print_*` runtime helper (when
- * non-unit and not a function value), and returns 0.
+ * passes its return value to the matching `xo_print_*` runtime helper (or the
+ * emitted `xo.print.<sid>` printer for shapes; nothing for unit/fn values),
+ * and returns 0.
  */
 static bool emit_c_main(arena_t *arena, llvmgen_result_t *res) {
+    if (res->main_shape_id != UINT32_MAX || res->main_return_type == TYPE_STR) {
+        return emit_main_value_printer(arena, res, "main", true);
+    }
     LLVMValueRef xo_main = LLVMGetNamedFunction(res->mod, "xo.0");
     if (xo_main == nullptr) {
         res->error = fmt_error(arena, "missing entry function xo.0");

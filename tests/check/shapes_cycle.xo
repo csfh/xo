@@ -1,0 +1,24 @@
+; Direct and mutual value-containment cycles through inferred field types.
+% a {
+  $ b
+}
+% b {
+  $ a
+}
+
+$ make_a = (b_val) {
+  ^ a{ b: b_val }
+}
+$ make_b = (a_val) {
+  ^ b{ a: a_val }
+}
+$ trigger = (x) {
+  $ y = make_a(x)
+  $ z = make_b(y)
+  ^ y
+}
+$ w = (x) {
+  ^ trigger(x)
+}
+$ u = a{ b: b{ a: a{ b: 0 } } }
+

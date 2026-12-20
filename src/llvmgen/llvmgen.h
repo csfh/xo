@@ -20,6 +20,9 @@
  *   unit               -> void
  *   fn#<node>          -> opaque ptr (placeholder; function-typed parameters
  *                         are never called indirectly in v0)
+ *   shape              -> named LLVM struct (`%xo.shape.<id>`) of its field
+ *                         types in declaration order, passed and returned as a
+ *                         first-class value (copy semantics, no heap allocation)
  *
  * Runtime behavior for partial numeric operations
  * -----------------------------------------------
@@ -35,9 +38,12 @@
  *
  * Optimization pipelines
  * ----------------------
- * - JIT (`xo run`): `mem2reg,instcombine,simplifycfg` for low startup latency.
- * - AOT (`xo build`): `default<O2>` with the host LLVMTargetMachineRef for
- *   full target-aware optimization.
+ * - Both JIT (`xo run`) and AOT (`xo build`) run `default<O2>`.
+ *   Using `mem2reg,instcombine,simplifycfg` alone crashes in LLVM 23 because
+ *   `mem2reg` does not promote struct allocas, leaving load+extractvalue next
+ *   to GEP+store in loops where `instcombine` fails its 1-iteration fixpoint
+ *   verification. `default<O2>` runs SROA and full fixpoint iteration, keeps
+ *   `xo emit-ir` (pre-optimization) unchanged, and aligns JIT and AOT behavior.
  */
 
 #ifndef XO_LLVMGEN_LLVMGEN_H
@@ -49,6 +55,20 @@
 
 #include "base/arena.h"
 #include "types/check.h"
+
+/* Arena-owned field descriptor for shape result printing (decoupled from check_t). */
+typedef struct llvmgen_shape_field_t {
+    str_t name;
+    type_id_t type;
+    uint32_t child_shape; /* shape index when type is a shape, else UINT32_MAX */
+} llvmgen_shape_field_t;
+
+/* Arena-owned shape descriptor for shape result printing. */
+typedef struct llvmgen_shape_t {
+    str_t name;
+    llvmgen_shape_field_t *fields;
+    uint32_t nfields;
+} llvmgen_shape_t;
 
 /*
  * Result of llvmgen_emit().
@@ -68,6 +88,13 @@ typedef struct llvmgen_result_t {
 
     /* Return type of `<main>` (`xo.0`), used when printing script output. */
     type_id_t main_return_type;
+
+    /* Index of `<main>`'s return shape in `shapes`, or UINT32_MAX. */
+    uint32_t main_shape_id;
+
+    /* Arena-owned shape print metadata (populated for all shapes, for print() and result printing). */
+    llvmgen_shape_t *shapes;
+    uint32_t nshapes;
 
     /* True when generation and LLVMVerifyModule() both succeeded. */
     bool ok;
@@ -96,8 +123,8 @@ typedef struct llvmgen_result_t {
                                             const char *module_name);
 
 /*
- * Runs the optimization pass pipeline ("mem2reg,instcombine,simplifycfg")
- * on `res->mod` before JIT execution.
+ * Runs the optimization pass pipeline ("default<O2>") on `res->mod` before
+ * JIT execution.
  *
  * Returns true on success. On failure writes an arena-allocated message to
  * `res->error` (when `arena` is non-NULL), sets `res->ok = false`, and
