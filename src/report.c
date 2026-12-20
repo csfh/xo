@@ -34,9 +34,10 @@ static void print_json_compile_ns(FILE *out, const xo_profile_t *p, bool is_buil
     fprintf(out,
             "{\"read\":%" PRIu64 ",\"lex\":%" PRIu64 ",\"parse\":%" PRIu64
             ",\"check\":%" PRIu64 ",\"ir_lower\":%" PRIu64 ",\"ir_region\":%" PRIu64
-            ",\"ir_verify\":%" PRIu64 ",\"llvm_emit\":%" PRIu64 ",\"llvm_opt\":%" PRIu64,
+            ",\"ir_verify\":%" PRIu64 ",\"hash\":%" PRIu64 ",\"llvm_emit\":%" PRIu64
+            ",\"llvm_opt\":%" PRIu64,
             p->read_ns, p->lex_ns, p->parse_ns, p->check_ns, p->ir_lower_ns, p->ir_region_ns,
-            p->ir_verify_ns, p->llvm_emit_ns, p->llvm_opt_ns);
+            p->ir_verify_ns, p->hash_ns, p->llvm_emit_ns, p->llvm_opt_ns);
     if (is_build) {
         fprintf(out, ",\"llvm_codegen\":%" PRIu64 ",\"link\":%" PRIu64 ",\"total\":%" PRIu64 "}",
                 p->llvm_codegen_ns, p->link_ns, total + p->link_ns);
@@ -83,12 +84,13 @@ void print_profile_report(FILE *out, const char *path, const xo_profile_t *p,
         fputs(",\"compile_ns\":", out);
         print_json_compile_ns(out, p, is_build);
         if (is_build) {
-            fprintf(out, ",\"codegen_ns\":%" PRIu64 ",\"link_ns\":%" PRIu64
+            fprintf(out, ",\"cache_hit\":%s,\"codegen_ns\":%" PRIu64 ",\"link_ns\":%" PRIu64
                          ",\"total_ns\":%" PRIu64 "}\n",
-                    p->llvm_codegen_ns, p->link_ns, total);
+                    p->cache_hit ? "true" : "false", p->llvm_codegen_ns, p->link_ns, total);
         } else {
-            fprintf(out, ",\"exec_ns\":%" PRIu64 ",\"total_ns\":%" PRIu64 ",\"alloc\":",
-                    p->exec_ns, total);
+            fprintf(out, ",\"cache_hit\":%s,\"exec_ns\":%" PRIu64 ",\"total_ns\":%" PRIu64
+                         ",\"alloc\":",
+                    p->cache_hit ? "true" : "false", p->exec_ns, total);
             print_json_alloc(out, st);
             fputs("}\n", out);
         }
@@ -114,6 +116,11 @@ void print_profile_report(FILE *out, const char *path, const xo_profile_t *p,
     xo_fmt_duration(total, b_tot, sizeof b_tot);
 
     fprintf(out, "profile: %s\n", path);
+    if (p->cache_used) {
+        char b_hash[32];
+        xo_fmt_duration(p->hash_ns, b_hash, sizeof b_hash);
+        fprintf(out, "  cache      %s (%s)\n", p->cache_hit ? "hit" : "miss", b_hash);
+    }
     fputs("  compile:\n", out);
     fprintf(out, "    read     %10s\n", b_read);
     fprintf(out, "    lex      %10s\n", b_lex);
@@ -144,10 +151,12 @@ void print_bench_report(FILE *out, const char *path, const llvmgen_bench_t *b,
         print_json_str(out, path);
         fprintf(out,
                 ",\"iters\":%" PRIu64 ",\"batch\":%" PRIu64 ",\"warmup\":%" PRIu64
+                ",\"cache_hit\":%s"
                 ",\"min_ns\":%" PRIu64 ",\"median_ns\":%" PRIu64 ",\"mean_ns\":%" PRIu64
                 ",\"p95_ns\":%" PRIu64 ",\"max_ns\":%" PRIu64 ",\"total_ns\":%" PRIu64
                 ",\"runs_per_sec\":%.1f,\"compile_ns\":",
-                b->iters, b->batch, b->warmup, b->min_ns, b->p50_ns, b->mean_ns,
+                b->iters, b->batch, b->warmup, p->cache_hit ? "true" : "false",
+                b->min_ns, b->p50_ns, b->mean_ns,
                 b->p95_ns, b->max_ns, b->total_ns, rate);
         print_json_compile_ns(out, p, false);
         fputs(",\"alloc\":", out);
@@ -178,6 +187,7 @@ void print_bench_report(FILE *out, const char *path, const llvmgen_bench_t *b,
     } else {
         fprintf(out, "  rate       %10.1f runs/s\n", rate);
     }
-    fprintf(out, "  compile    %10s (total)\n", b_comp);
+    fprintf(out, "  compile    %10s (total%s)\n", b_comp,
+            p->cache_used ? (p->cache_hit ? ", cache hit" : ", cache miss") : "");
     print_alloc_lines(out, "alloc (per run)", &b->rt_stats);
 }

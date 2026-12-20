@@ -23,8 +23,11 @@
 #include <llvm-c/Core.h>
 
 #include "base/arena.h"
+#include "base/blake3.h"
 #include "base/str.h"
 #include "base/time.h"
+#include "cache/cache.h"
+#include "ir/hash.h"
 #include "ir/ir.h"
 #include "ir/lower.h"
 #include "ir/region.h"
@@ -44,16 +47,17 @@ static void print_usage(FILE *out) {
     fputs("usage: xo <command> [args]\n"
           "\n"
           "commands:\n"
-          "  run [-p|--profile] [--json] <file>                        compile and run a program\n"
-          "  bench [-n <N>|--iters <N>] [--warmup <W>] [--json] <file> benchmark a program\n"
-          "  emit-ir <file>                                            print verified LLVM IR for a program\n"
-          "  build [-o <out>] [-p|--profile] [--json] <file>           compile a program to a native executable\n"
-          "  ir <file>                                                 print verified typed xo IR for a program\n"
-          "  lex <file>                                                print tokens for a source file\n"
-          "  parse <file>                                              print the syntax tree of a source file\n"
-          "  check <file>                                              infer types and print each function instance\n"
-          "  version                                                   print the xo and LLVM versions\n"
-          "  help                                                      show this help message\n",
+          "  run [-p|--profile] [--json] [--no-cache] <file>                        compile and run a program\n"
+          "  bench [-n <N>|--iters <N>] [--warmup <W>] [--json] [--no-cache] <file> benchmark a program\n"
+          "  emit-ir <file>                                                         print verified LLVM IR for a program\n"
+          "  build [-o <out>] [-p|--profile] [--json] [--no-cache] <file>           compile a program to a native executable\n"
+          "  cache <stats|clear>                                                    inspect or clear the BLAKE3 compile cache\n"
+          "  ir <file>                                                              print verified typed xo IR for a program\n"
+          "  lex <file>                                                             print tokens for a source file\n"
+          "  parse <file>                                                           print the syntax tree of a source file\n"
+          "  check <file>                                                           infer types and print each function instance\n"
+          "  version                                                                print the xo and LLVM versions\n"
+          "  help                                                                   show this help message\n",
           out);
 }
 
@@ -710,7 +714,118 @@ static int cmd_ir(int argc, char **argv) {
 }
 
 /*
- * Shared driver for `xo run [-p|--profile] [--json] <file>` and
+ * Looks up (or compiles and caches) a native PIC object file for `ir`.
+ * `mode` is 'J' (JIT run), 'B' (JIT bench), or 'A' (AOT executable).
+ */
+static int compile_or_load_object(arena_t *arena, const char *command, const char *path,
+                                  const ir_module_t *ir, char mode, bool use_cache,
+                                  xo_cache_entry_t *out_entry, xo_profile_t *prof) {
+    uint8_t key[XO_BLAKE3_OUT_LEN];
+    if (use_cache) {
+        uint64_t t_h0 = prof != nullptr ? xo_now_ns() : 0;
+        unsigned major = 0, minor = 0, patch = 0;
+        LLVMGetVersion(&major, &minor, &patch);
+        char comp_id[64];
+        snprintf(comp_id, sizeof comp_id, "xo %s LLVM %u.%u.%u", XO_VERSION, major, minor, patch);
+        const char *triple = nullptr, *cpu = nullptr, *features = nullptr;
+        bool hashed = llvmgen_host_info(arena, &triple, &cpu, &features) &&
+                      ir_hash_module_key(arena, ir, mode, comp_id, triple, cpu, features,
+                                         "default<O2>", key);
+        if (hashed && xo_cache_get(arena, key, out_entry)) {
+            if (prof != nullptr) {
+                prof->hash_ns = xo_now_ns() - t_h0;
+                prof->cache_used = true;
+                prof->cache_hit = true;
+            }
+            return 0;
+        }
+        if (prof != nullptr) {
+            prof->hash_ns = xo_now_ns() - t_h0;
+            prof->cache_used = hashed;
+            prof->cache_hit = false;
+        }
+        use_cache = hashed;
+    }
+
+    uint64_t t_emit0 = prof != nullptr ? xo_now_ns() : 0;
+    llvmgen_result_t gen = llvmgen_emit(arena, ir, path);
+    if (!gen.ok) {
+        if (gen.oom) {
+            fprintf(stderr, "xo %s: out of memory\n", command);
+        } else {
+            fprintf(stderr, "xo %s: %s\n", command, gen.error != nullptr ? gen.error : "LLVM error");
+        }
+        return 1;
+    }
+    if (prof != nullptr) {
+        prof->llvm_emit_ns = xo_now_ns() - t_emit0;
+    }
+
+    bool for_jit = mode != 'A';
+    bool with_bench = mode == 'B';
+    const uint8_t *obj_bytes = nullptr;
+    size_t obj_size = 0;
+    bool uses_wrapper = false;
+    bool ok = llvmgen_emit_object_bytes(arena, &gen, for_jit, with_bench, &obj_bytes, &obj_size,
+                                        &uses_wrapper, prof);
+    if (!ok) {
+        if (gen.oom) {
+            fprintf(stderr, "xo %s: out of memory\n", command);
+        } else {
+            fprintf(stderr, "xo %s: %s\n", command, gen.error != nullptr ? gen.error : "LLVM error");
+        }
+        llvmgen_dispose(&gen);
+        return 1;
+    }
+
+    out_entry->main_return_type = gen.main_return_type;
+    out_entry->main_uses_wrapper = uses_wrapper;
+    out_entry->obj_bytes = obj_bytes;
+    out_entry->obj_size = obj_size;
+    llvmgen_dispose(&gen);
+
+    if (use_cache) {
+        (void)xo_cache_put(arena, key, out_entry);
+    }
+    return 0;
+}
+
+static int cmd_cache(int argc, char **argv) {
+    if (argc != 1) {
+        fprintf(stderr, "xo cache: expected 'stats' or 'clear'\n\n");
+        print_usage(stderr);
+        return 2;
+    }
+    arena_t *arena = arena_create(16 * 1024);
+    if (arena == nullptr) {
+        fprintf(stderr, "xo cache: out of memory\n");
+        return 1;
+    }
+    if (strcmp(argv[0], "stats") == 0) {
+        xo_cache_stats_t st = xo_cache_stats(arena);
+        if (!st.available) {
+            printf("cache: disabled\n");
+        } else {
+            printf("cache: %s\n  entries  %" PRIu64 "\n  bytes    %" PRIu64 "\n",
+                   st.dir, st.entries, st.bytes);
+        }
+        arena_destroy(arena);
+        return 0;
+    }
+    if (strcmp(argv[0], "clear") == 0) {
+        uint64_t removed = xo_cache_clear(arena);
+        printf("removed %" PRIu64 " cached %s\n", removed, removed == 1 ? "entry" : "entries");
+        arena_destroy(arena);
+        return 0;
+    }
+    arena_destroy(arena);
+    fprintf(stderr, "xo cache: unknown subcommand '%s'\n\n", argv[0]);
+    print_usage(stderr);
+    return 2;
+}
+
+/*
+ * Shared driver for `xo run [-p|--profile] [--json] [--no-cache] <file>` and
  * `xo emit-ir <file>`.
  *
  * Exit codes: 0 on success, 1 on read error, OOM, diagnostics, or LLVM error,
@@ -720,12 +835,15 @@ static int cmd_llvm(const char *command, bool run, int argc, char **argv) {
     const char *src_path = nullptr;
     bool profile = false;
     bool json = false;
+    bool use_cache = true;
     if (run) {
         for (int i = 0; i < argc; i++) {
             if (strcmp(argv[i], "-p") == 0 || strcmp(argv[i], "--profile") == 0) {
                 profile = true;
             } else if (strcmp(argv[i], "--json") == 0) {
                 json = true;
+            } else if (strcmp(argv[i], "--no-cache") == 0) {
+                use_cache = false;
             } else if (argv[i][0] == '-' && argv[i][1] != '\0') {
                 fprintf(stderr, "xo run: unknown option '%s'\n\n", argv[i]);
                 print_usage(stderr);
@@ -764,14 +882,13 @@ static int cmd_llvm(const char *command, bool run, int argc, char **argv) {
     }
 
     xo_profile_t prof = {0};
-    llvmgen_result_t gen = {0};
-    if (compile_to_llvm(arena, command, src_path, &gen, profile ? &prof : nullptr) != 0) {
-        arena_destroy(arena);
-        return 1;
-    }
-
     int status = 0;
     if (run) {
+        ir_module_t ir = {0};
+        if (compile_to_ir(arena, command, src_path, &ir, profile ? &prof : nullptr) != 0) {
+            arena_destroy(arena);
+            return 1;
+        }
         xo_rt_stats_t rt_stats = {0};
         llvmgen_run_opts_t opts = {
             .profile = profile,
@@ -779,13 +896,44 @@ static int cmd_llvm(const char *command, bool run, int argc, char **argv) {
             .rt_out = profile ? &rt_stats : nullptr,
         };
         const char *err = nullptr;
-        if (!llvmgen_jit_run_ex(arena, &gen, stdout, profile ? &opts : nullptr, nullptr, &err)) {
-            fprintf(stderr, "xo %s: %s\n", command, err != nullptr ? err : "LLVM JIT error");
-            status = 1;
-        } else if (profile) {
-            print_profile_report(stderr, src_path, &prof, &rt_stats, false, json);
+        if (use_cache && xo_cache_dir(arena) != nullptr) {
+            xo_cache_entry_t entry = {0};
+            if (compile_or_load_object(arena, command, src_path, &ir, 'J', true, &entry,
+                                       profile ? &prof : nullptr) != 0) {
+                arena_destroy(arena);
+                return 1;
+            }
+            if (!llvmgen_jit_run_object(arena, entry.obj_bytes, entry.obj_size,
+                                        entry.main_return_type, entry.main_uses_wrapper,
+                                        stdout, profile ? &opts : nullptr, nullptr, &err)) {
+                fprintf(stderr, "xo %s: %s\n", command, err != nullptr ? err : "LLVM JIT error");
+                status = 1;
+            } else if (profile) {
+                print_profile_report(stderr, src_path, &prof, &rt_stats, false, json);
+            }
+        } else {
+            uint64_t t_emit0 = profile ? xo_now_ns() : 0;
+            llvmgen_result_t gen = llvmgen_emit(arena, &ir, src_path);
+            if (!gen.ok) {
+                fprintf(stderr, "xo %s: %s\n", command,
+                        gen.oom ? "out of memory" : (gen.error != nullptr ? gen.error : "LLVM error"));
+                arena_destroy(arena);
+                return 1;
+            }
+            if (profile) prof.llvm_emit_ns = xo_now_ns() - t_emit0;
+            if (!llvmgen_jit_run_ex(arena, &gen, stdout, profile ? &opts : nullptr, nullptr, &err)) {
+                fprintf(stderr, "xo %s: %s\n", command, err != nullptr ? err : "LLVM JIT error");
+                status = 1;
+            } else if (profile) {
+                print_profile_report(stderr, src_path, &prof, &rt_stats, false, json);
+            }
         }
     } else {
+        llvmgen_result_t gen = {0};
+        if (compile_to_llvm(arena, command, src_path, &gen, nullptr) != 0) {
+            arena_destroy(arena);
+            return 1;
+        }
         if (!llvmgen_print_ir(&gen, stdout)) {
             fprintf(stderr, "xo %s: failed to write output\n", command);
             status = 1;
@@ -800,7 +948,7 @@ static int cmd_llvm(const char *command, bool run, int argc, char **argv) {
 /*
  * Benchmarks one source file via ORC LLJIT:
  *
- *   xo bench [-n <N>|--iters <N>] [--warmup <W>] [--json] <file>
+ *   xo bench [-n <N>|--iters <N>] [--warmup <W>] [--json] [--no-cache] <file>
  *
  * Exit codes: 0 clean, 1 on read/OOM/check/LLVM error, 2 on bad args.
  */
@@ -809,11 +957,14 @@ static int cmd_bench(int argc, char **argv) {
     uint64_t iters = 0;
     uint64_t warmup = 0;
     bool json = false;
+    bool use_cache = true;
 
     for (int i = 0; i < argc; i++) {
         const char *arg = argv[i];
         if (strcmp(arg, "--json") == 0) {
             json = true;
+        } else if (strcmp(arg, "--no-cache") == 0) {
+            use_cache = false;
         } else if (strcmp(arg, "-n") == 0 || strcmp(arg, "--iters") == 0) {
             if (i + 1 >= argc || !parse_u64_arg(argv[++i], false, &iters)) {
                 fprintf(stderr, "xo bench: '%s' requires a positive integer count\n\n", arg);
@@ -869,8 +1020,8 @@ static int cmd_bench(int argc, char **argv) {
     }
 
     xo_profile_t prof = {0};
-    llvmgen_result_t gen = {0};
-    if (compile_to_llvm(arena, "bench", src_path, &gen, &prof) != 0) {
+    ir_module_t ir = {0};
+    if (compile_to_ir(arena, "bench", src_path, &ir, &prof) != 0) {
         arena_destroy(arena);
         return 1;
     }
@@ -885,11 +1036,36 @@ static int cmd_bench(int argc, char **argv) {
     llvmgen_bench_t bench = {0};
     const char *err = nullptr;
     int status = 0;
-    if (!llvmgen_jit_run_ex(arena, &gen, stdout, &opts, &bench, &err)) {
-        fprintf(stderr, "xo bench: %s\n", err != nullptr ? err : "LLVM JIT error");
-        status = 1;
+    if (use_cache && xo_cache_dir(arena) != nullptr) {
+        xo_cache_entry_t entry = {0};
+        if (compile_or_load_object(arena, "bench", src_path, &ir, 'B', true, &entry, &prof) != 0) {
+            arena_destroy(arena);
+            return 1;
+        }
+        if (!llvmgen_jit_run_object(arena, entry.obj_bytes, entry.obj_size,
+                                    entry.main_return_type, entry.main_uses_wrapper,
+                                    stdout, &opts, &bench, &err)) {
+            fprintf(stderr, "xo bench: %s\n", err != nullptr ? err : "LLVM JIT error");
+            status = 1;
+        } else {
+            print_bench_report(json ? stdout : stderr, src_path, &bench, &prof, json);
+        }
     } else {
-        print_bench_report(json ? stdout : stderr, src_path, &bench, &prof, json);
+        uint64_t t_emit0 = xo_now_ns();
+        llvmgen_result_t gen = llvmgen_emit(arena, &ir, src_path);
+        if (!gen.ok) {
+            fprintf(stderr, "xo bench: %s\n",
+                    gen.oom ? "out of memory" : (gen.error != nullptr ? gen.error : "LLVM error"));
+            arena_destroy(arena);
+            return 1;
+        }
+        prof.llvm_emit_ns = xo_now_ns() - t_emit0;
+        if (!llvmgen_jit_run_ex(arena, &gen, stdout, &opts, &bench, &err)) {
+            fprintf(stderr, "xo bench: %s\n", err != nullptr ? err : "LLVM JIT error");
+            status = 1;
+        } else {
+            print_bench_report(json ? stdout : stderr, src_path, &bench, &prof, json);
+        }
     }
 
     arena_destroy(arena);
@@ -899,7 +1075,7 @@ static int cmd_bench(int argc, char **argv) {
 /*
  * Compiles one source file to a native executable linked against `xo_rt.o`.
  *
- *   xo build [-o <out>] [-p|--profile] [--json] <file>
+ *   xo build [-o <out>] [-p|--profile] [--json] [--no-cache] <file>
  *
  * Default output path is the stem of `<file>` in the current directory.
  * Exit codes: 0 clean, 1 on read/OOM/check/LLVM/link error, 2 on bad args.
@@ -909,6 +1085,7 @@ static int cmd_build(int argc, char **argv) {
     const char *out_path = nullptr;
     bool profile = false;
     bool json = false;
+    bool use_cache = true;
     for (int i = 0; i < argc; i++) {
         if (strcmp(argv[i], "-o") == 0) {
             if (out_path != nullptr) {
@@ -926,6 +1103,8 @@ static int cmd_build(int argc, char **argv) {
             profile = true;
         } else if (strcmp(argv[i], "--json") == 0) {
             json = true;
+        } else if (strcmp(argv[i], "--no-cache") == 0) {
+            use_cache = false;
         } else if (argv[i][0] == '-' && argv[i][1] != '\0') {
             fprintf(stderr, "xo build: unknown option '%s'\n\n", argv[i]);
             print_usage(stderr);
@@ -975,8 +1154,16 @@ static int cmd_build(int argc, char **argv) {
     }
 
     xo_profile_t prof = {0};
-    llvmgen_result_t gen = {0};
-    if (compile_to_llvm(arena, "build", src_path, &gen, profile ? &prof : nullptr) != 0) {
+    ir_module_t ir = {0};
+    if (compile_to_ir(arena, "build", src_path, &ir, profile ? &prof : nullptr) != 0) {
+        arena_destroy(arena);
+        return 1;
+    }
+
+    xo_cache_entry_t entry = {0};
+    if (compile_or_load_object(arena, "build", src_path, &ir, 'A',
+                               use_cache && xo_cache_dir(arena) != nullptr,
+                               &entry, profile ? &prof : nullptr) != 0) {
         arena_destroy(arena);
         return 1;
     }
@@ -989,7 +1176,6 @@ static int cmd_build(int argc, char **argv) {
     char *tmp_obj = arena_alloc(arena, tmpl_len);
     if (tmp_obj == nullptr) {
         fprintf(stderr, "xo build: out of memory\n");
-        llvmgen_dispose(&gen);
         arena_destroy(arena);
         return 1;
     }
@@ -997,22 +1183,18 @@ static int cmd_build(int argc, char **argv) {
     int fd = mkstemps(tmp_obj, 2);
     if (fd < 0) {
         fprintf(stderr, "xo build: cannot create temporary object file: %s\n", strerror(errno));
-        llvmgen_dispose(&gen);
         arena_destroy(arena);
         return 1;
     }
-    close(fd);
-
+    FILE *fp = fdopen(fd, "wb");
     int status = 0;
-    if (!llvmgen_emit_object_ex(arena, &gen, tmp_obj, profile ? &prof : nullptr)) {
-        if (gen.oom) {
-            fprintf(stderr, "xo build: out of memory\n");
-        } else {
-            fprintf(stderr, "xo build: %s\n", gen.error != nullptr ? gen.error : "LLVM error");
-        }
+    if (fp == nullptr ||
+        fwrite(entry.obj_bytes, 1, entry.obj_size, fp) != entry.obj_size ||
+        fclose(fp) != 0) {
+        if (fp == nullptr) close(fd);
+        fprintf(stderr, "xo build: failed to write temporary object file\n");
         status = 1;
     }
-    llvmgen_dispose(&gen);
 
     if (status == 0) {
         uint64_t t_link0 = profile ? xo_now_ns() : 0;
@@ -1044,6 +1226,9 @@ int main(int argc, char **argv) {
     }
     if (strcmp(command, "bench") == 0) {
         return cmd_bench(rest_argc, rest_argv);
+    }
+    if (strcmp(command, "cache") == 0) {
+        return cmd_cache(rest_argc, rest_argv);
     }
     if (strcmp(command, "emit-ir") == 0) {
         return cmd_llvm("emit-ir", false, rest_argc, rest_argv);

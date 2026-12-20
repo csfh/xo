@@ -42,19 +42,22 @@ typedef struct xo_profile_t {
     uint64_t ir_lower_ns;
     uint64_t ir_region_ns;
     uint64_t ir_verify_ns;
+    uint64_t hash_ns;         /* BLAKE3 canonical IR hashing + cache lookup */
     uint64_t llvm_emit_ns;
     uint64_t llvm_opt_ns;
     uint64_t llvm_jit_ns;     /* LLJIT create + symbols + add + lookup */
     uint64_t llvm_codegen_ns; /* AOT target machine emit */
     uint64_t link_ns;         /* AOT linker invocation */
     uint64_t exec_ns;         /* single run execution time */
+    bool cache_used;
+    bool cache_hit;
 } xo_profile_t;
 
 /* Sum of compiler front/middle/back-end durations (excludes exec and link). */
 static inline uint64_t xo_profile_compile_ns(const xo_profile_t *p) {
     return p->read_ns + p->lex_ns + p->parse_ns + p->check_ns + p->ir_lower_ns +
-           p->ir_region_ns + p->ir_verify_ns + p->llvm_emit_ns + p->llvm_opt_ns +
-           p->llvm_jit_ns + p->llvm_codegen_ns;
+           p->ir_region_ns + p->ir_verify_ns + p->hash_ns + p->llvm_emit_ns +
+           p->llvm_opt_ns + p->llvm_jit_ns + p->llvm_codegen_ns;
 }
 
 #endif

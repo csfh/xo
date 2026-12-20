@@ -218,48 +218,8 @@ bool llvmgen_jit_run(arena_t *arena, llvmgen_result_t *res, FILE *out, const cha
     return llvmgen_jit_run_ex(arena, res, out, nullptr, nullptr, err_out);
 }
 
-bool llvmgen_jit_run_ex(arena_t *arena, llvmgen_result_t *res, FILE *out,
-                        const llvmgen_run_opts_t *opts, llvmgen_bench_t *bench_out,
-                        const char **err_out) {
-    if (res == nullptr || !res->ok || res->mod == nullptr || res->ctx == nullptr) {
-        if (err_out != nullptr) *err_out = "no verified LLVM module to run";
-        llvmgen_dispose(res);
-        return false;
-    }
-
-    bool do_profile = opts != nullptr && opts->profile;
-    bool do_bench = opts != nullptr && opts->bench;
-    xo_profile_t *prof = opts != nullptr ? opts->prof : nullptr;
-
-    bool main_uses_wrapper = res->main_shape_id != UINT32_MAX ||
-                             res->main_return_type == TYPE_STR || res->main_is_list;
-    if (main_uses_wrapper) {
-        if (!lg_emit_main_value_printer(arena, res, "xo.main_print", false, true)) {
-            if (err_out != nullptr) *err_out = res->error;
-            llvmgen_dispose(res);
-            return false;
-        }
-        if (do_bench) {
-            /* Non-printing wrapper for timed runs so RC return values are released cleanly. */
-            if (!lg_emit_main_value_printer(arena, res, "xo.main_bench", false, false)) {
-                if (err_out != nullptr) *err_out = res->error;
-                llvmgen_dispose(res);
-                return false;
-            }
-        }
-    }
-
-    uint64_t t0 = prof != nullptr ? xo_now_ns() : 0;
-    if (!llvmgen_optimize(arena, res)) {
-        if (err_out != nullptr) *err_out = res->error;
-        llvmgen_dispose(res);
-        return false;
-    }
-    if (prof != nullptr) {
-        prof->llvm_opt_ns = xo_now_ns() - t0;
-    }
-
-    uint64_t t_jit0 = prof != nullptr ? xo_now_ns() : 0;
+static bool create_jit_with_rt(arena_t *arena, LLVMOrcLLJITRef *jit_out,
+                               LLVMOrcJITDylibRef *jd_out, const char **err_out) {
     LLVMInitializeNativeTarget();
     LLVMInitializeNativeAsmPrinter();
 
@@ -271,90 +231,68 @@ bool llvmgen_jit_run_ex(arena_t *arena, llvmgen_result_t *res, FILE *out,
         } else {
             LLVMConsumeError(err);
         }
-        llvmgen_dispose(res);
         return false;
     }
 
     LLVMOrcJITDylibRef jd = LLVMOrcLLJITGetMainJITDylib(jit);
-    {
-        static const struct {
-            const char *name;
-            void (*addr)(void);
-        } rt_syms[] = {
-            {"xo_write_str", (void (*)(void))(uintptr_t)&xo_write_str},
-            {"xo_write_bytes", (void (*)(void))(uintptr_t)&xo_write_bytes},
-            {"xo_write_str_quoted", (void (*)(void))(uintptr_t)&xo_write_str_quoted},
-            {"xo_write_i64", (void (*)(void))(uintptr_t)&xo_write_i64},
-            {"xo_write_ui64", (void (*)(void))(uintptr_t)&xo_write_ui64},
-            {"xo_write_f32", (void (*)(void))(uintptr_t)&xo_write_f32},
-            {"xo_write_f64", (void (*)(void))(uintptr_t)&xo_write_f64},
-            {"xo_write_bool", (void (*)(void))(uintptr_t)&xo_write_bool},
-            {"xo_write_nl", (void (*)(void))(uintptr_t)&xo_write_nl},
-            {"xo_print_i64", (void (*)(void))(uintptr_t)&xo_print_i64},
-            {"xo_print_ui64", (void (*)(void))(uintptr_t)&xo_print_ui64},
-            {"xo_print_f32", (void (*)(void))(uintptr_t)&xo_print_f32},
-            {"xo_print_f64", (void (*)(void))(uintptr_t)&xo_print_f64},
-            {"xo_print_bool", (void (*)(void))(uintptr_t)&xo_print_bool},
-            {"xo_print_bytes", (void (*)(void))(uintptr_t)&xo_print_bytes},
-            {"xo_str_eq", (void (*)(void))(uintptr_t)&xo_str_eq},
-            {"xo_region_init", (void (*)(void))(uintptr_t)&xo_region_init},
-            {"xo_region_alloc", (void (*)(void))(uintptr_t)&xo_region_alloc},
-            {"xo_region_destroy", (void (*)(void))(uintptr_t)&xo_region_destroy},
-            {"xo_rc_alloc", (void (*)(void))(uintptr_t)&xo_rc_alloc},
-            {"xo_rc_retain", (void (*)(void))(uintptr_t)&xo_rc_retain},
-            {"xo_rc_release", (void (*)(void))(uintptr_t)&xo_rc_release},
-            {"xo_list_new_region", (void (*)(void))(uintptr_t)&xo_list_new_region},
-            {"xo_list_new_rc", (void (*)(void))(uintptr_t)&xo_list_new_rc},
-            {"xo_list_reserve", (void (*)(void))(uintptr_t)&xo_list_reserve},
-            {"xo_list_drop_plain", (void (*)(void))(uintptr_t)&xo_list_drop_plain},
-            {"xo_list_free_data", (void (*)(void))(uintptr_t)&xo_list_free_data},
-            {"xo_strbuf_init", (void (*)(void))(uintptr_t)&xo_strbuf_init},
-            {"xo_strbuf_str", (void (*)(void))(uintptr_t)&xo_strbuf_str},
-            {"xo_strbuf_bytes", (void (*)(void))(uintptr_t)&xo_strbuf_bytes},
-            {"xo_strbuf_str_quoted", (void (*)(void))(uintptr_t)&xo_strbuf_str_quoted},
-            {"xo_strbuf_i64", (void (*)(void))(uintptr_t)&xo_strbuf_i64},
-            {"xo_strbuf_ui64", (void (*)(void))(uintptr_t)&xo_strbuf_ui64},
-            {"xo_strbuf_f32", (void (*)(void))(uintptr_t)&xo_strbuf_f32},
-            {"xo_strbuf_f64", (void (*)(void))(uintptr_t)&xo_strbuf_f64},
-            {"xo_strbuf_bool", (void (*)(void))(uintptr_t)&xo_strbuf_bool},
-            {"xo_strbuf_finish_region", (void (*)(void))(uintptr_t)&xo_strbuf_finish_region},
-            {"xo_strbuf_finish_rc", (void (*)(void))(uintptr_t)&xo_strbuf_finish_rc},
-            {"xo_strbuf_destroy", (void (*)(void))(uintptr_t)&xo_strbuf_destroy},
-            {"xo_rt_stats_enabled", (void (*)(void))(uintptr_t)&xo_rt_stats_enabled},
-        };
-        constexpr size_t nrt = sizeof rt_syms / sizeof rt_syms[0];
-        LLVMOrcCSymbolMapPair pairs[nrt];
-        for (size_t i = 0; i < nrt; i++) {
-            pairs[i].Name = LLVMOrcLLJITMangleAndIntern(jit, rt_syms[i].name);
-            pairs[i].Sym.Address = (LLVMOrcExecutorAddress)(uintptr_t)rt_syms[i].addr;
-            pairs[i].Sym.Flags.GenericFlags = LLVMJITSymbolGenericFlagsExported;
-            pairs[i].Sym.Flags.TargetFlags = 0;
-        }
-        LLVMOrcMaterializationUnitRef mu = LLVMOrcAbsoluteSymbols(pairs, nrt);
-        err = LLVMOrcJITDylibDefine(jd, mu);
-        if (err != nullptr) {
-            if (err_out != nullptr) {
-                *err_out = lg_take_llvm_error(arena, err, "failed to define runtime symbols in JIT");
-            } else {
-                LLVMConsumeError(err);
-            }
-            LLVMErrorRef disp_err = LLVMOrcDisposeLLJIT(jit);
-            if (disp_err != nullptr) LLVMConsumeError(disp_err);
-            llvmgen_dispose(res);
-            return false;
-        }
+    static const struct {
+        const char *name;
+        void (*addr)(void);
+    } rt_syms[] = {
+        {"xo_write_str", (void (*)(void))(uintptr_t)&xo_write_str},
+        {"xo_write_bytes", (void (*)(void))(uintptr_t)&xo_write_bytes},
+        {"xo_write_str_quoted", (void (*)(void))(uintptr_t)&xo_write_str_quoted},
+        {"xo_write_i64", (void (*)(void))(uintptr_t)&xo_write_i64},
+        {"xo_write_ui64", (void (*)(void))(uintptr_t)&xo_write_ui64},
+        {"xo_write_f32", (void (*)(void))(uintptr_t)&xo_write_f32},
+        {"xo_write_f64", (void (*)(void))(uintptr_t)&xo_write_f64},
+        {"xo_write_bool", (void (*)(void))(uintptr_t)&xo_write_bool},
+        {"xo_write_nl", (void (*)(void))(uintptr_t)&xo_write_nl},
+        {"xo_print_i64", (void (*)(void))(uintptr_t)&xo_print_i64},
+        {"xo_print_ui64", (void (*)(void))(uintptr_t)&xo_print_ui64},
+        {"xo_print_f32", (void (*)(void))(uintptr_t)&xo_print_f32},
+        {"xo_print_f64", (void (*)(void))(uintptr_t)&xo_print_f64},
+        {"xo_print_bool", (void (*)(void))(uintptr_t)&xo_print_bool},
+        {"xo_print_bytes", (void (*)(void))(uintptr_t)&xo_print_bytes},
+        {"xo_str_eq", (void (*)(void))(uintptr_t)&xo_str_eq},
+        {"xo_region_init", (void (*)(void))(uintptr_t)&xo_region_init},
+        {"xo_region_alloc", (void (*)(void))(uintptr_t)&xo_region_alloc},
+        {"xo_region_destroy", (void (*)(void))(uintptr_t)&xo_region_destroy},
+        {"xo_rc_alloc", (void (*)(void))(uintptr_t)&xo_rc_alloc},
+        {"xo_rc_retain", (void (*)(void))(uintptr_t)&xo_rc_retain},
+        {"xo_rc_release", (void (*)(void))(uintptr_t)&xo_rc_release},
+        {"xo_list_new_region", (void (*)(void))(uintptr_t)&xo_list_new_region},
+        {"xo_list_new_rc", (void (*)(void))(uintptr_t)&xo_list_new_rc},
+        {"xo_list_reserve", (void (*)(void))(uintptr_t)&xo_list_reserve},
+        {"xo_list_drop_plain", (void (*)(void))(uintptr_t)&xo_list_drop_plain},
+        {"xo_list_free_data", (void (*)(void))(uintptr_t)&xo_list_free_data},
+        {"xo_strbuf_init", (void (*)(void))(uintptr_t)&xo_strbuf_init},
+        {"xo_strbuf_str", (void (*)(void))(uintptr_t)&xo_strbuf_str},
+        {"xo_strbuf_bytes", (void (*)(void))(uintptr_t)&xo_strbuf_bytes},
+        {"xo_strbuf_str_quoted", (void (*)(void))(uintptr_t)&xo_strbuf_str_quoted},
+        {"xo_strbuf_i64", (void (*)(void))(uintptr_t)&xo_strbuf_i64},
+        {"xo_strbuf_ui64", (void (*)(void))(uintptr_t)&xo_strbuf_ui64},
+        {"xo_strbuf_f32", (void (*)(void))(uintptr_t)&xo_strbuf_f32},
+        {"xo_strbuf_f64", (void (*)(void))(uintptr_t)&xo_strbuf_f64},
+        {"xo_strbuf_bool", (void (*)(void))(uintptr_t)&xo_strbuf_bool},
+        {"xo_strbuf_finish_region", (void (*)(void))(uintptr_t)&xo_strbuf_finish_region},
+        {"xo_strbuf_finish_rc", (void (*)(void))(uintptr_t)&xo_strbuf_finish_rc},
+        {"xo_strbuf_destroy", (void (*)(void))(uintptr_t)&xo_strbuf_destroy},
+        {"xo_rt_stats_enabled", (void (*)(void))(uintptr_t)&xo_rt_stats_enabled},
+    };
+    constexpr size_t nrt = sizeof rt_syms / sizeof rt_syms[0];
+    LLVMOrcCSymbolMapPair pairs[nrt];
+    for (size_t i = 0; i < nrt; i++) {
+        pairs[i].Name = LLVMOrcLLJITMangleAndIntern(jit, rt_syms[i].name);
+        pairs[i].Sym.Address = (LLVMOrcExecutorAddress)(uintptr_t)rt_syms[i].addr;
+        pairs[i].Sym.Flags.GenericFlags = LLVMJITSymbolGenericFlagsExported;
+        pairs[i].Sym.Flags.TargetFlags = 0;
     }
-
-    LLVMOrcThreadSafeContextRef ts_ctx = LLVMOrcCreateNewThreadSafeContextFromLLVMContext(res->ctx);
-    res->ctx = nullptr;
-    LLVMOrcThreadSafeModuleRef ts_mod = LLVMOrcCreateNewThreadSafeModule(res->mod, ts_ctx);
-    res->mod = nullptr;
-    LLVMOrcDisposeThreadSafeContext(ts_ctx);
-
-    err = LLVMOrcLLJITAddLLVMIRModule(jit, jd, ts_mod);
+    LLVMOrcMaterializationUnitRef mu = LLVMOrcAbsoluteSymbols(pairs, nrt);
+    err = LLVMOrcJITDylibDefine(jd, mu);
     if (err != nullptr) {
         if (err_out != nullptr) {
-            *err_out = lg_take_llvm_error(arena, err, "failed to add module to ORC LLJIT");
+            *err_out = lg_take_llvm_error(arena, err, "failed to define runtime symbols in JIT");
         } else {
             LLVMConsumeError(err);
         }
@@ -362,10 +300,22 @@ bool llvmgen_jit_run_ex(arena_t *arena, llvmgen_result_t *res, FILE *out,
         if (disp_err != nullptr) LLVMConsumeError(disp_err);
         return false;
     }
+    *jit_out = jit;
+    *jd_out = jd;
+    return true;
+}
+
+static bool run_jit_loaded(arena_t *arena, LLVMOrcLLJITRef jit, type_id_t main_return_type,
+                           bool main_uses_wrapper, uint64_t t_jit0, FILE *out,
+                           const llvmgen_run_opts_t *opts, llvmgen_bench_t *bench_out,
+                           const char **err_out) {
+    bool do_profile = opts != nullptr && opts->profile;
+    bool do_bench = opts != nullptr && opts->bench;
+    xo_profile_t *prof = opts != nullptr ? opts->prof : nullptr;
 
     const char *entry_name = main_uses_wrapper ? "xo.main_print" : "xo.0";
     LLVMOrcExecutorAddress addr = 0;
-    err = LLVMOrcLLJITLookup(jit, &addr, entry_name);
+    LLVMErrorRef err = LLVMOrcLLJITLookup(jit, &addr, entry_name);
     if (err != nullptr) {
         if (err_out != nullptr) {
             *err_out = lg_take_llvm_error(arena, err, "failed to look up entry symbol");
@@ -406,7 +356,7 @@ bool llvmgen_jit_run_ex(arena_t *arena, llvmgen_result_t *res, FILE *out,
             fn();
             fflush(stdout);
         } else {
-            print_result(res->main_return_type, addr, target_out);
+            print_result(main_return_type, addr, target_out);
             fflush(target_out);
         }
         if (prof != nullptr) {
@@ -426,22 +376,20 @@ bool llvmgen_jit_run_ex(arena_t *arena, llvmgen_result_t *res, FILE *out,
             fn();
             fflush(stdout);
         } else {
-            print_result(res->main_return_type, addr, target_out);
+            print_result(main_return_type, addr, target_out);
             fflush(target_out);
         }
         mute_stdout_end(saved_first);
 
         int saved = mute_stdout_begin();
 
-        /* Capture clean single-run runtime stats, then disable counters for timing. */
         xo_rt_stats_reset(true);
-        call_entry_discard(res->main_return_type, main_uses_wrapper, bench_addr);
+        call_entry_discard(main_return_type, main_uses_wrapper, bench_addr);
         xo_rt_stats_t rt_stats = xo_rt_stats_get();
         xo_rt_stats_reset(false);
 
-        /* Quick probe to choose batch size so timer overhead stays negligible. */
         uint64_t probe0 = xo_now_ns();
-        call_entry_discard(res->main_return_type, main_uses_wrapper, bench_addr);
+        call_entry_discard(main_return_type, main_uses_wrapper, bench_addr);
         uint64_t probe_ns = xo_now_ns() - probe0;
 
         uint64_t batch = 1;
@@ -452,9 +400,7 @@ bool llvmgen_jit_run_ex(arena_t *arena, llvmgen_result_t *res, FILE *out,
                 batch = 1;
                 samples = req;
             } else {
-                batch = 1;
                 uint64_t max_samples = 10000;
-                /* Prefer an exact divisor of req if batching is needed. */
                 while (batch < 16384 && req / batch > max_samples) {
                     batch *= 2;
                 }
@@ -482,7 +428,7 @@ bool llvmgen_jit_run_ex(arena_t *arena, llvmgen_result_t *res, FILE *out,
             warmup = (probe_ns > 5000000ULL) ? 1 : (probe_ns > 500000ULL ? 3 : 10);
         }
         for (uint64_t w = 0; w < warmup; w++) {
-            call_entry_discard(res->main_return_type, main_uses_wrapper, bench_addr);
+            call_entry_discard(main_return_type, main_uses_wrapper, bench_addr);
         }
 
         uint64_t *durs = arena_alloc(arena, (size_t)samples * sizeof *durs);
@@ -498,7 +444,7 @@ bool llvmgen_jit_run_ex(arena_t *arena, llvmgen_result_t *res, FILE *out,
         for (uint64_t s = 0; s < samples; s++) {
             uint64_t s0 = xo_now_ns();
             for (uint64_t b = 0; b < batch; b++) {
-                call_entry_discard(res->main_return_type, main_uses_wrapper, bench_addr);
+                call_entry_discard(main_return_type, main_uses_wrapper, bench_addr);
             }
             uint64_t dt = xo_now_ns() - s0;
             total_ns += dt;
@@ -535,5 +481,103 @@ bool llvmgen_jit_run_ex(arena_t *arena, llvmgen_result_t *res, FILE *out,
         return false;
     }
     return true;
+}
+
+bool llvmgen_jit_run_object(arena_t *arena, const uint8_t *obj_bytes, size_t obj_size,
+                            type_id_t main_return_type, bool main_uses_wrapper, FILE *out,
+                            const llvmgen_run_opts_t *opts, llvmgen_bench_t *bench_out,
+                            const char **err_out) {
+    if (obj_bytes == nullptr || obj_size == 0) {
+        if (err_out != nullptr) *err_out = "empty cached object buffer";
+        return false;
+    }
+    xo_profile_t *prof = opts != nullptr ? opts->prof : nullptr;
+    uint64_t t_jit0 = prof != nullptr ? xo_now_ns() : 0;
+
+    LLVMOrcLLJITRef jit = nullptr;
+    LLVMOrcJITDylibRef jd = nullptr;
+    if (!create_jit_with_rt(arena, &jit, &jd, err_out)) {
+        return false;
+    }
+    LLVMMemoryBufferRef mb =
+        LLVMCreateMemoryBufferWithMemoryRangeCopy((const char *)obj_bytes, obj_size, "xo.cached");
+    LLVMErrorRef err = LLVMOrcLLJITAddObjectFile(jit, jd, mb);
+    if (err != nullptr) {
+        if (err_out != nullptr) {
+            *err_out = lg_take_llvm_error(arena, err, "failed to load cached object into ORC LLJIT");
+        } else {
+            LLVMConsumeError(err);
+        }
+        LLVMErrorRef disp_err = LLVMOrcDisposeLLJIT(jit);
+        if (disp_err != nullptr) LLVMConsumeError(disp_err);
+        return false;
+    }
+    return run_jit_loaded(arena, jit, main_return_type, main_uses_wrapper, t_jit0, out,
+                          opts, bench_out, err_out);
+}
+
+bool llvmgen_jit_run_ex(arena_t *arena, llvmgen_result_t *res, FILE *out,
+                        const llvmgen_run_opts_t *opts, llvmgen_bench_t *bench_out,
+                        const char **err_out) {
+    if (res == nullptr || !res->ok || res->mod == nullptr || res->ctx == nullptr) {
+        if (err_out != nullptr) *err_out = "no verified LLVM module to run";
+        llvmgen_dispose(res);
+        return false;
+    }
+    bool do_bench = opts != nullptr && opts->bench;
+    xo_profile_t *prof = opts != nullptr ? opts->prof : nullptr;
+
+    bool main_uses_wrapper = res->main_shape_id != UINT32_MAX ||
+                             res->main_return_type == TYPE_STR || res->main_is_list;
+    if (main_uses_wrapper) {
+        if (!lg_emit_main_value_printer(arena, res, "xo.main_print", false, true)) {
+            if (err_out != nullptr) *err_out = res->error;
+            llvmgen_dispose(res);
+            return false;
+        }
+        if (do_bench && !lg_emit_main_value_printer(arena, res, "xo.main_bench", false, false)) {
+            if (err_out != nullptr) *err_out = res->error;
+            llvmgen_dispose(res);
+            return false;
+        }
+    }
+
+    uint64_t t0 = prof != nullptr ? xo_now_ns() : 0;
+    if (!llvmgen_optimize(arena, res)) {
+        if (err_out != nullptr) *err_out = res->error;
+        llvmgen_dispose(res);
+        return false;
+    }
+    if (prof != nullptr) {
+        prof->llvm_opt_ns = xo_now_ns() - t0;
+    }
+
+    uint64_t t_jit0 = prof != nullptr ? xo_now_ns() : 0;
+    LLVMOrcLLJITRef jit = nullptr;
+    LLVMOrcJITDylibRef jd = nullptr;
+    if (!create_jit_with_rt(arena, &jit, &jd, err_out)) {
+        llvmgen_dispose(res);
+        return false;
+    }
+
+    LLVMOrcThreadSafeContextRef ts_ctx = LLVMOrcCreateNewThreadSafeContextFromLLVMContext(res->ctx);
+    res->ctx = nullptr;
+    LLVMOrcThreadSafeModuleRef ts_mod = LLVMOrcCreateNewThreadSafeModule(res->mod, ts_ctx);
+    res->mod = nullptr;
+    LLVMOrcDisposeThreadSafeContext(ts_ctx);
+
+    LLVMErrorRef err = LLVMOrcLLJITAddLLVMIRModule(jit, jd, ts_mod);
+    if (err != nullptr) {
+        if (err_out != nullptr) {
+            *err_out = lg_take_llvm_error(arena, err, "failed to add module to ORC LLJIT");
+        } else {
+            LLVMConsumeError(err);
+        }
+        LLVMErrorRef disp_err = LLVMOrcDisposeLLJIT(jit);
+        if (disp_err != nullptr) LLVMConsumeError(disp_err);
+        return false;
+    }
+    return run_jit_loaded(arena, jit, res->main_return_type, main_uses_wrapper, t_jit0, out,
+                          opts, bench_out, err_out);
 }
 

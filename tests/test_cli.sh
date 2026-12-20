@@ -8,7 +8,9 @@ failures=0
 
 tmp_out=$(mktemp)
 tmp_err=$(mktemp)
-trap 'rm -f "$tmp_out" "$tmp_err"' EXIT
+tmp_cache=$(mktemp -d)
+export XO_CACHE_DIR="$tmp_cache"
+trap 'rm -rf "$tmp_out" "$tmp_err" "$tmp_cache"' EXIT
 
 check_case() {
     name=$1
@@ -154,6 +156,135 @@ else
     failures=$((failures + 1))
 fi
 rm -f "$prof_bin"
+
+# Content-addressed BLAKE3 compile cache tests (isolated in $tmp_cache).
+cache_dir=$(mktemp -d)
+src_dir=$(mktemp -d)
+bin_a=$(mktemp)
+bin_b=$(mktemp)
+
+XO_CACHE_DIR="$cache_dir" "$BIN" cache clear >"$tmp_out" 2>"$tmp_err"
+check_case "cache_no_arg"       2 '' "xo cache: expected 'stats' or 'clear'" cache
+check_case "cache_bad_subcmd"   2 '' "xo cache: unknown subcommand 'nope'" cache nope
+
+# Cold miss -> warm hit across run, bench, and build.
+XO_CACHE_DIR="$cache_dir" check_case "cache_run_miss" 0 '^55$' '"cache_hit":false' run -p --json examples/fib.xo
+XO_CACHE_DIR="$cache_dir" check_case "cache_run_hit"  0 '^55$' '"cache_hit":true'  run -p --json examples/fib.xo
+XO_CACHE_DIR="$cache_dir" check_case "cache_run_text_hit" 0 '^55$' '^  cache[[:space:]]+hit ' run -p examples/fib.xo
+
+XO_CACHE_DIR="$cache_dir" check_case "cache_bench_miss" 0 '"cache_hit":false' '' bench -n 10 --json examples/fib.xo
+XO_CACHE_DIR="$cache_dir" check_case "cache_bench_hit"  0 '"cache_hit":true'  '' bench -n 10 --json examples/fib.xo
+
+XO_CACHE_DIR="$cache_dir" check_case "cache_build_miss" 0 '' '"cache_hit":false' build -p --json -o "$bin_a" examples/fib.xo
+XO_CACHE_DIR="$cache_dir" check_case "cache_build_hit"  0 '' '"cache_hit":true'  build -p --json -o "$bin_b" examples/fib.xo
+if [ -x "$bin_a" ] && [ -x "$bin_b" ] && [ "$("$bin_a")" = "55" ] && [ "$("$bin_b")" = "55" ]; then
+    printf '  ok   cache_build_bins_match\n'
+else
+    printf 'FAIL cache_build_bins_match\n' >&2
+    failures=$((failures + 1))
+fi
+
+# Renaming locals/params/functions, adding comments, and moving the file still hit.
+cat <<'EOF' >"$src_dir/a.xo"
+$ helper = (n) {
+    $ out = n + 1
+    ^ out
+}
+^ helper(41)
+EOF
+cat <<'EOF' >"$src_dir/moved_b.xo"
+; leading comment and different formatting
+$ rename_me = (val) {
+    $ result = val + 1   ; inline comment
+    ^ result
+}
+
+^ rename_me(41)
+EOF
+XO_CACHE_DIR="$cache_dir" check_case "cache_canon_seed" 0 '^42$' '"cache_hit":false' run -p --json "$src_dir/a.xo"
+XO_CACHE_DIR="$cache_dir" check_case "cache_canon_hit"  0 '^42$' '"cache_hit":true'  run -p --json "$src_dir/moved_b.xo"
+
+# Changing literal value, string literal, or shape field name must miss.
+cat <<'EOF' >"$src_dir/c_lit.xo"
+$ helper = (n) {
+    $ out = n + 2
+    ^ out
+}
+^ helper(41)
+EOF
+XO_CACHE_DIR="$cache_dir" check_case "cache_lit_miss" 0 '^43$' '"cache_hit":false' run -p --json "$src_dir/c_lit.xo"
+
+cat <<'EOF' >"$src_dir/s1.xo"
+^ "hello"
+EOF
+cat <<'EOF' >"$src_dir/s2.xo"
+^ "world"
+EOF
+XO_CACHE_DIR="$cache_dir" check_case "cache_str_seed" 0 '^hello$' '"cache_hit":false' run -p --json "$src_dir/s1.xo"
+XO_CACHE_DIR="$cache_dir" check_case "cache_str_miss" 0 '^world$' '"cache_hit":false' run -p --json "$src_dir/s2.xo"
+
+cat <<'EOF' >"$src_dir/sh1.xo"
+% pt {
+    ~ x = 1
+}
+^ pt{}
+EOF
+cat <<'EOF' >"$src_dir/sh2.xo"
+% pt {
+    ~ y = 1
+}
+^ pt{}
+EOF
+XO_CACHE_DIR="$cache_dir" check_case "cache_shape_seed" 0 '^pt\{ x: 1 \}$' '"cache_hit":false' run -p --json "$src_dir/sh1.xo"
+XO_CACHE_DIR="$cache_dir" check_case "cache_shape_miss" 0 '^pt\{ y: 1 \}$' '"cache_hit":false' run -p --json "$src_dir/sh2.xo"
+
+# --no-cache and XO_NO_CACHE=1 bypass the cache.
+XO_CACHE_DIR="$cache_dir" check_case "cache_flag_bypass" 0 '^42$' '"cache_hit":false' run -p --json --no-cache "$src_dir/moved_b.xo"
+XO_CACHE_DIR="$cache_dir" XO_NO_CACHE=1 check_case "cache_env_bypass" 0 '^42$' '"cache_hit":false' run -p --json "$src_dir/moved_b.xo"
+XO_CACHE_DIR="$cache_dir" "$BIN" run -p --no-cache "$src_dir/moved_b.xo" >"$tmp_out" 2>"$tmp_err"
+rc=$?
+if [ "$rc" -eq 0 ] && [ "$(cat "$tmp_out")" = "42" ] && ! grep -q '^  cache ' "$tmp_err"; then
+    printf '  ok   cache_flag_hides_line\n'
+else
+    printf 'FAIL cache_flag_hides_line: rc=%s out=%s err=%s\n' "$rc" "$(cat "$tmp_out")" "$(cat "$tmp_err")" >&2
+    failures=$((failures + 1))
+fi
+
+# Warm cache hits on complex programs (lists, regions, RC, shapes, strings).
+for ex in examples/sieve.xo examples/quicksort.xo examples/gradebook.xo; do
+    XO_CACHE_DIR="$cache_dir" "$BIN" run "$ex" >"$tmp_out" 2>"$tmp_err"
+    ex_out=$(cat "$tmp_out")
+    XO_CACHE_DIR="$cache_dir" "$BIN" run -p --json "$ex" >"$tmp_out" 2>"$tmp_err"
+    if [ "$(cat "$tmp_out")" = "$ex_out" ] && grep -q '"cache_hit":true' "$tmp_err"; then
+        printf '  ok   cache_hit_%s\n' "$(basename "$ex" .xo)"
+    else
+        printf 'FAIL cache_hit_%s: %s\n' "$(basename "$ex" .xo)" "$(cat "$tmp_err")" >&2
+        failures=$((failures + 1))
+    fi
+done
+
+# Corrupt .xoc degrades gracefully to a miss and recovers.
+XO_CACHE_DIR="$cache_dir" "$BIN" cache stats >"$tmp_out" 2>"$tmp_err"
+if grep -q 'entries  [1-9]' "$tmp_out"; then
+    printf '  ok   cache_stats_populated\n'
+else
+    printf 'FAIL cache_stats_populated: %s\n' "$(cat "$tmp_out")" >&2
+    failures=$((failures + 1))
+fi
+
+XO_CACHE_DIR="$cache_dir" "$BIN" cache clear >"$tmp_out" 2>"$tmp_err"
+XO_CACHE_DIR="$cache_dir" check_case "cache_corrupt_seed" 0 '^42$' '"cache_hit":false' run -p --json "$src_dir/a.xo"
+corrupt_file=$(find "$cache_dir" -name '*.xoc' | head -n 1)
+printf 'not-a-valid-xoc' >"$corrupt_file"
+XO_CACHE_DIR="$cache_dir" check_case "cache_corrupt_recovers" 0 '^42$' '"cache_hit":false' run -p --json "$src_dir/a.xo"
+XO_CACHE_DIR="$cache_dir" check_case "cache_corrupt_rewritten" 0 '^42$' '"cache_hit":true' run -p --json "$src_dir/a.xo"
+
+# Clear removes entries and stats drops to 0.
+XO_CACHE_DIR="$cache_dir" check_case "cache_clear" 0 '^removed [1-9][0-9]* cached entr' '' cache clear
+XO_CACHE_DIR="$cache_dir" check_case "cache_stats_empty" 0 'entries  0$' '' cache stats
+XO_NO_CACHE=1 check_case "cache_stats_disabled" 0 '^cache: disabled$' '' cache stats
+
+rm -rf "$cache_dir" "$src_dir" "$bin_a" "$bin_b"
 
 if [ "$failures" -ne 0 ]; then
     printf '%d CLI check(s) failed\n' "$failures" >&2

@@ -218,6 +218,33 @@ typedef struct llvmgen_bench_t {
 [[nodiscard]] bool llvmgen_emit_object_ex(arena_t *arena, llvmgen_result_t *res,
                                           const char *obj_path, xo_profile_t *prof);
 
+/* Returns the host target triple, CPU name, and feature string in `arena`. */
+bool llvmgen_host_info(arena_t *arena, const char **triple_out,
+                       const char **cpu_out, const char **features_out);
+
+/*
+ * Loads a precompiled PIC native object file (from the BLAKE3 compile cache)
+ * into ORC LLJIT and runs/profiles/benchmarks it identically to
+ * llvmgen_jit_run_ex().
+ */
+[[nodiscard]] bool llvmgen_jit_run_object(arena_t *arena, const uint8_t *obj_bytes,
+                                          size_t obj_size, type_id_t main_return_type,
+                                          bool main_uses_wrapper, FILE *out,
+                                          const llvmgen_run_opts_t *opts,
+                                          llvmgen_bench_t *bench_out, const char **err);
+
+/*
+ * Emits a verified, optimized (`default<O2>`) PIC native object into `arena`.
+ * When `for_jit` is true, emits `xo.main_print` (and `xo.main_bench` when
+ * `with_bench` is true) instead of C `main()`.
+ *
+ * Ownership of `res->mod` and `res->ctx` remains with the caller.
+ */
+[[nodiscard]] bool llvmgen_emit_object_bytes(arena_t *arena, llvmgen_result_t *res,
+                                             bool for_jit, bool with_bench,
+                                             const uint8_t **out_bytes, size_t *out_size,
+                                             bool *out_uses_wrapper, xo_profile_t *prof);
+
 /* Disposes `res->mod` and `res->ctx` if still owned, and nulls both fields. */
 void llvmgen_dispose(llvmgen_result_t *res);
 

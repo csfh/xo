@@ -21,22 +21,22 @@ node id), typed CFG IR (`xo ir`), and LLVM code generator/ORC LLJIT runner
 - **Single LLVM-C backend:** powers both `xo run` (in-process ORC LLJIT) and
   `xo build` (ahead-of-time object emission linked with `cc`/`lld`).
 - **Pipeline:**
-  - **Current:** `lex` → `parse` → `check` → `ir` → `region` → `verify` → `llvmgen`
+  - **Current:** `lex` → `parse` → `check` → `ir` → `region` → `verify` →
+    `cache` (BLAKE3 content-addressed `.xoc` object cache) → `llvmgen`
     straight to LLVM-C (typed non-SSA CFG with lexical scope markers, region
     inference/escape analysis, per-scope bump arenas, refcount fallback with
     explicit `retain`/`release`, lists, ranges, `for-in`, and interpolated
     strings connected through `ir_type_needs_heap()` and `ir_inst_allocates()`).
-  - **Later:** BLAKE3 content-addressed caching keyed by
-    `(content hash, argument types)` and Erlang-style live hot swap through a
-    function-pointer table.
+  - **Later:** Erlang-style live hot swap through a function-pointer table.
 
 ## Usage
 
 ```sh
-xo run [-p|--profile] [--json] <file>                        # compile and run a program via ORC LLJIT
-xo bench [-n <N>|--iters <N>] [--warmup <W>] [--json] <file> # benchmark a program via ORC LLJIT
+xo run [-p|--profile] [--json] [--no-cache] <file>                        # compile and run a program via ORC LLJIT
+xo bench [-n <N>|--iters <N>] [--warmup <W>] [--json] [--no-cache] <file> # benchmark a program via ORC LLJIT
 xo emit-ir <file>                                            # print verified LLVM IR for a program
-xo build [-o <out>] [-p|--profile] [--json] <file>           # compile a program to a native executable
+xo build [-o <out>] [-p|--profile] [--json] [--no-cache] <file> # compile a program to a native executable
+xo cache stats|clear                                         # inspect or empty the BLAKE3 object cache
 xo ir <file>                                                 # lower, verify, and dump typed xo IR
 xo lex <file>                                                # print tokens for a source file
 xo parse <file>                                              # print the syntax tree of a source file
@@ -51,8 +51,15 @@ runs one normal unmuted execution (muted under `--json`), warms up, and runs
 auto-calibrated (or `-n <N>`) batched iterations to report `min`, `median`,
 `mean`, `p95`, `max`, `runs/s`, compile total, and per-run allocation counters.
 `--json` emits single-line JSON (`stderr` for `-p`, `stdout` for `xo bench`).
-Use the release binary (`build/xo`, `-O2`) rather than the sanitized debug
-binary (`build/debug/xo`) for realistic timings.
+`xo run`, `xo bench`, and `xo build` cache compiled native PIC object files
+keyed by a canonical BLAKE3 hash of the verified `xo IR` (plus compiler/LLVM
+version, target triple, CPU, features, and mode). Renaming locals, parameters,
+or functions, reformatting, adding comments, or moving a file still hits the
+cache. Entries live under `$XO_CACHE_DIR` (default `$XDG_CACHE_HOME/xo` or
+`$HOME/.cache/xo`). Pass `--no-cache` or set `XO_NO_CACHE=1` to bypass the
+cache. `xo run -p` / `xo build -p` report `cache hit/miss`, and `--json`
+includes `"hash"` and `"cache_hit"`. Use the release binary (`build/xo`, `-O2`)
+rather than the sanitized debug binary (`build/debug/xo`) for realistic timings.
 
 `xo ir` runs `lex` -> `parse` -> `check` -> `ir_lower` -> `ir_infer_regions` ->
 `ir_verify` and
@@ -254,10 +261,11 @@ just run version   # build, then run build/xo with the given arguments
 ```
 src/main.c     command-line driver
 src/report.c   human-readable and JSON printers for profiling and `xo bench`
-src/base/      arena allocator, string slices, growable arrays, hash map, monotonic timer (`time.h`)
+src/base/      arena allocator, string slices, growable arrays, hash map, BLAKE3 (`blake3`), monotonic timer (`time.h`)
+src/cache/     content-addressed on-disk `.xoc` object cache (`cache`)
 src/syntax/    lexer, parser, and AST helpers
 src/types/     checker: `types`, `scope` (`scope_reach`, `scope_interp`, `scope_shapes`), `check` (`check_interp`, `check_shapes`, `check_print`)
-src/ir/        typed CFG (`ir`, `verify`, `print`), lowering (`lower`, `lower_const`, `lower_interp`, `lower_shapes`, `lower_ctrl`), region inference (`region`), borrowed params (`borrow`), and RC insertion (`rc`)
+src/ir/        typed CFG (`ir`, `verify`, `print`), canonical hashing (`hash`), lowering (`lower`, `lower_const`, `lower_interp`, `lower_shapes`, `lower_ctrl`), region inference (`region`), borrowed params (`borrow`), and RC insertion (`rc`)
 src/llvmgen/   LLVM-C lowering (`llvmgen`, `ops`, `print_fmt`, `inline_list`, `inline_rc`), ORC LLJIT/bench runner (`jit`), and AOT emission (`aot`)
 runtime/       standalone C23 runtime (`xo_print`, `xo_alloc`, `xo_list`, `xo_strbuf`, public `xo_rt.h`)
 tests/         unit tests, one program per file
