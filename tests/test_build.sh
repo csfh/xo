@@ -32,6 +32,11 @@ build_and_compare() {
     label=$1
     src=$2
     expected=$3
+    expected_exit_file="tests/run/${label}.exit"
+    expected_exit=0
+    if [ -f "$expected_exit_file" ]; then
+        expected_exit=$(cat "$expected_exit_file")
+    fi
     out_bin="$tmp_dir/${label}"
 
     "$BIN" build "$src" -o "$out_bin" >"$tmp_out" 2>"$tmp_err"
@@ -44,8 +49,8 @@ build_and_compare() {
     "$out_bin" >"$tmp_out" 2>"$tmp_err"
     rc=$?
     ok=1
-    if [ "$rc" -ne 0 ]; then
-        printf 'FAIL build/%s: binary exited %s\n' "$label" "$rc" >&2
+    if [ "$rc" -ne "$expected_exit" ]; then
+        printf 'FAIL build/%s: binary exited %s (expected %s)\n' "$label" "$rc" "$expected_exit" >&2
         ok=0
     fi
     if [ -s "$tmp_err" ]; then
@@ -59,8 +64,8 @@ build_and_compare() {
 
     "$BIN" run "$src" >"$tmp_run" 2>"$tmp_err"
     run_rc=$?
-    if [ "$run_rc" -ne 0 ] || ! diff -u "$tmp_run" "$tmp_out" >&2; then
-        printf 'FAIL build/%s: stdout mismatch vs xo run (exit %s)\n' "$label" "$run_rc" >&2
+    if [ "$run_rc" -ne "$expected_exit" ] || ! diff -u "$tmp_run" "$tmp_out" >&2; then
+        printf 'FAIL build/%s: mismatch vs xo run (run_rc=%s expected=%s)\n' "$label" "$run_rc" "$expected_exit" >&2
         ok=0
     fi
 
@@ -188,6 +193,55 @@ for case in \
         pass "build/$label"
     else
         fail "build/$label: run_rc=$run_rc build_rc=$build_rc bin_rc=$bin_rc"
+    fi
+done
+
+# Top-level `^` never auto-prints; it infers the process exit code:
+# unit -> 0, int -> value (low 8 bits), anything else -> 1 (with RC release).
+for case in \
+    "exit_implicit_unit|0||\$ x = 1" \
+    "exit_bare_return|0||^" \
+    "exit_int_0|0||^ 0" \
+    "exit_int_42|42||^ 42" \
+    "exit_ui8_255|255||^ <ui8> 255" \
+    "exit_i8_neg1|255||^ <i8> -1" \
+    "exit_i64_wrap|44||^ <i64> 300" \
+    "exit_bool_true|1||^ |" \
+    "exit_bool_false|1||^ _" \
+    "exit_float|1||^ 1.5" \
+    "exit_str_lit|1||^ 'oops'" \
+    "exit_str_rc|1||\$ n = 42
+^ \"interp {n}\"" \
+    "exit_list_rc|1||^ [1, 2, 3]" \
+    "exit_shape|1||% pt {
+  ~ x = 1
+}
+^ pt{}" \
+    "exit_print_and_7|7|hi|print('hi')
+^ 7"; do
+    label=${case%%|*}
+    rest=${case#*|}
+    want_rc=${rest%%|*}
+    rest=${rest#*|}
+    want_out=${rest%%|*}
+    src=${rest#*|}
+    ex_xo="$tmp_dir/${label}.xo"
+    ex_bin="$tmp_dir/${label}"
+    printf '%s\n' "$src" >"$ex_xo"
+    "$BIN" run "$ex_xo" >"$tmp_run" 2>"$tmp_err"
+    run_rc=$?
+    "$BIN" build "$ex_xo" -o "$ex_bin" >"$tmp_out" 2>"$tmp_err"
+    build_rc=$?
+    bin_rc=999
+    if [ "$build_rc" -eq 0 ] && [ -x "$ex_bin" ]; then
+        "$ex_bin" >"$tmp_out" 2>"$tmp_err"
+        bin_rc=$?
+    fi
+    if [ "$run_rc" -eq "$want_rc" ] && [ "$build_rc" -eq 0 ] && [ "$bin_rc" -eq "$want_rc" ] &&
+        [ "$(cat "$tmp_run")" = "$want_out" ] && [ "$(cat "$tmp_out")" = "$want_out" ]; then
+        pass "build/$label"
+    else
+        fail "build/$label: want_rc=$want_rc run_rc=$run_rc bin_rc=$bin_rc build_rc=$build_rc run_out=$(cat "$tmp_run") bin_out=$(cat "$tmp_out")"
     fi
 done
 

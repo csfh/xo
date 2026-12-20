@@ -13,7 +13,7 @@
 #include <unistd.h>
 
 static constexpr uint32_t XOC_MAGIC = 0x31434F58u; /* "XOC1" LE */
-static constexpr uint32_t XOC_VERSION = 1u;
+static constexpr uint32_t XOC_VERSION = 2u;
 
 typedef struct xoc_header_t {
     uint32_t magic;

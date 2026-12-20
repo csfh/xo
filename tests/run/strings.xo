@@ -23,6 +23,8 @@ print(esc)
 print(empty)
 print(utf8)
 ? eq1 && eq2 && ne1 && ne2 && ne3 && eq_empty {
-  ^ 1
+  print(1)
 }
-^ 0
+: {
+  print(0)
+}

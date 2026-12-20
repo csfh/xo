@@ -1,2 +1,2 @@
 ; False bool prints as _.
-^ _
+print(_)

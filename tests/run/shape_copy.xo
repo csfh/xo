@@ -15,4 +15,4 @@ $ bump = (v) {
 ~ copy.x = 99
 $ moved = bump(orig)
 
-^ orig.x * 10000 + orig.y * 1000 + moved.x * 10 + moved.y
+print(orig.x * 10000 + orig.y * 1000 + moved.x * 10 + moved.y)

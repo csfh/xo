@@ -150,13 +150,10 @@ typedef struct llvmgen_result_t {
 [[nodiscard]] bool llvmgen_print_ir(const llvmgen_result_t *res, FILE *out);
 
 /*
- * Optimizes `res->mod`, compiles it with ORC LLJIT, looks up `xo.0`, calls
- * it, and prints the script result to `out` followed by a newline:
- *   - signed ints as decimal
- *   - unsigned ints as decimal
- *   - floats with enough digits to round-trip (FLT_DECIMAL_DIG / DBL_DECIMAL_DIG)
- *   - bool as `|` (true) or `_` (false)
- *   - unit (and function values) print nothing
+ * Runs `<main>` (`xo.0`) without auto-printing and infers the process exit code:
+ *   - unit (no `^` or bare `^`) -> 0
+ *   - signed/unsigned integers  -> value (low 8 bits for POSIX exit status)
+ *   - any other type            -> 1 (RC-owned values are still released)
  *
  * Ownership of `res->mod` and `res->ctx` is always consumed by this call
  * (whether it succeeds or fails), and both fields are set to NULL.
@@ -173,6 +170,7 @@ typedef struct llvmgen_run_opts_t {
     uint64_t bench_warmup;  /* 0 = auto warmup */
     xo_profile_t *prof;     /* optional timing output */
     xo_rt_stats_t *rt_out;  /* optional single-run runtime allocation stats */
+    int *exit_code_out;     /* optional inferred exit code from `<main>` */
 } llvmgen_run_opts_t;
 
 /* Summary statistics populated by llvmgen_jit_run_ex() when opts->bench is true. */
@@ -202,10 +200,11 @@ typedef struct llvmgen_bench_t {
 
 /*
  * Configures the host target machine (PIC), sets the module triple and data
- * layout, appends a C `main(void) -> i32` wrapper that calls `xo.0` and prints
- * its result via the `xo_print_*` runtime helpers (nothing for unit or
- * function values), verifies the module, optimizes it with AOT passes
- * ("default<O2>"), and emits a native object file at `obj_path`.
+ * layout, appends a C `main(void) -> i32` wrapper that calls `xo.0` without
+ * auto-printing and returns the inferred exit code (0 for unit, integer value
+ * for ints, 1 for any other type while still releasing RC return values),
+ * verifies the module, optimizes it with AOT passes ("default<O2>"), and emits
+ * a native object file at `obj_path`.
  *
  * Ownership of `res->mod` and `res->ctx` remains with the caller (call
  * llvmgen_dispose()). Returns true on success. On failure sets `res->error`

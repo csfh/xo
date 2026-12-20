@@ -85,7 +85,7 @@ static bool prepare_target_and_opt(arena_t *arena, llvmgen_result_t *res,
     }
     if (for_jit) {
         if (uses_wrapper) {
-            if (!lg_emit_main_value_printer(arena, res, "xo.main_print", false, true)) {
+            if (!lg_emit_main_value_printer(arena, res, "xo.main_print", false, false)) {
                 LLVMDisposeTargetMachine(tm);
                 return false;
             }
@@ -177,7 +177,7 @@ bool llvmgen_emit_object_bytes(arena_t *arena, llvmgen_result_t *res,
 static bool emit_c_main(arena_t *arena, llvmgen_result_t *res) {
     if (res->main_shape_id != UINT32_MAX || res->main_return_type == TYPE_STR ||
         res->main_is_list) {
-        return lg_emit_main_value_printer(arena, res, "main", true, true);
+        return lg_emit_main_value_printer(arena, res, "main", true, false);
     }
     LLVMValueRef xo_main = LLVMGetNamedFunction(res->mod, "xo.0");
     if (xo_main == nullptr) {
@@ -201,40 +201,33 @@ static bool emit_c_main(arena_t *arena, llvmgen_result_t *res) {
     LLVMValueRef val = LLVMBuildCall2(builder, xo_main_ty, xo_main, nullptr, 0,
                                       is_unit ? "" : "res");
 
-    const char *printer_name = nullptr;
-    LLVMTypeRef printer_arg_ty = nullptr;
-    if (type_is_signed_int(ty)) {
-        printer_name = "xo_print_i64";
-        printer_arg_ty = LLVMInt64TypeInContext(ctx);
-        if (lg_type_bits(ty) < 64) {
-            val = LLVMBuildSExt(builder, val, printer_arg_ty, "sext");
+    LLVMValueRef ret_code = nullptr;
+    if (is_unit) {
+        ret_code = LLVMConstInt(i32_ty, 0, 0);
+    } else if (type_is_signed_int(ty)) {
+        unsigned bits = lg_type_bits(ty);
+        if (bits < 32) {
+            ret_code = LLVMBuildSExt(builder, val, i32_ty, "sext");
+        } else if (bits > 32) {
+            ret_code = LLVMBuildTrunc(builder, val, i32_ty, "trunc");
+        } else {
+            ret_code = val;
         }
     } else if (type_is_unsigned_int(ty)) {
-        printer_name = "xo_print_ui64";
-        printer_arg_ty = LLVMInt64TypeInContext(ctx);
-        if (lg_type_bits(ty) < 64) {
-            val = LLVMBuildZExt(builder, val, printer_arg_ty, "zext");
+        unsigned bits = lg_type_bits(ty);
+        if (bits < 32) {
+            ret_code = LLVMBuildZExt(builder, val, i32_ty, "zext");
+        } else if (bits > 32) {
+            ret_code = LLVMBuildTrunc(builder, val, i32_ty, "trunc");
+        } else {
+            ret_code = val;
         }
-    } else if (ty == TYPE_BOOL) {
-        printer_name = "xo_print_bool";
-        printer_arg_ty = LLVMInt8TypeInContext(ctx);
-        val = LLVMBuildZExt(builder, val, printer_arg_ty, "zext");
-    } else if (ty == TYPE_F32) {
-        printer_name = "xo_print_f32";
-        printer_arg_ty = LLVMFloatTypeInContext(ctx);
-    } else if (ty == TYPE_F64) {
-        printer_name = "xo_print_f64";
-        printer_arg_ty = LLVMDoubleTypeInContext(ctx);
+    } else {
+        /* Anything other than unit or an integer yields exit code 1. */
+        ret_code = LLVMConstInt(i32_ty, 1, 0);
     }
 
-    if (printer_name != nullptr) {
-        LLVMTypeRef params[1] = {printer_arg_ty};
-        LLVMTypeRef fn_ty = nullptr;
-        LLVMValueRef printer = lg_get_rt_helper(res->mod, ctx, printer_name, params, 1, &fn_ty);
-        LLVMBuildCall2(builder, fn_ty, printer, &val, 1, "");
-    }
-
-    LLVMBuildRet(builder, LLVMConstInt(i32_ty, 0, 0));
+    LLVMBuildRet(builder, ret_code);
     LLVMDisposeBuilder(builder);
     return true;
 }

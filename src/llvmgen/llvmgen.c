@@ -1352,7 +1352,9 @@ bool lg_emit_main_value_printer(arena_t *arena, llvmgen_result_t *res, const cha
                        res->shape_field_types, res->main_return_type, val, false);
     }
     if (returns_i32) {
-        LLVMBuildRet(builder, LLVMConstInt(ret_ty, 0, 0));
+        /* Non-unit, non-integer top-level return values yield exit code 1. */
+        int code = res->main_return_type == TYPE_UNIT ? 0 : 1;
+        LLVMBuildRet(builder, LLVMConstInt(ret_ty, (uint64_t)code, 0));
     } else {
         LLVMBuildRetVoid(builder);
     }

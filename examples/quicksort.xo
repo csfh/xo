@@ -43,4 +43,3 @@ print("before: {data}")
 qsort(data, 0, data.len - 1)
 print("after:  {data}")
 print("sorted: {is_sorted(data)}")
-^ data

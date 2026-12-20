@@ -4,7 +4,7 @@
 # Each tests/run/<name>.xo is executed with `xo run` using the debug binary.
 # Stdout must match tests/run/<name>.stdout. When tests/run/<name>.stderr
 # exists, stderr must match it and the exit status must be 1. Otherwise stderr
-# must be empty and the exit status must be 0.
+# must be empty and the exit status must match tests/run/<name>.exit (default 0).
 #
 # Each tests/emit/<name>.xo is compiled with `xo emit-ir`. Stdout must match
 # tests/emit/<name>.ll, stderr must be empty, and exit status must be 0.
@@ -36,6 +36,11 @@ for src in tests/run/*.xo; do
     name=$(basename "$src" .xo)
     expected="tests/run/${name}.stdout"
     expected_err="tests/run/${name}.stderr"
+    expected_exit_file="tests/run/${name}.exit"
+    expected_exit=0
+    if [ -f "$expected_exit_file" ]; then
+        expected_exit=$(cat "$expected_exit_file")
+    fi
     ok=1
 
     if [ ! -f "$expected" ]; then
@@ -67,8 +72,8 @@ for src in tests/run/*.xo; do
             cat "$tmp_err" >&2
             ok=0
         fi
-        if [ "$rc" -ne 0 ]; then
-            printf 'FAIL run/%s: expected exit 0, got %s\n' "$name" "$rc" >&2
+        if [ "$rc" -ne "$expected_exit" ]; then
+            printf 'FAIL run/%s: expected exit %s, got %s\n' "$name" "$expected_exit" "$rc" >&2
             ok=0
         fi
     fi

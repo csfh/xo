@@ -6,6 +6,8 @@ $ dbl = - -5
 $ flt = -1.5
 
 ? min === min_hex && min8 == -128 && dbl == 5 && flt == -1.5 {
-  ^ min
+  print(min)
 }
-^ 0
+: {
+  print(0)
+}

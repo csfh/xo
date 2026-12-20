@@ -92,4 +92,4 @@ print(u64_cnt)
   }
   ~ len_acc = len_acc + 1
 }
-^ len_acc
+print(len_acc)

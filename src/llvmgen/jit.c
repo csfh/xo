@@ -24,72 +24,65 @@ bool llvmgen_optimize(arena_t *arena, llvmgen_result_t *res) {
 }
 
 
-static void print_result(type_id_t ty, LLVMOrcExecutorAddress addr, FILE *out) {
+/* Calls `<main>` without printing and infers its POSIX exit code (0..255). */
+static int run_exit_code(type_id_t ty, LLVMOrcExecutorAddress addr) {
     switch (ty) {
     case TYPE_UNIT: {
         void (*fn)(void) = (void (*)(void))(uintptr_t)addr;
         fn();
-        break;
-    }
-    case TYPE_BOOL: {
-        uint8_t (*fn)(void) = (uint8_t (*)(void))(uintptr_t)addr;
-        xo_fprint_bool(out, fn());
-        break;
+        return 0;
     }
     case TYPE_I8: {
         int8_t (*fn)(void) = (int8_t (*)(void))(uintptr_t)addr;
-        xo_fprint_i64(out, fn());
-        break;
+        return (int)((uint64_t)(int64_t)fn() & 0xFFu);
     }
     case TYPE_I16: {
         int16_t (*fn)(void) = (int16_t (*)(void))(uintptr_t)addr;
-        xo_fprint_i64(out, fn());
-        break;
+        return (int)((uint64_t)(int64_t)fn() & 0xFFu);
     }
     case TYPE_I32: {
         int32_t (*fn)(void) = (int32_t (*)(void))(uintptr_t)addr;
-        xo_fprint_i64(out, fn());
-        break;
+        return (int)((uint64_t)(int64_t)fn() & 0xFFu);
     }
     case TYPE_I64: {
         int64_t (*fn)(void) = (int64_t (*)(void))(uintptr_t)addr;
-        xo_fprint_i64(out, fn());
-        break;
+        return (int)((uint64_t)fn() & 0xFFu);
     }
     case TYPE_UI8: {
         uint8_t (*fn)(void) = (uint8_t (*)(void))(uintptr_t)addr;
-        xo_fprint_ui64(out, fn());
-        break;
+        return (int)(fn() & 0xFFu);
     }
     case TYPE_UI16: {
         uint16_t (*fn)(void) = (uint16_t (*)(void))(uintptr_t)addr;
-        xo_fprint_ui64(out, fn());
-        break;
+        return (int)(fn() & 0xFFu);
     }
     case TYPE_UI32: {
         uint32_t (*fn)(void) = (uint32_t (*)(void))(uintptr_t)addr;
-        xo_fprint_ui64(out, fn());
-        break;
+        return (int)(fn() & 0xFFu);
     }
     case TYPE_UI64: {
         uint64_t (*fn)(void) = (uint64_t (*)(void))(uintptr_t)addr;
-        xo_fprint_ui64(out, fn());
-        break;
+        return (int)(fn() & 0xFFu);
+    }
+    case TYPE_BOOL: {
+        uint8_t (*fn)(void) = (uint8_t (*)(void))(uintptr_t)addr;
+        (void)fn();
+        return 1;
     }
     case TYPE_F32: {
         float (*fn)(void) = (float (*)(void))(uintptr_t)addr;
-        xo_fprint_f32(out, fn());
-        break;
+        (void)fn();
+        return 1;
     }
     case TYPE_F64: {
         double (*fn)(void) = (double (*)(void))(uintptr_t)addr;
-        xo_fprint_f64(out, fn());
-        break;
+        (void)fn();
+        return 1;
     }
     default: {
         void *(*fn)(void) = (void *(*)(void))(uintptr_t)addr;
         (void)fn();
-        break;
+        return 1;
     }
     }
 }
@@ -351,13 +344,18 @@ static bool run_jit_loaded(arena_t *arena, LLVMOrcLLJITRef jit, type_id_t main_r
             xo_rt_stats_reset(true);
         }
         uint64_t t_exec0 = prof != nullptr ? xo_now_ns() : 0;
+        int exit_code = 0;
         if (main_uses_wrapper) {
             void (*fn)(void) = (void (*)(void))(uintptr_t)addr;
             fn();
             fflush(stdout);
+            exit_code = main_return_type == TYPE_UNIT ? 0 : 1;
         } else {
-            print_result(main_return_type, addr, target_out);
+            exit_code = run_exit_code(main_return_type, addr);
             fflush(target_out);
+        }
+        if (opts != nullptr && opts->exit_code_out != nullptr) {
+            *opts->exit_code_out = exit_code;
         }
         if (prof != nullptr) {
             prof->exec_ns = xo_now_ns() - t_exec0;
@@ -376,7 +374,7 @@ static bool run_jit_loaded(arena_t *arena, LLVMOrcLLJITRef jit, type_id_t main_r
             fn();
             fflush(stdout);
         } else {
-            print_result(main_return_type, addr, target_out);
+            (void)run_exit_code(main_return_type, addr);
             fflush(target_out);
         }
         mute_stdout_end(saved_first);
@@ -530,7 +528,7 @@ bool llvmgen_jit_run_ex(arena_t *arena, llvmgen_result_t *res, FILE *out,
     bool main_uses_wrapper = res->main_shape_id != UINT32_MAX ||
                              res->main_return_type == TYPE_STR || res->main_is_list;
     if (main_uses_wrapper) {
-        if (!lg_emit_main_value_printer(arena, res, "xo.main_print", false, true)) {
+        if (!lg_emit_main_value_printer(arena, res, "xo.main_print", false, false)) {
             if (err_out != nullptr) *err_out = res->error;
             llvmgen_dispose(res);
             return false;

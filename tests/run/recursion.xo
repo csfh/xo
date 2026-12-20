@@ -20,6 +20,8 @@ $ fact = (n) {
 }
 
 ? even(10) && odd(9) && !even(7) && fact(6) == 720 {
-  ^ 1
+  print(1)
 }
-^ 0
+: {
+  print(0)
+}

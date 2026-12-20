@@ -20,6 +20,8 @@ $ add_base = (x) {
 }
 
 ? FLAG {
-  ^ add_base(FACT(5))
+  print(add_base(FACT(5)))
 }
-^ 0
+: {
+  print(0)
+}

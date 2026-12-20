@@ -890,10 +890,12 @@ static int cmd_llvm(const char *command, bool run, int argc, char **argv) {
             return 1;
         }
         xo_rt_stats_t rt_stats = {0};
+        int exit_code = 0;
         llvmgen_run_opts_t opts = {
             .profile = profile,
             .prof = profile ? &prof : nullptr,
             .rt_out = profile ? &rt_stats : nullptr,
+            .exit_code_out = &exit_code,
         };
         const char *err = nullptr;
         if (use_cache && xo_cache_dir(arena) != nullptr) {
@@ -905,11 +907,14 @@ static int cmd_llvm(const char *command, bool run, int argc, char **argv) {
             }
             if (!llvmgen_jit_run_object(arena, entry.obj_bytes, entry.obj_size,
                                         entry.main_return_type, entry.main_uses_wrapper,
-                                        stdout, profile ? &opts : nullptr, nullptr, &err)) {
+                                        stdout, &opts, nullptr, &err)) {
                 fprintf(stderr, "xo %s: %s\n", command, err != nullptr ? err : "LLVM JIT error");
                 status = 1;
-            } else if (profile) {
-                print_profile_report(stderr, src_path, &prof, &rt_stats, false, json);
+            } else {
+                if (profile) {
+                    print_profile_report(stderr, src_path, &prof, &rt_stats, false, json);
+                }
+                status = exit_code;
             }
         } else {
             uint64_t t_emit0 = profile ? xo_now_ns() : 0;
@@ -921,11 +926,14 @@ static int cmd_llvm(const char *command, bool run, int argc, char **argv) {
                 return 1;
             }
             if (profile) prof.llvm_emit_ns = xo_now_ns() - t_emit0;
-            if (!llvmgen_jit_run_ex(arena, &gen, stdout, profile ? &opts : nullptr, nullptr, &err)) {
+            if (!llvmgen_jit_run_ex(arena, &gen, stdout, &opts, nullptr, &err)) {
                 fprintf(stderr, "xo %s: %s\n", command, err != nullptr ? err : "LLVM JIT error");
                 status = 1;
-            } else if (profile) {
-                print_profile_report(stderr, src_path, &prof, &rt_stats, false, json);
+            } else {
+                if (profile) {
+                    print_profile_report(stderr, src_path, &prof, &rt_stats, false, json);
+                }
+                status = exit_code;
             }
         }
     } else {

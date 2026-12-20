@@ -1,0 +1,28 @@
+; Top-down memoized Fibonacci using a list passed by reference.
+; Functions in xo are closed, so the memo table is passed explicitly.
+$ fib_memo_rec = (n, memo) {
+  ? n < 2 {
+    ^ n
+  }
+  $ cached = memo[n]
+  ? cached >= 0 {
+    ^ cached
+  }
+  $ val = fib_memo_rec(n - 1, memo) + fib_memo_rec(n - 2, memo)
+  ~ memo[n] = val
+  ^ val
+}
+
+$ fib_memo = (n) {
+  ? n < 2 {
+    ^ n
+  }
+  ~ memo = [0]
+  ~ memo = []
+  * i: 0..n {
+    ~ memo[] = -1
+  }
+  ^ fib_memo_rec(n, memo)
+}
+
+print(fib_memo(50))

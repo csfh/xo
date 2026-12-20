@@ -13,4 +13,4 @@
 }
 
 $ c = counter{ n: 10 }
-^ c.sum_down()
+print(c.sum_down())

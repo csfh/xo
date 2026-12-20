@@ -10,4 +10,4 @@ $ countdown = (n) {
 
 ~ x = 10
 ~ x = x + countdown(5)
-^ x
+print(x)

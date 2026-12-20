@@ -68,4 +68,4 @@ $ make_box = (n) {
 ~ bx = make_box(2)
 ~ bx = make_box(3)
 print(bx)
-^ bx.vals.len
+print(bx.vals.len)

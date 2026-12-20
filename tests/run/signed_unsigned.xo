@@ -14,6 +14,8 @@ $ ucmp = (<ui8> 255) > 1
   sar == -64 && slr == 64 &&
   wrap == 1 && uwrap == 1 &&
   scmp && ucmp {
-  ^ 1
+  print(1)
 }
-^ 0
+: {
+  print(0)
+}

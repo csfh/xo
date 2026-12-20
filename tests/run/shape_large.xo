@@ -13,4 +13,4 @@ $ make_big = (n) {
   ^ s
 }
 
-^ make_big(1)
+print(make_big(1))

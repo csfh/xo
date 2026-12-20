@@ -38,4 +38,4 @@
   }
 }
 
-^ sum * 100 + j * 10 + total
+print(sum * 100 + j * 10 + total)

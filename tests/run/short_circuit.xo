@@ -7,4 +7,4 @@ $ a = _ && trap_fn()
 $ b = | || trap_fn()
 $ c = (1 == 2) && trap_fn()
 $ d = (2 == 2) || trap_fn()
-^ !a && b && !c && d
+print(!a && b && !c && d)

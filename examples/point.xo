@@ -16,4 +16,4 @@
 }
 
 $ origin = point{}
-^ origin.moved(3, 4).doubled()
+print(origin.moved(3, 4).doubled())

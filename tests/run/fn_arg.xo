@@ -5,4 +5,4 @@ $ apply = (f, x) {
 $ id = (n) {
   ^ n
 }
-^ apply(id, 41)
+print(apply(id, 41))

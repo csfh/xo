@@ -15,4 +15,4 @@ print(p)
 ~ p.name = "grace"
 ~ p.info.tag = "updated"
 print(p.name)
-^ p
+print(p)

@@ -1,2 +1,2 @@
 ; f32 <main> return formatted with FLT_DECIMAL_DIG round-trip precision.
-^ <f32> 1.5
+print(<f32> 1.5)

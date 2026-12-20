@@ -1,2 +1,2 @@
 ; <main> returning a str prints raw bytes followed by a newline (no quotes).
-^ "raw \"output\" ok"
+print("raw \"output\" ok")

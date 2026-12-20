@@ -35,4 +35,4 @@ $ flt_val = (x) {
   }
 }
 
-^ kind(-1) + kind(1) + kind(9) + bool_val(|) + bool_val(_) + flt_val(1.5) + flt_val(2.0)
+print(kind(-1) + kind(1) + kind(9) + bool_val(|) + bool_val(_) + flt_val(1.5) + flt_val(2.0))

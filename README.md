@@ -71,18 +71,15 @@ blocks with `scope.enter` / `scope.exit` and optional `region.enter` /
 format is documented in `src/ir/ir.h`).
 
 `xo run` runs the full pipeline (`lex` -> `parse` -> `check` -> `ir` -> `region` -> `verify` -> `llvmgen`
--> `LLVMVerifyModule` -> `default<O2>` -> ORC LLJIT) and
-prints the script's result (nothing for `unit`, `|` / `_` for `bool`, decimal
-for integers, round-trip precision for floats, raw bytes for `str`,
-`[e1, e2, ...]` / `[]` for lists, and `name{ f1: v1, f2: v2 }` for named
-shapes, or `name{}` when empty; `str` values inside shapes and lists are
-double-quoted with `"`/`\` escaped). `xo emit-ir` prints the verified
-LLVM IR module before optimization. `xo build` emits a C `main()` wrapper calling
-`xo.0` and the shared `xo_print_*` / `xo_write_*` / `xo_str_eq` / `xo_region_*` /
-`xo_rc_*` / `xo_list_*` / `xo_strbuf_*` helpers from
-`runtime/`, optimizes with `default<O2>`, emits a PIC native object file, and
-links it with `CC` (default `cc`) and `build/runtime/xo_rt.o` into `./<stem>`
-(or `-o <out>`).
+-> `LLVMVerifyModule` -> `default<O2>` -> ORC LLJIT). It never auto-prints
+`<main>`'s return value; use `print(...)` for output. Top-level `^` infers the
+process exit code: `unit` (no `^` or bare `^`) exits `0`, signed/unsigned
+integers exit with their value (low 8 bits for POSIX status), and any other
+type exits `1` (after releasing any RC-owned return value). `xo emit-ir` prints
+the verified LLVM IR module before optimization. `xo build` emits a C `main()`
+wrapper calling `xo.0` and returning the same inferred exit code, optimizes with
+`default<O2>`, emits a PIC native object file, and links it with `CC` (default
+`cc`) and `build/runtime/xo_rt.o` into `./<stem>` (or `-o <out>`).
 All three print diagnostics with notes exactly as `xo check` does and exit 1
 on any error. Integer division and remainder trap on zero (and signed
 `INT_MIN / -1`, `INT_MIN % -1`); shift counts are masked to `bit_width - 1`;
@@ -110,7 +107,8 @@ The rules it enforces:
 - `^ value` returns. A bare `^` returns unit, and so does reaching the
   end of the body, except in a function that also returns values, where
   either would be "none" (option-shaped functions are not supported yet
-  and are reported once). At the top level `^` gives the script's result.
+  and are reported once). At the top level `^` sets the process exit code
+  (`unit` -> `0`, integers -> value, anything else -> `1`) without printing.
 - A return type is inferred from the `^` values using a simple fixpoint
   pass. The first concrete `^` sets the type and every other `^` must
   match it; untagged integer literals adopt that type (defaulting to

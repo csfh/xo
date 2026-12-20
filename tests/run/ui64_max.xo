@@ -1,2 +1,2 @@
 ; Unsigned 64-bit max prints as full decimal.
-^ <ui64> 18446744073709551615
+print(<ui64> 18446744073709551615)

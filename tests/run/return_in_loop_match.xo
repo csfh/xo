@@ -1,4 +1,4 @@
-; Early ^ inside a loop and a match at <main> level.
+; Early ^ inside a loop and a match at <main> level sets exit code.
 ~ i = 0
 * {
   ~ i = i + 1

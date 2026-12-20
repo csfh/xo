@@ -775,14 +775,17 @@ static void test_e2e_jit_and_aot_regions(void) {
         REQUIRE(gen.ok);
         FILE *tmp = tmpfile();
         REQUIRE(tmp != nullptr);
+        int exit_code = -1;
+        llvmgen_run_opts_t opts = { .exit_code_out = &exit_code };
         const char *err = nullptr;
-        CHECK(llvmgen_jit_run(arena, &gen, tmp, &err));
+        CHECK(llvmgen_jit_run_ex(arena, &gen, tmp, &opts, nullptr, &err));
         rewind(tmp);
         char buf[64] = {0};
         size_t n = fread(buf, 1, sizeof buf - 1, tmp);
         fclose(tmp);
         buf[n] = '\0';
-        CHECK(strcmp(buf, "45\n") == 0);
+        CHECK(exit_code == 45);
+        CHECK(buf[0] == '\0');
         arena_destroy(arena);
     }
 
@@ -826,8 +829,8 @@ static void test_e2e_jit_and_aot_regions(void) {
         size_t n = fread(buf, 1, sizeof buf - 1, p);
         int prc = pclose(p);
         buf[n] = '\0';
-        CHECK(prc == 0);
-        CHECK(strcmp(buf, "45\n") == 0);
+        CHECK(WIFEXITED(prc) && WEXITSTATUS(prc) == 45);
+        CHECK(buf[0] == '\0');
 
         remove(obj_path);
         remove(bin_path);

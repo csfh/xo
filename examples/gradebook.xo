@@ -72,4 +72,3 @@ $ class_avg = class_total / <f64> (roster.len)
 $ top = roster[best_idx]
 print("class average: {class_avg}")
 print("top student:   {top.name} ({best_avg})")
-^ top.name

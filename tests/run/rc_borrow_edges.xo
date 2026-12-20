@@ -65,4 +65,3 @@ print(ss)
 ~ grid = [mk_l(5)]
 print(nasty(grid, grid[0]))
 print(grid)
-^ 0

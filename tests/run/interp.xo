@@ -62,4 +62,4 @@ print("e=[{empty}]")
     print(local)
   }
 }
-^ m
+print(m)

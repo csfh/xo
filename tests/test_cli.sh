@@ -137,7 +137,7 @@ check_case "run_bad_opt"        2 '' "xo run: unknown option '--bogus'" run --bo
 check_case "bench_fib"          0 '^55$' 'bench: examples/fib\.xo \(50 iters, batch 1, warmup' bench -n 50 examples/fib.xo
 check_case "bench_sieve_json"   0 '\{"mode":"bench","file":"examples/sieve\.xo","iters":20,.*"rc_allocs":[1-9][0-9]*.*"rc_frees":[1-9][0-9]*' '' bench --iters=20 --json examples/sieve.xo
 check_case "bench_quicksort"    0 'sorted: \|' 'bench: examples/quicksort\.xo \(20 iters' bench -n 20 examples/quicksort.xo
-check_case "bench_gradebook"    0 '^Ada$' 'bench: examples/gradebook\.xo \(20 iters' bench -n 20 examples/gradebook.xo
+check_case "bench_gradebook"    0 'top student:   Ada' 'bench: examples/gradebook\.xo \(20 iters' bench -n 20 examples/gradebook.xo
 check_case "bench_no_file"      2 '' 'xo bench: expected exactly one <file>' bench
 check_case "bench_bad_n_zero"   2 '' "xo bench: '-n' requires a positive integer count" bench -n 0 examples/fib.xo
 check_case "bench_bad_iters"    2 '' "xo bench: invalid iteration count 'nope'" bench --iters=nope examples/fib.xo
@@ -190,7 +190,7 @@ $ helper = (n) {
     $ out = n + 1
     ^ out
 }
-^ helper(41)
+print(helper(41))
 EOF
 cat <<'EOF' >"$src_dir/moved_b.xo"
 ; leading comment and different formatting
@@ -199,7 +199,7 @@ $ rename_me = (val) {
     ^ result
 }
 
-^ rename_me(41)
+print(rename_me(41))
 EOF
 XO_CACHE_DIR="$cache_dir" check_case "cache_canon_seed" 0 '^42$' '"cache_hit":false' run -p --json "$src_dir/a.xo"
 XO_CACHE_DIR="$cache_dir" check_case "cache_canon_hit"  0 '^42$' '"cache_hit":true'  run -p --json "$src_dir/moved_b.xo"
@@ -210,15 +210,15 @@ $ helper = (n) {
     $ out = n + 2
     ^ out
 }
-^ helper(41)
+print(helper(41))
 EOF
 XO_CACHE_DIR="$cache_dir" check_case "cache_lit_miss" 0 '^43$' '"cache_hit":false' run -p --json "$src_dir/c_lit.xo"
 
 cat <<'EOF' >"$src_dir/s1.xo"
-^ "hello"
+print("hello")
 EOF
 cat <<'EOF' >"$src_dir/s2.xo"
-^ "world"
+print("world")
 EOF
 XO_CACHE_DIR="$cache_dir" check_case "cache_str_seed" 0 '^hello$' '"cache_hit":false' run -p --json "$src_dir/s1.xo"
 XO_CACHE_DIR="$cache_dir" check_case "cache_str_miss" 0 '^world$' '"cache_hit":false' run -p --json "$src_dir/s2.xo"
@@ -227,13 +227,13 @@ cat <<'EOF' >"$src_dir/sh1.xo"
 % pt {
     ~ x = 1
 }
-^ pt{}
+print(pt{})
 EOF
 cat <<'EOF' >"$src_dir/sh2.xo"
 % pt {
     ~ y = 1
 }
-^ pt{}
+print(pt{})
 EOF
 XO_CACHE_DIR="$cache_dir" check_case "cache_shape_seed" 0 '^pt\{ x: 1 \}$' '"cache_hit":false' run -p --json "$src_dir/sh1.xo"
 XO_CACHE_DIR="$cache_dir" check_case "cache_shape_miss" 0 '^pt\{ y: 1 \}$' '"cache_hit":false' run -p --json "$src_dir/sh2.xo"

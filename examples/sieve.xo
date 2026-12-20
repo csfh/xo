@@ -32,4 +32,3 @@ $ limit = 50
 $ primes = primes_up_to(limit)
 print("primes up to {limit} ({primes.len} found):")
 print(primes)
-^ primes.len

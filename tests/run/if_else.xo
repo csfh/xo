@@ -27,4 +27,4 @@ $ classify = (n) {
 ? classify(42) == 2 {
   ~ acc = acc + 8
 }
-^ acc
+print(acc)
