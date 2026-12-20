@@ -1,0 +1,13 @@
+i=-7 u=42 f3=1.5 f6=2.25 b=| bf=_ s=xo
+shape=pt{ x: 3, y: 4 } m=(3,4) list=[1, 2] ss=["a", "b\"c"] nested=[[1], [2, 3]]
+esc={-7} pure={not}
+expr=21
+hi ada!
+|
+|
+|
+_
+1
+e=[]
+k=20
+hi ada!

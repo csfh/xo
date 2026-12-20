@@ -1,0 +1,59 @@
+fn 0 <main>() -> i64
+  slot 0 scope 0 fn#4 $ make_list
+  slot 1 scope 0 [i64] ~ local region 0
+  slot 2 scope 0 [i64] $ rc
+  block 0 (entry):
+    scope.enter 0
+    region.enter 0
+    %0 = const.int i64 1
+    %1 = const.int i64 2
+    %2 = const.int i64 3
+    %3 = list.new [i64](%0, %1, %2) region 0
+    store slot 1, %3
+    %4 = load [i64] slot 1
+    %5 = const.int i64 1
+    %6 = const.int i64 20
+    list.set i64 %4, %5, %6
+    %7 = load [i64] slot 1
+    %8 = const.int i64 30
+    list.push i64 %7, %8
+    %9 = const.int i64 5
+    %10 = call fn 1(%9)
+    release.slot [i64] slot 2
+    store slot 2, %10
+    %11 = load [i64] slot 1
+    %12 = list.len %11
+    %13 = load [i64] slot 1
+    %14 = const.int i64 1
+    %15 = list.get i64 %13, %14
+    %16 = binop + i64 %12, %15
+    %17 = load [i64] slot 2
+    %18 = const.int i64 2
+    %19 = list.get i64 %17, %18
+    %20 = binop + i64 %16, %19
+    release.slot [i64] slot 2
+    region.exit 0
+    scope.exit 0
+    ret %20
+fn 1 make_list(i64) -> [i64]
+  slot 0 scope 1 i64 param x
+  slot 1 scope 1 [i64] ~ xs rc
+  block 0 (entry):
+    scope.enter 1
+    %0 = load i64 slot 0
+    %1 = load i64 slot 0
+    %2 = const.int i64 1
+    %3 = binop + i64 %1, %2
+    %4 = list.new [i64](%0, %3) rc
+    release.slot [i64] slot 1
+    store slot 1, %4
+    %5 = load [i64] slot 1
+    %6 = load i64 slot 0
+    %7 = const.int i64 2
+    %8 = binop + i64 %6, %7
+    list.push i64 %5, %8
+    %9 = load [i64] slot 1
+    retain [i64] %9
+    release.slot [i64] slot 1
+    scope.exit 1
+    ret %9

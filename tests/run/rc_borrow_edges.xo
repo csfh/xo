@@ -1,0 +1,68 @@
+; Borrowed-parameter and aliasing edge cases:
+; - recursive list mutation via borrowed param
+; - helper that reassigns its own param slot (non-borrowed)
+; - helper that captures param into a returned shape (non-borrowed)
+; - same RC list passed twice to a borrowed helper
+; - helper pushing an RC string into a borrowed list
+; - aliased nested container `nasty(grid, grid[0])`
+% box {
+  ~ s
+  ~ xs
+}
+
+$ mk_s = (n) {
+  ^ "b{n}"
+}
+
+$ mk_l = (n) {
+  ^ [n, n + 1]
+}
+
+$ bump_all = (xs, i) {
+  ? i < xs.len {
+    ~ xs[i] = xs[i] + 10
+    bump_all(xs, i + 1)
+  }
+}
+
+$ reassign_param = (xs) {
+  ~ xs = [99, 100]
+  ^ xs[0]
+}
+
+$ wrap_param = (s, xs) {
+  ^ box{ s: s, xs: xs }
+}
+
+$ pair_sum = (a, b) {
+  ^ a[0] + b[1]
+}
+
+$ push_str = (ss, n) {
+  ~ ss[] = mk_s(n)
+}
+
+$ nasty = (outer, inner) {
+  ~ outer[0] = [77]
+  ^ inner[0]
+}
+
+~ xs = mk_l(1)
+bump_all(xs, 0)
+print(xs)
+print(reassign_param(xs))
+print(xs)
+print(pair_sum(xs, xs))
+
+$ w = wrap_param(mk_s(3), xs)
+print(w)
+
+~ ss = [mk_s(1)]
+push_str(ss, 2)
+push_str(ss, 3)
+print(ss)
+
+~ grid = [mk_l(5)]
+print(nasty(grid, grid[0]))
+print(grid)
+^ 0

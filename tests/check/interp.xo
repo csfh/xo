@@ -1,0 +1,19 @@
+; Interpolated strings: expressions, receiver fields, indexing, calls,
+; escaped braces, and pure strings that never interpolate.
+% box {
+  ~ v = 7
+}
+@ box {
+  $ show = () {
+    ^ "v={.v}"
+  }
+}
+$ add = (a, b) {
+  ^ a + b
+}
+$ xs = [10, 20]
+$ b = box{}
+$ pure = 'not {interpolated}'
+$ s1 = "sum={add(xs[0], 5)} b={b.show()} esc=\{{xs[1]}\}"
+$ s2 = "eq={s1 == pure} list={xs}"
+^ s2

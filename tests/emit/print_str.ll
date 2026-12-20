@@ -1,7 +1,7 @@
 ; ModuleID = 'tests/emit/print_str.xo'
 source_filename = "tests/emit/print_str.xo"
 
-%xo.shape.0 = type { { ptr, i64 } }
+%xo.shape.0 = type { { ptr, i64, ptr } }
 
 @.str.0 = private unnamed_addr constant [5 x i8] c"world"
 @.str.1 = private unnamed_addr constant [5 x i8] c"hello"
@@ -12,7 +12,7 @@ source_filename = "tests/emit/print_str.xo"
 define void @xo.0() {
 entry:
   call void @xo_print_bytes(ptr @.str.0, i64 5)
-  call void @xo.print.0(%xo.shape.0 { { ptr, i64 } { ptr @.str.1, i64 5 } })
+  call void @xo.print.0(%xo.shape.0 { { ptr, i64, ptr } { ptr @.str.1, i64 5, ptr null } })
   call void @xo_write_nl()
   ret void
 }
@@ -24,8 +24,8 @@ entry:
   call void @xo_write_str(ptr @str)
   call void @xo_write_str(ptr @str.1)
   %pfld = extractvalue %xo.shape.0 %0, 0
-  %sptr = extractvalue { ptr, i64 } %pfld, 0
-  %slen = extractvalue { ptr, i64 } %pfld, 1
+  %sptr = extractvalue { ptr, i64, ptr } %pfld, 0
+  %slen = extractvalue { ptr, i64, ptr } %pfld, 1
   call void @xo_write_str_quoted(ptr %sptr, i64 %slen)
   call void @xo_write_str(ptr @str.2)
   ret void

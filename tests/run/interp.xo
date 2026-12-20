@@ -1,0 +1,65 @@
+; Interpolated strings: every printable type, nested expressions, escaped braces,
+; pure strings untouched, ==/!= / === / !== and match vs literals,
+; loop-local region strings, and returned RC strings.
+% pt {
+  ~ x = 1
+  ~ y = 2
+}
+
+@ pt {
+  $ fmt = () {
+    ^ "({.x},{.y})"
+  }
+}
+
+$ greet = (who) {
+  ^ "hi {who}!"
+}
+
+$ i = -7
+$ u = <ui64> (42)
+$ f3 = <f32> (1.5)
+$ f6 = 2.25
+$ b = |
+$ s = "xo"
+$ p = pt{ x: 3, y: 4 }
+$ xs = [1, 2]
+$ ss = ['a', "b\"c"]
+$ nested = [[1], [2, 3]]
+
+print("i={i} u={u} f3={f3} f6={f6} b={b} bf={_} s={s}")
+print("shape={p} m={p.fmt()} list={xs} ss={ss} nested={nested}")
+print("esc=\{{i}\} pure={'{not}'}")
+print("expr={xs[0] + xs[1] * 10}")
+
+$ m = greet('ada')
+print(m)
+print(m == 'hi ada!')
+print(m != 'hi bob!')
+print(m === 'hi ada!')
+print(m !== 'hi ada!')
+
+~ matched = 0
+| m {
+  'no' {
+    ~ matched = 0
+  }
+  'hi ada!' {
+    ~ matched = 1
+  }
+  : {
+    ~ matched = 2
+  }
+}
+print(matched)
+
+; Empty interpolation result and multi-iteration region strings.
+$ empty = ""
+print("e=[{empty}]")
+* k: 0..20 {
+  $ local = "k={k}"
+  ? k == 20 {
+    print(local)
+  }
+}
+^ m

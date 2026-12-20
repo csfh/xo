@@ -835,11 +835,148 @@ static void test_e2e_jit_and_aot_regions(void) {
     }
 }
 
+static void drop_rc_ptr_list(void *payload) {
+    xo_list_t *list = payload;
+    void **elems = list->data;
+    for (int64_t i = 0; i < list->len; i++) {
+        xo_rc_release(elems[i]);
+    }
+    xo_list_free_data(list->data);
+}
+
+static void drop_count_only(void *payload) {
+    int **cnt = payload;
+    (**cnt)++;
+}
+
+static void test_runtime_list_growth_and_drop(void) {
+    /* Region list growth across multiple doublings (0 -> 4 -> 8 -> ... -> 256). */
+    xo_region_t r;
+    xo_region_init(&r);
+    xo_list_t *rl = xo_list_new_region(&r, 0, sizeof(int64_t), alignof(int64_t));
+    REQUIRE(rl != nullptr);
+    CHECK(rl->owner == nullptr);
+    CHECK(rl->region == &r);
+    for (int64_t i = 0; i < 200; i++) {
+        xo_list_reserve(rl, rl->len + 1, sizeof(int64_t), alignof(int64_t));
+        ((int64_t *)rl->data)[rl->len++] = i * 7 - 3;
+    }
+    CHECK(rl->len == 200);
+    CHECK(rl->cap >= 200);
+    for (int64_t i = 0; i < 200; i++) {
+        CHECK(((int64_t *)rl->data)[i] == i * 7 - 3);
+    }
+    xo_region_destroy(&r);
+
+    /* RC list holding RC elements releases every element once when dropped. */
+    int drops = 0;
+    xo_list_t *rcl = xo_list_new_rc(0, sizeof(void *), alignof(void *), drop_rc_ptr_list);
+    REQUIRE(rcl != nullptr);
+    CHECK(rcl->owner == rcl);
+    CHECK(rcl->region == nullptr);
+    for (int i = 0; i < 12; i++) {
+        int **elem = xo_rc_alloc(sizeof *elem, alignof(int *), drop_count_only);
+        REQUIRE(elem != nullptr);
+        *elem = &drops;
+        xo_list_reserve(rcl, rcl->len + 1, sizeof(void *), alignof(void *));
+        ((void **)rcl->data)[rcl->len++] = elem;
+    }
+    xo_rc_retain(rcl->owner);
+    xo_rc_release(rcl->owner);
+    CHECK(drops == 0);
+    xo_rc_release(rcl->owner);
+    CHECK(drops == 12);
+
+    /* Plain RC list frees its buffer with xo_list_drop_plain. */
+    xo_list_t *pl = xo_list_new_rc(1, sizeof(int64_t), alignof(int64_t), xo_list_drop_plain);
+    REQUIRE(pl != nullptr);
+    for (int64_t i = 0; i < 50; i++) {
+        xo_list_reserve(pl, pl->len + 1, sizeof(int64_t), alignof(int64_t));
+        ((int64_t *)pl->data)[pl->len++] = i;
+    }
+    xo_rc_release(pl->owner);
+}
+
+static void test_runtime_strbuf_region_and_rc(void) {
+    xo_region_t r;
+    xo_region_init(&r);
+    xo_strbuf_t sb;
+
+    /* Empty string in region and RC. */
+    int64_t len = -1;
+    xo_strbuf_init(&sb);
+    char *empty_r = xo_strbuf_finish_region(&sb, &r, &len);
+    CHECK(empty_r == nullptr && len == 0);
+
+    xo_strbuf_init(&sb);
+    char *empty_rc = xo_strbuf_finish_rc(&sb, &len);
+    CHECK(empty_rc == nullptr && len == 0);
+    xo_rc_release(empty_rc); /* no-op on NULL */
+
+    /* Formatted region string. */
+    xo_strbuf_init(&sb);
+    xo_strbuf_str(&sb, "n=");
+    xo_strbuf_i64(&sb, -42);
+    xo_strbuf_str(&sb, " u=");
+    xo_strbuf_ui64(&sb, 7);
+    xo_strbuf_str(&sb, " b=");
+    xo_strbuf_bool(&sb, 1);
+    xo_strbuf_str(&sb, " q=");
+    xo_strbuf_str_quoted(&sb, "a\"b\\c", 5);
+    char *sr = xo_strbuf_finish_region(&sb, &r, &len);
+    REQUIRE(sr != nullptr);
+    CHECK(len == 25);
+    CHECK(memcmp(sr, "n=-42 u=7 b=| q=\"a\\\"b\\\\c\"", 25) == 0);
+
+    /* RC string carries its own owner pointer (ptr == owner). */
+    xo_strbuf_init(&sb);
+    xo_strbuf_bytes(&sb, "hi\0!", 4);
+    char *src = xo_strbuf_finish_rc(&sb, &len);
+    REQUIRE(src != nullptr);
+    CHECK(len == 4);
+    CHECK(memcmp(src, "hi\0!", 4) == 0);
+    xo_rc_retain(src);
+    xo_rc_release(src);
+    xo_rc_release(src);
+
+    xo_region_destroy(&r);
+}
+
+static void test_runtime_region_inline_buffer(void) {
+    xo_region_t r;
+    xo_rt_stats_reset(true);
+    xo_region_init(&r);
+    /* Small allocations fit inside the 256 B inline buffer with zero heap chunks. */
+    uint8_t *a = xo_region_alloc(&r, 64, 16);
+    uint8_t *b = xo_region_alloc(&r, 64, 8);
+    REQUIRE(a != nullptr && b != nullptr);
+    memset(a, 0x3A, 64);
+    memset(b, 0xC5, 64);
+    xo_rt_stats_t st = xo_rt_stats_get();
+    CHECK(st.region_inits == 1);
+    CHECK(st.region_chunks == 0);
+    CHECK(st.region_allocs == 2);
+    CHECK(st.region_bytes == 128);
+
+    /* Overflowing the inline buffer seamlessly allocates a heap chunk. */
+    uint8_t *c = xo_region_alloc(&r, 256, 16);
+    REQUIRE(c != nullptr);
+    memset(c, 0x55, 256);
+    st = xo_rt_stats_get();
+    CHECK(st.region_chunks == 1);
+    CHECK(a[0] == 0x3A && b[63] == 0xC5 && c[255] == 0x55);
+    xo_region_destroy(&r);
+    xo_rt_stats_reset(false);
+}
+
 int main(void) {
     RUN(test_runtime_region_basic_and_align);
     RUN(test_runtime_region_growth_and_oversized);
     RUN(test_runtime_region_nested_independent);
+    RUN(test_runtime_region_inline_buffer);
     RUN(test_runtime_rc_lifecycle_and_nested_drop);
+    RUN(test_runtime_list_growth_and_drop);
+    RUN(test_runtime_strbuf_region_and_rc);
     RUN(test_infer_inner_stays_in_inner_and_unused_scope_has_no_region);
     RUN(test_infer_outer_store_promotes);
     RUN(test_infer_returned_and_call_summaries);

@@ -1,0 +1,28 @@
+; Range and for-in errors.
+$ bad_rg_bind = 1..5
+$ bad_rg_mix = () {
+  * i: 1..'a' {
+  }
+}
+bad_rg_mix()
+$ bad_rg_arg = (x) {
+  ^ x
+}
+$ r = bad_rg_arg(1..3)
+$ bad_rg_print = () {
+  print(1..3)
+}
+bad_rg_print()
+$ bad_iter = () {
+  * x: 42 {
+  }
+}
+bad_iter()
+$ bad_str_iter = () {
+  * c: 'hi' {
+  }
+}
+bad_str_iter()
+$ outer = 1
+* outer: 1..3 {
+}

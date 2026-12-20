@@ -1,0 +1,18 @@
+instance 0 <main>() -> unit
+  #2 bind_item: fn#4 $ sym 0 unit_fn slot 0:0
+  #4 function: fn#4
+  #7 bind_item: fn#9 $ sym 1 fn_val slot 0:1
+  #9 function: fn#9
+  #15 bind_item: <error> $ sym 3 e1 slot 0:2
+  #17 string: <error>
+  #19 bind_item: <error> $ sym 4 e2 slot 0:3
+  #21 string: <error>
+  #23 bind_item: <error> $ sym 5 e3 slot 0:4
+  #25 string: <error>
+  #27 bind_item: str $ sym 6 e4 slot 0:5
+  #29 string: str
+  #31 bind_item: str $ sym 7 e5 slot 0:6
+  #33 string: str
+  #35 bind_item: str $ sym 8 e6 slot 0:7
+  #37 string: str
+instance 1 unit_fn() -> unit

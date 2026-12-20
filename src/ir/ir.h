@@ -48,6 +48,15 @@
  *       %<val> = const.unit
  *       %<val> = const.fn <type>
  *       %<val> = alloc <type> [region <scope_id> | rc]
+ *       %<val> = list.new <[T]>(%<e0>, ...) [region <scope_id> | rc]
+ *       %<val> = list.len %<xs>
+ *       %<val> = list.get <T> %<xs>, %<i>
+ *       list.set <T> %<xs>, %<i>, %<v>
+ *       list.push <T> %<xs>, %<v>
+ *       %<val> = str.build(<part>, ...) [region <scope_id> | rc]
+ *       retain <type> %<val>
+ *       release <type> %<val>
+ *       release.slot <type> slot <slot_id>
  *       %<val> = ptr.load <type> %<ptr>
  *       ptr.store <type> %<ptr>, %<val>
  *       %<val> = load <type> slot <slot_id>
@@ -126,6 +135,32 @@ typedef enum : uint8_t {
      */
     IR_ALLOC,
     /*
+     * List operations. `IR_LIST_NEW` allocates a list header and initial buffer
+     * (`ir_inst_allocates()` returns true). `IR_LIST_GET` and `IR_LIST_SET`
+     * trap on out-of-bounds or negative indices. `IR_LIST_PUSH` appends and
+     * grows using the list's owning region (or `realloc` for RC lists).
+     */
+    IR_LIST_NEW,
+    IR_LIST_LEN,
+    IR_LIST_GET,
+    IR_LIST_SET,
+    IR_LIST_PUSH,
+    /*
+     * Builds an interpolated (computed) `str` from literal string-pool pieces
+     * and formatted hole expressions (`ir_inst_allocates()` returns true).
+     */
+    IR_STR_BUILD,
+    /*
+     * Explicit RC ownership operations emitted after region inference.
+     * `IR_RETAIN` / `IR_RELEASE` operate on a value; `IR_RELEASE_SLOT`
+     * releases any RC value held in a frame slot and zeroes the slot so
+     * loop re-entry never double-frees. All are no-ops for NULL owners
+     * (static literal strings and region-allocated values).
+     */
+    IR_RETAIN,
+    IR_RELEASE,
+    IR_RELEASE_SLOT,
+    /*
      * Low-level typed dereference helpers for `IR_ALLOC` pointers (used by
      * Step 3b end-to-end tests and available to Step 3c container lowering).
      */
@@ -182,6 +217,24 @@ typedef struct ir_inst_t {
             ir_alloc_kind_t kind;
             uint32_t scope_id; /* valid only when kind == IR_ALLOC_REGION; else UINT32_MAX */
         } alloc;               /* IR_ALLOC */
+        struct {
+            uint32_t arg_start;
+            uint32_t arg_count;
+            ir_alloc_kind_t kind;
+            uint32_t scope_id;
+        } list_new;            /* IR_LIST_NEW */
+        struct {
+            ir_val_t list;
+            ir_val_t index;
+            ir_val_t val;
+            type_id_t index_type;
+        } list_set;            /* IR_LIST_SET */
+        struct {
+            uint32_t part_start;
+            uint32_t part_count;
+            ir_alloc_kind_t kind;
+            uint32_t scope_id;
+        } str_build;           /* IR_STR_BUILD */
         struct {
             ir_slot_id_t slot;
             ir_val_t val; /* IR_STORE_SLOT only */
@@ -272,6 +325,16 @@ typedef struct ir_slot_t {
 
 typedef array_t(ir_slot_t) ir_slot_array_t;
 
+/* One piece of an `IR_STR_BUILD` instruction (literal pool id or hole value). */
+typedef struct ir_str_part_t {
+    bool is_hole;
+    uint32_t str_id;  /* when !is_hole */
+    ir_val_t val;     /* when is_hole */
+    type_id_t type;   /* when is_hole */
+} ir_str_part_t;
+
+typedef array_t(ir_str_part_t) ir_str_part_array_t;
+
 /* One lowered function instance. */
 typedef struct ir_fn_t {
     /* Same id as the originating `fn_instance_t` (0 is `<main>`). */
@@ -308,9 +371,10 @@ typedef struct ir_fn_t {
     /* Flat instruction pool referenced by `ir_block_t`. */
     ir_inst_array_t insts;
 
-    /* Flat operand pools for IR_CALL / IR_STRUCT_INIT and IR_FIELD_SET. */
+    /* Flat operand pools for IR_CALL / IR_STRUCT_INIT / IR_LIST_NEW, IR_FIELD_SET, and IR_STR_BUILD. */
     array_t(ir_val_t) args;
     array_t(uint32_t) field_paths;
+    ir_str_part_array_t str_parts;
 
     /* Total value ids allocated in this function. */
     uint32_t nvalues;
@@ -356,21 +420,27 @@ typedef struct ir_module_t {
 type_id_t ir_field_type(const ir_module_t *mod, shape_id_t sid, uint32_t field_index);
 
 /*
- * Step 3c seam: true when values of type `tid` live on the heap.
- *
- * Today returns false for every type, including literal strings (`str` is a
- * static `{ ptr, i64 }` slice in Step 3b). In Step 3c, lists and computed
- * (non-literal) strings become heap types here.
+ * True when values of type `tid` live on the heap (`TYPE_KIND_LIST`).
  */
 bool ir_type_needs_heap(const ir_module_t *mod, type_id_t tid);
 
 /*
- * Step 3c seam: true when instruction `in` allocates a heap object.
- *
- * Today returns true only for `IR_ALLOC`. In Step 3c, list constructors, list
- * growth operations, and computed-string constructors return true here.
+ * True when values of type `tid` may hold RC-owned memory at runtime:
+ * `TYPE_KIND_LIST`, `TYPE_STR`, and any `TYPE_KIND_SHAPE` with an RC-capable
+ * field (transitively).
+ */
+bool ir_type_is_rc_capable(const ir_module_t *mod, type_id_t tid);
+
+/*
+ * True when instruction `in` allocates a heap object (`IR_ALLOC`,
+ * `IR_LIST_NEW`, or `IR_STR_BUILD`).
  */
 bool ir_inst_allocates(const ir_inst_t *in);
+
+/* Reads/writes placement metadata uniformly across all allocating instructions. */
+ir_alloc_kind_t ir_inst_alloc_kind(const ir_inst_t *in);
+uint32_t ir_inst_alloc_scope(const ir_inst_t *in);
+void ir_inst_set_alloc(ir_inst_t *in, ir_alloc_kind_t kind, uint32_t scope_id);
 
 /*
  * Verifies structural, SSA-local def-before-use, typing, and CFG scope-stack

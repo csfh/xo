@@ -1,0 +1,71 @@
+; Region vs RC lifetime stress test: loop-local lists, returned lists,
+; outer-stored lists, passed lists, overwriting RC slots, reassigning RC elements,
+; lists of RC strings, lists of lists, and shapes holding RC lists.
+% box {
+  ~ vals
+  ~ tag
+}
+
+$ make_list = (n) {
+  ~ out = [n]
+  ~ out = []
+  * i: 0..n {
+    ~ out[] = i
+  }
+  ^ out
+}
+
+$ make_str = (n) {
+  ^ "item-{n}"
+}
+
+$ sum_list = (xs) {
+  ~ s = 0
+  * v: xs {
+    ~ s = s + v
+  }
+  ^ s
+}
+
+; Loop creating a region-local list each iteration.
+~ region_sum = 0
+* i: 0..99 {
+  ~ tmp = [i, i + 1, i + 2]
+  ~ tmp[] = i + 3
+  ~ region_sum = region_sum + tmp[3]
+}
+print(region_sum)
+
+; Overwriting an RC list slot repeatedly.
+~ rc = make_list(3)
+~ rc = make_list(5)
+print(rc)
+print(sum_list(rc))
+
+; Outer-scope slot assigned inside a loop promotes allocation cleanly.
+~ outer = [0]
+* i: 1..3 {
+  ~ outer = [i, i * 10]
+}
+print(outer)
+
+; RC container of RC strings, overwriting element, and passing to a function.
+~ words = [make_str(1), make_str(2)]
+~ words[0] = make_str(99)
+~ words[] = make_str(3)
+print(words)
+
+; Nested RC lists (list of lists), overwriting inner list element.
+~ grid = [make_list(1), make_list(2)]
+~ grid[0] = make_list(0)
+~ grid[] = make_list(3)
+print(grid)
+
+; Shape holding RC list and RC string, passed and returned by value.
+$ make_box = (n) {
+  ^ box{ vals: make_list(n), tag: make_str(n) }
+}
+~ bx = make_box(2)
+~ bx = make_box(3)
+print(bx)
+^ bx.vals.len

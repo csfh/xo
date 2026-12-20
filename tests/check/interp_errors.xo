@@ -1,0 +1,13 @@
+; Interpolation hole errors: empty, unterminated, quote inside hole,
+; parse error, unit hole, and function hole.
+$ unit_fn = () {
+}
+$ fn_val = (x) {
+  ^ x
+}
+$ e1 = "empty {}"
+$ e2 = "unterm {1 + 2"
+$ e3 = "quote {'a' == "a"}"
+$ e4 = "parse {1 +}"
+$ e5 = "unit {unit_fn()}"
+$ e6 = "fn {fn_val}"

@@ -1,0 +1,12 @@
+; Lists: region-local list vs RC returned list, get/set/push/len, retain/release.
+$ make_list = (x) {
+  ~ xs = [x, x + 1]
+  ~ xs[] = x + 2
+  ^ xs
+}
+
+~ local = [1, 2, 3]
+~ local[1] = 20
+~ local[] = 30
+$ rc = make_list(5)
+^ local.len + local[1] + rc[2]

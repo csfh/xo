@@ -23,50 +23,11 @@
 #include <stdio.h>
 #include <string.h>
 
-/* Active enclosing loop targets and scope stack depth outside its body. */
-typedef struct loop_ctx_t {
-    ir_block_id_t continue_bb;
-    ir_block_id_t break_bb;
-    uint32_t scope_depth;
-    bool has_break;
-} loop_ctx_t;
-
-typedef array_t(loop_ctx_t) loop_stack_t;
-
-/* Temporary per-block builder state during one function's lowering. */
-typedef struct blk_build_t {
-    const char *label;
-    ir_inst_array_t insts;
-    ir_term_t term;
-    bool has_term;
-} blk_build_t;
-
-typedef array_t(blk_build_t) blk_build_array_t;
-
-/* Module-wide lowering state. */
-typedef struct lower_t {
-    arena_t *arena;
-    const check_t *check;
-    ir_module_t *mod;
-
-    /* Current function being lowered. */
-    const fn_instance_t *inst;
-    const fn_info_t *info;
-    ir_fn_t *fn;
-    bool is_main;
-
-    blk_build_array_t blocks;
-    ir_block_id_t cur_bb;
-    array_t(uint32_t) scope_stack;
-    loop_stack_t loops;
-
-    bool oom;
-    const char *error;
-} lower_t;
+#include "ir/lower_internal.h"
 
 /* Records the first non-OOM lowering error message into `arena`. */
 [[gnu::format(printf, 2, 3)]]
-static void fail(lower_t *l, const char *fmt, ...) {
+void lw_fail(lower_t *l, const char *fmt, ...) {
     if (l->error != nullptr || l->oom) {
         return;
     }
@@ -93,7 +54,7 @@ static void fail(lower_t *l, const char *fmt, ...) {
 }
 
 /* Interns decoded bytes `s` into the deduplicated module string pool. */
-static uint32_t intern_string(lower_t *l, str_t s) {
+uint32_t lw_intern_string(lower_t *l, str_t s) {
     /* Encode empty string with a valid non-NULL pointer for map_get(). */
     str_t key = s.len == 0 ? (str_t){.ptr = "", .len = 0} : s;
     void *found = map_get(&l->mod->str_map, key);
@@ -114,7 +75,7 @@ static uint32_t intern_string(lower_t *l, str_t s) {
 }
 
 /* Creates a new basic block builder and returns its provisional id. */
-static ir_block_id_t new_block(lower_t *l, const char *label) {
+ir_block_id_t lw_new_block(lower_t *l, const char *label) {
     ir_block_id_t id = (ir_block_id_t)l->blocks.len;
     blk_build_t bb = {.label = label};
     if (!array_push(l->arena, &l->blocks, bb)) {
@@ -124,24 +85,24 @@ static ir_block_id_t new_block(lower_t *l, const char *label) {
     return id;
 }
 
-static bool cur_terminated(const lower_t *l) {
+bool lw_cur_terminated(const lower_t *l) {
     if (l->cur_bb >= l->blocks.len) {
         return true;
     }
     return l->blocks.items[l->cur_bb].has_term;
 }
 
-static ir_val_t alloc_val(lower_t *l) {
+ir_val_t lw_alloc_val(lower_t *l) {
     return l->fn->nvalues++;
 }
 
 /* Appends `in` to the current block (assigning `in.result` when value-yielding). */
-static ir_val_t emit_inst(lower_t *l, ir_inst_t in, bool yields_value) {
+ir_val_t lw_emit_inst(lower_t *l, ir_inst_t in, bool yields_value) {
     if (l->oom || l->error != nullptr || l->cur_bb >= l->blocks.len) {
         return IR_VAL_NONE;
     }
     if (yields_value) {
-        in.result = alloc_val(l);
+        in.result = lw_alloc_val(l);
     } else {
         in.result = IR_VAL_NONE;
     }
@@ -152,7 +113,7 @@ static ir_val_t emit_inst(lower_t *l, ir_inst_t in, bool yields_value) {
     return in.result;
 }
 
-static void emit_scope_enter(lower_t *l, uint32_t scope_id) {
+void lw_emit_scope_enter(lower_t *l, uint32_t scope_id) {
     ir_inst_t in = {
         .op = IR_SCOPE_ENTER,
         .tok_op = TOK_EOF,
@@ -160,10 +121,10 @@ static void emit_scope_enter(lower_t *l, uint32_t scope_id) {
         .aux_type = TYPE_NONE,
         .scope_id = scope_id,
     };
-    (void)emit_inst(l, in, false);
+    (void)lw_emit_inst(l, in, false);
 }
 
-static void emit_scope_exit(lower_t *l, uint32_t scope_id) {
+void lw_emit_scope_exit(lower_t *l, uint32_t scope_id) {
     ir_inst_t in = {
         .op = IR_SCOPE_EXIT,
         .tok_op = TOK_EOF,
@@ -171,17 +132,17 @@ static void emit_scope_exit(lower_t *l, uint32_t scope_id) {
         .aux_type = TYPE_NONE,
         .scope_id = scope_id,
     };
-    (void)emit_inst(l, in, false);
+    (void)lw_emit_inst(l, in, false);
 }
 
 /* Emits scope exits down to `target_depth` without mutating `l->scope_stack`. */
-static void emit_unwind_scopes(lower_t *l, uint32_t target_depth) {
+void lw_emit_unwind_scopes(lower_t *l, uint32_t target_depth) {
     for (size_t i = l->scope_stack.len; i > target_depth; i--) {
-        emit_scope_exit(l, l->scope_stack.items[i - 1]);
+        lw_emit_scope_exit(l, l->scope_stack.items[i - 1]);
     }
 }
 
-static void set_term(lower_t *l, ir_term_t term) {
+void lw_set_term(lower_t *l, ir_term_t term) {
     if (l->oom || l->error != nullptr || l->cur_bb >= l->blocks.len) {
         return;
     }
@@ -193,27 +154,27 @@ static void set_term(lower_t *l, ir_term_t term) {
     bb->has_term = true;
 }
 
-static void emit_br(lower_t *l, ir_block_id_t target) {
-    set_term(l, (ir_term_t){.kind = IR_TERM_BR, .cond = IR_VAL_NONE, .ret_val = IR_VAL_NONE,
+void lw_emit_br(lower_t *l, ir_block_id_t target) {
+    lw_set_term(l, (ir_term_t){.kind = IR_TERM_BR, .cond = IR_VAL_NONE, .ret_val = IR_VAL_NONE,
                             .target = target});
 }
 
-static void emit_cond_br(lower_t *l, ir_val_t cond, ir_block_id_t then_bb, ir_block_id_t else_bb) {
-    set_term(l, (ir_term_t){.kind = IR_TERM_COND_BR, .cond = cond, .ret_val = IR_VAL_NONE,
+void lw_emit_cond_br(lower_t *l, ir_val_t cond, ir_block_id_t then_bb, ir_block_id_t else_bb) {
+    lw_set_term(l, (ir_term_t){.kind = IR_TERM_COND_BR, .cond = cond, .ret_val = IR_VAL_NONE,
                             .target = then_bb, .else_bb = else_bb});
 }
 
-static void emit_ret(lower_t *l, ir_val_t val) {
-    set_term(l, (ir_term_t){.kind = IR_TERM_RET, .cond = IR_VAL_NONE, .ret_val = val});
+void lw_emit_ret(lower_t *l, ir_val_t val) {
+    lw_set_term(l, (ir_term_t){.kind = IR_TERM_RET, .cond = IR_VAL_NONE, .ret_val = val});
 }
 
-static void emit_unreachable(lower_t *l) {
-    set_term(l, (ir_term_t){.kind = IR_TERM_UNREACHABLE, .cond = IR_VAL_NONE,
+void lw_emit_unreachable(lower_t *l) {
+    lw_set_term(l, (ir_term_t){.kind = IR_TERM_UNREACHABLE, .cond = IR_VAL_NONE,
                             .ret_val = IR_VAL_NONE});
 }
 
 /* Allocates a hidden temporary frame slot (used for short-circuit `&&` / `||`). */
-static ir_slot_id_t alloc_temp_slot(lower_t *l, type_id_t ty) {
+ir_slot_id_t lw_alloc_temp_slot(lower_t *l, type_id_t ty) {
     uint32_t cur_scope = l->scope_stack.len > 0
                              ? l->scope_stack.items[l->scope_stack.len - 1]
                              : UINT32_MAX;
@@ -233,7 +194,7 @@ static ir_slot_id_t alloc_temp_slot(lower_t *l, type_id_t ty) {
     return id;
 }
 
-static ir_val_t emit_load_slot(lower_t *l, ir_slot_id_t slot, type_id_t ty) {
+ir_val_t lw_emit_load_slot(lower_t *l, ir_slot_id_t slot, type_id_t ty) {
     ir_inst_t in = {
         .op = IR_LOAD_SLOT,
         .tok_op = TOK_EOF,
@@ -241,10 +202,10 @@ static ir_val_t emit_load_slot(lower_t *l, ir_slot_id_t slot, type_id_t ty) {
         .aux_type = TYPE_NONE,
         .slot_op = {.slot = slot, .val = IR_VAL_NONE},
     };
-    return emit_inst(l, in, true);
+    return lw_emit_inst(l, in, true);
 }
 
-static void emit_store_slot(lower_t *l, ir_slot_id_t slot, ir_val_t val) {
+void lw_emit_store_slot(lower_t *l, ir_slot_id_t slot, ir_val_t val) {
     ir_inst_t in = {
         .op = IR_STORE_SLOT,
         .tok_op = TOK_EOF,
@@ -252,10 +213,10 @@ static void emit_store_slot(lower_t *l, ir_slot_id_t slot, ir_val_t val) {
         .aux_type = TYPE_NONE,
         .slot_op = {.slot = slot, .val = val},
     };
-    (void)emit_inst(l, in, false);
+    (void)lw_emit_inst(l, in, false);
 }
 
-static ir_val_t emit_const_bool(lower_t *l, bool b) {
+ir_val_t lw_emit_const_bool(lower_t *l, bool b) {
     ir_inst_t in = {
         .op = IR_CONST_BOOL,
         .tok_op = TOK_EOF,
@@ -263,20 +224,20 @@ static ir_val_t emit_const_bool(lower_t *l, bool b) {
         .aux_type = TYPE_NONE,
         .bval = b,
     };
-    return emit_inst(l, in, true);
+    return lw_emit_inst(l, in, true);
 }
 
-static ir_val_t emit_const_fn(lower_t *l, type_id_t fn_ty) {
+ir_val_t lw_emit_const_fn(lower_t *l, type_id_t fn_ty) {
     ir_inst_t in = {
         .op = IR_CONST_FN,
         .tok_op = TOK_EOF,
         .type = fn_ty,
         .aux_type = TYPE_NONE,
     };
-    return emit_inst(l, in, true);
+    return lw_emit_inst(l, in, true);
 }
 
-static ir_val_t emit_binop(lower_t *l, token_kind_t op, type_id_t op_ty, type_id_t res_ty,
+ir_val_t lw_emit_binop(lower_t *l, token_kind_t op, type_id_t op_ty, type_id_t res_ty,
                            ir_val_t lhs, ir_val_t rhs) {
     ir_inst_t in = {
         .op = IR_BINOP,
@@ -285,10 +246,10 @@ static ir_val_t emit_binop(lower_t *l, token_kind_t op, type_id_t op_ty, type_id
         .aux_type = op_ty,
         .binop = {.lhs = lhs, .rhs = rhs},
     };
-    return emit_inst(l, in, true);
+    return lw_emit_inst(l, in, true);
 }
 
-static ir_val_t emit_unop(lower_t *l, token_kind_t op, type_id_t ty, ir_val_t operand) {
+ir_val_t lw_emit_unop(lower_t *l, token_kind_t op, type_id_t ty, ir_val_t operand) {
     ir_inst_t in = {
         .op = IR_UNOP,
         .tok_op = op,
@@ -296,10 +257,10 @@ static ir_val_t emit_unop(lower_t *l, token_kind_t op, type_id_t ty, ir_val_t op
         .aux_type = TYPE_NONE,
         .unop = {.operand = operand},
     };
-    return emit_inst(l, in, true);
+    return lw_emit_inst(l, in, true);
 }
 
-static ir_val_t emit_field_get(lower_t *l, ir_val_t base, shape_id_t sid, uint32_t field_index,
+ir_val_t lw_emit_field_get(lower_t *l, ir_val_t base, shape_id_t sid, uint32_t field_index,
                                type_id_t field_ty) {
     ir_inst_t in = {
         .op = IR_FIELD_GET,
@@ -308,11 +269,11 @@ static ir_val_t emit_field_get(lower_t *l, ir_val_t base, shape_id_t sid, uint32
         .aux_type = TYPE_NONE,
         .field_get = {.base = base, .shape = sid, .field_index = field_index},
     };
-    return emit_inst(l, in, true);
+    return lw_emit_inst(l, in, true);
 }
 
 /* True when `node` is an untagged integer literal, optionally wrapped in `(...)` or `-`. */
-static bool is_int_literal_expr(const ast_t *ast, node_id_t id) {
+bool lw_is_int_literal_expr(const ast_t *ast, node_id_t id) {
     for (const ast_node_t *node = ast_get(ast, id); node != nullptr;
          node = ast_get(ast, id)) {
         if (node->kind == AST_GROUP || (node->kind == AST_UNARY && node->op == TOK_MINUS)) {
@@ -325,7 +286,7 @@ static bool is_int_literal_expr(const ast_t *ast, node_id_t id) {
 }
 
 /* True when `id` is a direct unary `-` applied to an AST_NUMBER literal. */
-static bool is_negated_number(const ast_t *ast, node_id_t id, node_id_t *lit_out) {
+bool lw_is_negated_number(const ast_t *ast, node_id_t id, node_id_t *lit_out) {
     const ast_node_t *node = ast_get(ast, id);
     if (node == nullptr || node->kind != AST_UNARY || node->op != TOK_MINUS) {
         return false;
@@ -341,12 +302,12 @@ static bool is_negated_number(const ast_t *ast, node_id_t id, node_id_t *lit_out
 }
 
 /* Evaluates a numeric literal node (with optional unary `-` folding) into IR. */
-static ir_val_t lower_literal(lower_t *l, node_id_t lit_id, bool negated, type_id_t ty) {
+ir_val_t lw_lower_literal(lower_t *l, node_id_t lit_id, bool negated, type_id_t ty) {
     literal_val_t val = {0};
     literal_status_t st = type_eval_literal(l->check->ast, lit_id, negated,
                                             type_is_int(ty) ? ty : TYPE_NONE, &val);
     if (st != LITERAL_OK) {
-        fail(l, "failed to evaluate literal at node #%" PRIu32 " (status %d)", lit_id, (int)st);
+        lw_fail(l, "failed to evaluate literal at node #%" PRIu32 " (status %d)", lit_id, (int)st);
         return IR_VAL_NONE;
     }
     if (type_is_float(ty)) {
@@ -357,7 +318,7 @@ static ir_val_t lower_literal(lower_t *l, node_id_t lit_id, bool negated, type_i
             .aux_type = TYPE_NONE,
             .fval = val.f,
         };
-        return emit_inst(l, in, true);
+        return lw_emit_inst(l, in, true);
     }
     ir_inst_t in = {
         .op = IR_CONST_INT,
@@ -366,22 +327,62 @@ static ir_val_t lower_literal(lower_t *l, node_id_t lit_id, bool negated, type_i
         .aux_type = TYPE_NONE,
         .ival = val.u,
     };
-    return emit_inst(l, in, true);
+    return lw_emit_inst(l, in, true);
+}
+
+/* Accessors that transparently read either the main AST or an active hole AST. */
+const ast_t *lw_cur_ast(const lower_t *l) {
+    return l->hole_ast != nullptr ? l->hole_ast : l->check->ast;
+}
+
+type_id_t lw_cur_type_of(const lower_t *l, node_id_t id) {
+    if (l->hole_ast != nullptr) {
+        return id < l->hole_count ? l->hole_types[id] : TYPE_NONE;
+    }
+    return check_type_of(l->check, l->inst->id, id);
+}
+
+symbol_id_t lw_cur_symbol_of(const lower_t *l, node_id_t id) {
+    if (l->hole_ast != nullptr) {
+        return id < l->hole_count ? l->hole_symbols[id] : SYMBOL_NONE;
+    }
+    return check_symbol_of(l->check, l->inst->id, id);
+}
+
+shape_id_t lw_cur_shape_of(const lower_t *l, node_id_t id) {
+    if (l->hole_ast != nullptr) {
+        return id < l->hole_count ? l->hole_shapes[id] : SHAPE_NONE;
+    }
+    return l->check->names.shape_of[id];
+}
+
+uint8_t lw_cur_flags_of(const lower_t *l, node_id_t id) {
+    if (l->hole_ast != nullptr) {
+        return id < l->hole_count ? l->hole_flags[id] : 0;
+    }
+    return l->check->names.flags[id];
+}
+
+instance_id_t lw_cur_call_target(const lower_t *l, node_id_t id) {
+    if (l->hole_ast != nullptr) {
+        return id < l->hole_count ? l->hole_targets[id] : INSTANCE_NONE;
+    }
+    return check_call_target(l->check, l->inst->id, id);
 }
 
 /* Decodes an AST_STRING literal, interns it in the module pool, and emits IR_CONST_STR. */
-static ir_val_t lower_str_literal(lower_t *l, node_id_t id) {
+ir_val_t lw_lower_str_literal(lower_t *l, node_id_t id) {
     str_t decoded = {0};
-    string_status_t st = type_decode_string(l->arena, l->check->ast, id, &decoded);
+    string_status_t st = type_decode_string(l->arena, lw_cur_ast(l), id, &decoded);
     if (st == STRING_OOM) {
         l->oom = true;
         return IR_VAL_NONE;
     }
     if (st != STRING_OK) {
-        fail(l, "failed to decode string literal at node #%" PRIu32 " (status %d)", id, (int)st);
+        lw_fail(l, "failed to decode string literal at node #%" PRIu32 " (status %d)", id, (int)st);
         return IR_VAL_NONE;
     }
-    uint32_t str_id = intern_string(l, decoded);
+    uint32_t str_id = lw_intern_string(l, decoded);
     if (l->oom) {
         return IR_VAL_NONE;
     }
@@ -392,490 +393,220 @@ static ir_val_t lower_str_literal(lower_t *l, node_id_t id) {
         .aux_type = TYPE_NONE,
         .str_id = str_id,
     };
-    return emit_inst(l, in, true);
+    return lw_emit_inst(l, in, true);
 }
 
-/* Computes the type of a `#` constant expression directly from the AST. */
-static type_id_t const_expr_type(lower_t *l, node_id_t id, type_id_t int_hint) {
-    const ast_t *ast = l->check->ast;
-    const ast_node_t *node = ast_get(ast, id);
-    if (node == nullptr) {
-        return TYPE_NONE;
-    }
-    switch (node->kind) {
-    case AST_TRUE:
-    case AST_FALSE:
-        return TYPE_BOOL;
-    case AST_STRING:
-        return TYPE_STR;
-    case AST_NUMBER:
-    case AST_TAGGED: {
-        if (node->kind == AST_NUMBER && type_is_int_literal(ast, id) && type_is_int(int_hint)) {
-            return int_hint;
-        }
-        type_id_t ty = TYPE_ERROR;
-        if (type_check_literal(ast, id, false, &ty) == LITERAL_OK) {
-            return ty;
-        }
-        return TYPE_NONE;
-    }
-    case AST_GROUP:
-        return const_expr_type(l, node->a, int_hint);
-    case AST_UNARY: {
-        node_id_t lit = NODE_NONE;
-        if (is_negated_number(ast, id, &lit)) {
-            if (type_is_int_literal(ast, lit) && type_is_int(int_hint)) {
-                return int_hint;
-            }
-            type_id_t ty = TYPE_ERROR;
-            if (type_check_literal(ast, lit, true, &ty) == LITERAL_OK) {
-                return ty;
-            }
-            return TYPE_NONE;
-        }
-        if (node->op == TOK_BANG) {
-            return TYPE_BOOL;
-        }
-        return const_expr_type(l, node->a, int_hint);
-    }
-    case AST_CAST:
-        return type_from_width_name(ast_node_text(ast, node->a));
-    case AST_BINARY: {
-        token_kind_t op = (token_kind_t)node->op;
-        if (op == TOK_AMP_AMP || op == TOK_PIPE_PIPE || op == TOK_LT || op == TOK_LT_EQ ||
-            op == TOK_GT || op == TOK_GT_EQ || op == TOK_EQ_EQ || op == TOK_BANG_EQ ||
-            op == TOK_EQ_EQ_EQ || op == TOK_BANG_EQ_EQ) {
-            return TYPE_BOOL;
-        }
-        bool lit_l = is_int_literal_expr(ast, node->a);
-        bool lit_r = is_int_literal_expr(ast, node->b);
-        if (lit_l != lit_r) {
-            type_id_t other = const_expr_type(l, lit_l ? node->b : node->a, TYPE_NONE);
-            return type_is_int(other) ? other : const_expr_type(l, lit_l ? node->a : node->b, TYPE_NONE);
-        }
-        return const_expr_type(l, node->a, int_hint);
-    }
-    case AST_IDENT: {
-        symbol_id_t sym_id = l->check->names.symbol_of[id];
-        if (sym_id == SYMBOL_NONE) {
-            return TYPE_NONE;
-        }
-        const symbol_t *sym = &l->check->names.symbols.items[sym_id];
-        if (sym->fn_value != NODE_NONE) {
-            return TYPE_NONE;
-        }
-        const ast_node_t *decl = ast_get(ast, sym->decl);
-        if (decl == nullptr || decl->kind != AST_BIND_ITEM) {
-            return TYPE_NONE;
-        }
-        return const_expr_type(l, decl->b, TYPE_NONE);
-    }
-    default:
-        return TYPE_NONE;
-    }
-}
+ir_val_t lw_lower_expr(lower_t *l, node_id_t id);
 
-/* Lowers a `#` constant expression (or shape field default) into IR. */
-static ir_val_t lower_const_expr(lower_t *l, node_id_t id, type_id_t int_hint, type_id_t *ty_out);
-
-/* Lowers short-circuiting `&&` / `||` over constant expressions using a temp bool slot. */
-static ir_val_t lower_const_logical(lower_t *l, node_id_t left_id, node_id_t right_id,
-                                    bool is_and) {
-    type_id_t dummy = TYPE_NONE;
-    ir_val_t lhs = lower_const_expr(l, left_id, TYPE_NONE, &dummy);
-    if (l->oom || l->error != nullptr) {
-        return IR_VAL_NONE;
-    }
-    ir_slot_id_t tmp = alloc_temp_slot(l, TYPE_BOOL);
-    ir_block_id_t short_bb = new_block(l, is_and ? "and.short" : "or.short");
-    ir_block_id_t rhs_bb = new_block(l, is_and ? "and.rhs" : "or.rhs");
-    ir_block_id_t end_bb = new_block(l, is_and ? "and.end" : "or.end");
-    if (is_and) {
-        emit_cond_br(l, lhs, rhs_bb, short_bb);
-    } else {
-        emit_cond_br(l, lhs, short_bb, rhs_bb);
-    }
-
-    l->cur_bb = short_bb;
-    ir_val_t sv = emit_const_bool(l, !is_and);
-    emit_store_slot(l, tmp, sv);
-    emit_br(l, end_bb);
-
-    l->cur_bb = rhs_bb;
-    ir_val_t rhs = lower_const_expr(l, right_id, TYPE_NONE, &dummy);
-    emit_store_slot(l, tmp, rhs);
-    emit_br(l, end_bb);
-
-    l->cur_bb = end_bb;
-    return emit_load_slot(l, tmp, TYPE_BOOL);
-}
-
-static ir_val_t lower_const_expr(lower_t *l, node_id_t id, type_id_t int_hint, type_id_t *ty_out) {
-    const ast_t *ast = l->check->ast;
-    const ast_node_t *node = ast_get(ast, id);
-    if (node == nullptr) {
-        fail(l, "invalid constant node #%" PRIu32, id);
-        return IR_VAL_NONE;
-    }
-    switch (node->kind) {
-    case AST_TRUE:
-        if (ty_out != nullptr) {
-            *ty_out = TYPE_BOOL;
-        }
-        return emit_const_bool(l, true);
-    case AST_FALSE:
-        if (ty_out != nullptr) {
-            *ty_out = TYPE_BOOL;
-        }
-        return emit_const_bool(l, false);
-    case AST_STRING:
-        if (ty_out != nullptr) {
-            *ty_out = TYPE_STR;
-        }
-        return lower_str_literal(l, id);
-    case AST_NUMBER:
-    case AST_TAGGED: {
-        type_id_t ty = const_expr_type(l, id, int_hint);
-        if (ty_out != nullptr) {
-            *ty_out = ty;
-        }
-        return lower_literal(l, id, false, ty);
-    }
-    case AST_GROUP:
-        return lower_const_expr(l, node->a, int_hint, ty_out);
-    case AST_UNARY: {
-        node_id_t lit = NODE_NONE;
-        if (is_negated_number(ast, id, &lit)) {
-            type_id_t ty = const_expr_type(l, id, int_hint);
-            if (ty_out != nullptr) {
-                *ty_out = ty;
-            }
-            return lower_literal(l, lit, true, ty);
-        }
-        type_id_t op_ty = TYPE_NONE;
-        ir_val_t operand = lower_const_expr(l, node->a, int_hint, &op_ty);
-        if (l->oom || l->error != nullptr) {
-            return IR_VAL_NONE;
-        }
-        type_id_t res_ty = node->op == TOK_BANG ? TYPE_BOOL : op_ty;
-        if (ty_out != nullptr) {
-            *ty_out = res_ty;
-        }
-        return emit_unop(l, (token_kind_t)node->op, res_ty, operand);
-    }
-    case AST_CAST: {
-        type_id_t dst = type_from_width_name(ast_node_text(ast, node->a));
-        type_id_t src = TYPE_NONE;
-        ir_val_t operand = lower_const_expr(l, node->b, TYPE_NONE, &src);
-        if (l->oom || l->error != nullptr) {
-            return IR_VAL_NONE;
-        }
-        if (ty_out != nullptr) {
-            *ty_out = dst;
-        }
-        ir_inst_t in = {
-            .op = IR_CAST,
-            .tok_op = TOK_EOF,
-            .type = dst,
-            .aux_type = src,
-            .unop = {.operand = operand},
-        };
-        return emit_inst(l, in, true);
-    }
-    case AST_BINARY: {
-        token_kind_t op = (token_kind_t)node->op;
-        if (op == TOK_AMP_AMP || op == TOK_PIPE_PIPE) {
-            if (ty_out != nullptr) {
-                *ty_out = TYPE_BOOL;
-            }
-            return lower_const_logical(l, node->a, node->b, op == TOK_AMP_AMP);
-        }
-        bool lit_l = is_int_literal_expr(ast, node->a);
-        bool lit_r = is_int_literal_expr(ast, node->b);
-        type_id_t op_ty = TYPE_NONE;
-        ir_val_t lhs = IR_VAL_NONE;
-        ir_val_t rhs = IR_VAL_NONE;
-        if (lit_l != lit_r) {
-            if (lit_l) {
-                rhs = lower_const_expr(l, node->b, TYPE_NONE, &op_ty);
-                type_id_t lty = TYPE_NONE;
-                lhs = lower_const_expr(l, node->a, type_is_int(op_ty) ? op_ty : TYPE_NONE, &lty);
-                if (op_ty == TYPE_NONE) {
-                    op_ty = lty;
-                }
-            } else {
-                lhs = lower_const_expr(l, node->a, TYPE_NONE, &op_ty);
-                type_id_t rty = TYPE_NONE;
-                rhs = lower_const_expr(l, node->b, type_is_int(op_ty) ? op_ty : TYPE_NONE, &rty);
-                if (op_ty == TYPE_NONE) {
-                    op_ty = rty;
-                }
-            }
-        } else {
-            lhs = lower_const_expr(l, node->a, TYPE_NONE, &op_ty);
-            type_id_t rty = TYPE_NONE;
-            rhs = lower_const_expr(l, node->b, TYPE_NONE, &rty);
-        }
-        if (l->oom || l->error != nullptr) {
-            return IR_VAL_NONE;
-        }
-        type_id_t res_ty = const_expr_type(l, id, int_hint);
-        if (ty_out != nullptr) {
-            *ty_out = res_ty;
-        }
-        return emit_binop(l, op, op_ty, res_ty, lhs, rhs);
-    }
-    case AST_IDENT: {
-        symbol_id_t sym_id = l->check->names.symbol_of[id];
-        if (sym_id == SYMBOL_NONE) {
-            fail(l, "unresolved constant identifier at node #%" PRIu32, id);
-            return IR_VAL_NONE;
-        }
-        const symbol_t *sym = &l->check->names.symbols.items[sym_id];
-        if (sym->fn_value != NODE_NONE) {
-            type_id_t fty = check_type_of(l->check, l->inst->id, id);
-            if (ty_out != nullptr) {
-                *ty_out = fty;
-            }
-            return emit_const_fn(l, fty);
-        }
-        const ast_node_t *decl = ast_get(ast, sym->decl);
-        if (decl == nullptr || decl->kind != AST_BIND_ITEM) {
-            fail(l, "invalid constant declaration at node #%" PRIu32, sym->decl);
-            return IR_VAL_NONE;
-        }
-        return lower_const_expr(l, decl->b, int_hint, ty_out);
-    }
-    case AST_FUNCTION: {
-        type_id_t fty = check_type_of(l->check, l->inst->id, id);
-        if (ty_out != nullptr) {
-            *ty_out = fty;
-        }
-        return emit_const_fn(l, fty);
-    }
-    default:
-        fail(l, "unsupported constant node %s (#%" PRIu32 ")", ast_kind_name(node->kind), id);
-        return IR_VAL_NONE;
-    }
-}
-
-static ir_val_t lower_expr(lower_t *l, node_id_t id);
-
-/* Lowers short-circuiting `&&` / `||` into CFG blocks backed by a temp bool slot. */
 static ir_val_t lower_logical_binary(lower_t *l, node_id_t left_id, node_id_t right_id,
                                      bool is_and) {
-    ir_val_t lhs = lower_expr(l, left_id);
+    ir_val_t lhs = lw_lower_expr(l, left_id);
     if (l->oom || l->error != nullptr) {
         return IR_VAL_NONE;
     }
-    ir_slot_id_t tmp = alloc_temp_slot(l, TYPE_BOOL);
-    ir_block_id_t short_bb = new_block(l, is_and ? "and.short" : "or.short");
-    ir_block_id_t rhs_bb = new_block(l, is_and ? "and.rhs" : "or.rhs");
-    ir_block_id_t end_bb = new_block(l, is_and ? "and.end" : "or.end");
+    ir_slot_id_t tmp = lw_alloc_temp_slot(l, TYPE_BOOL);
+    ir_block_id_t short_bb = lw_new_block(l, is_and ? "and.short" : "or.short");
+    ir_block_id_t rhs_bb = lw_new_block(l, is_and ? "and.rhs" : "or.rhs");
+    ir_block_id_t end_bb = lw_new_block(l, is_and ? "and.end" : "or.end");
     if (is_and) {
-        emit_cond_br(l, lhs, rhs_bb, short_bb);
+        lw_emit_cond_br(l, lhs, rhs_bb, short_bb);
     } else {
-        emit_cond_br(l, lhs, short_bb, rhs_bb);
+        lw_emit_cond_br(l, lhs, short_bb, rhs_bb);
     }
 
     l->cur_bb = short_bb;
-    ir_val_t sv = emit_const_bool(l, !is_and);
-    emit_store_slot(l, tmp, sv);
-    emit_br(l, end_bb);
+    ir_val_t sv = lw_emit_const_bool(l, !is_and);
+    lw_emit_store_slot(l, tmp, sv);
+    lw_emit_br(l, end_bb);
 
     l->cur_bb = rhs_bb;
-    ir_val_t rhs = lower_expr(l, right_id);
-    emit_store_slot(l, tmp, rhs);
-    emit_br(l, end_bb);
+    ir_val_t rhs = lw_lower_expr(l, right_id);
+    lw_emit_store_slot(l, tmp, rhs);
+    lw_emit_br(l, end_bb);
 
     l->cur_bb = end_bb;
-    return emit_load_slot(l, tmp, TYPE_BOOL);
+    return lw_emit_load_slot(l, tmp, TYPE_BOOL);
 }
 
 /* Lowers a named shape literal `name{ f: v, ... }`, filling defaults for omitted fields. */
-static ir_val_t lower_named_struct(lower_t *l, node_id_t id, const ast_node_t *node, type_id_t ty) {
-    shape_id_t sid = l->check->names.shape_of[id];
-    if (sid == SHAPE_NONE || (size_t)sid >= l->check->names.shapes.len) {
-        fail(l, "missing shape for struct literal #%" PRIu32, id);
-        return IR_VAL_NONE;
-    }
-    const shape_info_t *shape = &l->check->names.shapes.items[sid];
-    ir_val_t *field_vals = shape->nfields > 0
-                               ? arena_alloc_zeroed(l->arena, shape->nfields * sizeof *field_vals)
-                               : nullptr;
-    bool *set = shape->nfields > 0 ? arena_alloc_zeroed(l->arena, shape->nfields * sizeof *set)
-                                   : nullptr;
-    if (shape->nfields > 0 && (field_vals == nullptr || set == nullptr)) {
-        l->oom = true;
-        return IR_VAL_NONE;
-    }
-
-    const ast_node_t *obj = ast_get(l->check->ast, node->b);
-    if (obj != nullptr && obj->kind == AST_OBJECT) {
-        node_list_t fields = ast_kids(l->check->ast, node->b);
-        for (uint32_t i = 0; i < fields.len; i++) {
-            const ast_node_t *f = ast_get(l->check->ast, fields.items[i]);
-            if (f == nullptr || f->kind != AST_OBJ_FIELD) {
-                continue;
-            }
-            str_t key = ast_node_text(l->check->ast, f->a);
-            const shape_member_t *mem = resolve_find_member(&l->check->names, sid, key);
-            if (mem == nullptr || mem->kind != MEMBER_FIELD) {
-                fail(l, "invalid field '%.*s' in shape '%.*s'", STR_ARG(key),
-                     STR_ARG(shape->name));
-                return IR_VAL_NONE;
-            }
-            ir_val_t v = lower_expr(l, f->b);
-            if (l->oom || l->error != nullptr) {
-                return IR_VAL_NONE;
-            }
-            field_vals[mem->field_index] = v;
-            set[mem->field_index] = true;
-        }
-    }
-
-    for (size_t i = 0; i < shape->members.len; i++) {
-        const shape_member_t *mem = &shape->members.items[i];
-        if (mem->kind != MEMBER_FIELD || set[mem->field_index]) {
-            continue;
-        }
-        if (mem->default_expr == NODE_NONE) {
-            fail(l, "missing required field '%.*s' in shape '%.*s'", STR_ARG(mem->name),
-                 STR_ARG(shape->name));
-            return IR_VAL_NONE;
-        }
-        type_id_t ft = check_field_type(l->check, sid, mem->field_index);
-        type_id_t dummy = TYPE_NONE;
-        ir_val_t v = lower_const_expr(l, mem->default_expr, type_is_int(ft) ? ft : TYPE_NONE,
-                                      &dummy);
-        if (l->oom || l->error != nullptr) {
-            return IR_VAL_NONE;
-        }
-        field_vals[mem->field_index] = v;
-    }
-
-    uint32_t arg_start = (uint32_t)l->fn->args.len;
-    for (uint32_t f = 0; f < shape->nfields; f++) {
-        if (!array_push(l->arena, &l->fn->args, field_vals[f])) {
-            l->oom = true;
-            return IR_VAL_NONE;
-        }
-    }
-    ir_inst_t in = {
-        .op = IR_STRUCT_INIT,
-        .tok_op = TOK_EOF,
-        .type = ty,
-        .aux_type = TYPE_NONE,
-        .struct_init = {.shape = sid, .arg_start = arg_start, .arg_count = shape->nfields},
-    };
-    return emit_inst(l, in, true);
-}
 
 static bool is_fn_type(const lower_t *l, type_id_t id) {
     const type_t *t = type_get(&l->check->types, id);
     return t != nullptr && t->kind == TYPE_KIND_FN;
 }
 
-static ir_val_t load_receiver(lower_t *l, shape_id_t sid) {
-    if (!l->info->is_method || l->info->recv_sym == SYMBOL_NONE) {
-        fail(l, "receiver used outside method in instance %" PRIu32, l->inst->id);
-        return IR_VAL_NONE;
-    }
-    const symbol_t *rsym = &l->check->names.symbols.items[l->info->recv_sym];
-    if (rsym->slot.index >= l->inst->nslots) {
-        fail(l, "missing receiver slot in instance %" PRIu32, l->inst->id);
-        return IR_VAL_NONE;
-    }
-    type_id_t rty = l->inst->slot_types[rsym->slot.index];
-    (void)sid;
-    return emit_load_slot(l, rsym->slot.index, rty);
-}
 
-static ir_val_t lower_expr(lower_t *l, node_id_t id) {
-    const ast_t *ast = l->check->ast;
+ir_val_t lw_lower_expr(lower_t *l, node_id_t id) {
+    const ast_t *ast = lw_cur_ast(l);
     const ast_node_t *node = ast_get(ast, id);
     if (node == nullptr) {
-        fail(l, "missing AST node #%" PRIu32, id);
+        lw_fail(l, "missing AST node #%" PRIu32, id);
         return IR_VAL_NONE;
     }
-    type_id_t ty = check_type_of(l->check, l->inst->id, id);
+    type_id_t ty = lw_cur_type_of(l, id);
     if (ty == TYPE_NONE || type_is_sentinel(ty)) {
-        fail(l, "missing checked type for %s (#%" PRIu32 ") in instance %" PRIu32,
+        lw_fail(l, "missing checked type for %s (#%" PRIu32 ") in instance %" PRIu32,
              ast_kind_name(node->kind), id, l->inst->id);
         return IR_VAL_NONE;
     }
 
     switch (node->kind) {
     case AST_NUMBER:
-    case AST_TAGGED:
-        return lower_literal(l, id, false, ty);
+    case AST_TAGGED: {
+        literal_val_t val = {0};
+        literal_status_t st = type_eval_literal(ast, id, false,
+                                                type_is_int(ty) ? ty : TYPE_NONE, &val);
+        if (st != LITERAL_OK) {
+            lw_fail(l, "failed to evaluate literal at node #%" PRIu32 " (status %d)", id, (int)st);
+            return IR_VAL_NONE;
+        }
+        if (type_is_float(ty)) {
+            ir_inst_t in = {.op = IR_CONST_FLOAT, .tok_op = TOK_EOF, .type = ty,
+                            .aux_type = TYPE_NONE, .fval = val.f};
+            return lw_emit_inst(l, in, true);
+        }
+        ir_inst_t in = {.op = IR_CONST_INT, .tok_op = TOK_EOF, .type = ty,
+                        .aux_type = TYPE_NONE, .ival = val.u};
+        return lw_emit_inst(l, in, true);
+    }
     case AST_TRUE:
-        return emit_const_bool(l, true);
+        return lw_emit_const_bool(l, true);
     case AST_FALSE:
-        return emit_const_bool(l, false);
+        return lw_emit_const_bool(l, false);
     case AST_STRING:
-        return lower_str_literal(l, id);
+        if (l->hole_ast == nullptr && check_interp_of(l->check, id) != nullptr) {
+            return lw_lower_interp_string(l, id);
+        }
+        return lw_lower_str_literal(l, id);
+    case AST_LIST: {
+        node_list_t elems = ast_kids(ast, id);
+        ir_val_t *vals = elems.len > 0 ? arena_alloc(l->arena, elems.len * sizeof *vals) : nullptr;
+        if (elems.len > 0 && vals == nullptr) {
+            l->oom = true;
+            return IR_VAL_NONE;
+        }
+        for (uint32_t i = 0; i < elems.len; i++) {
+            vals[i] = lw_lower_expr(l, elems.items[i]);
+            if (l->oom || l->error != nullptr) {
+                return IR_VAL_NONE;
+            }
+        }
+        uint32_t start = (uint32_t)l->fn->args.len;
+        for (uint32_t i = 0; i < elems.len; i++) {
+            if (!array_push(l->arena, &l->fn->args, vals[i])) {
+                l->oom = true;
+                return IR_VAL_NONE;
+            }
+        }
+        ir_inst_t in = {
+            .op = IR_LIST_NEW,
+            .tok_op = TOK_EOF,
+            .type = ty,
+            .aux_type = TYPE_NONE,
+            .list_new = {
+                .arg_start = start,
+                .arg_count = elems.len,
+                .kind = IR_ALLOC_NONE,
+                .scope_id = UINT32_MAX,
+            },
+        };
+        return lw_emit_inst(l, in, true);
+    }
+    case AST_INDEX: {
+        ir_val_t list = lw_lower_expr(l, node->a);
+        ir_val_t idx = lw_lower_expr(l, node->b);
+        if (l->oom || l->error != nullptr) {
+            return IR_VAL_NONE;
+        }
+        type_id_t idx_ty = lw_cur_type_of(l, node->b);
+        ir_inst_t in = {
+            .op = IR_LIST_GET,
+            .tok_op = TOK_EOF,
+            .type = ty,
+            .aux_type = idx_ty,
+            .binop = {.lhs = list, .rhs = idx},
+        };
+        return lw_emit_inst(l, in, true);
+    }
     case AST_GROUP:
-        return lower_expr(l, node->a);
+        return lw_lower_expr(l, node->a);
     case AST_FUNCTION:
-        return emit_const_fn(l, ty);
+        return lw_emit_const_fn(l, ty);
     case AST_IDENT: {
-        symbol_id_t sym_id = check_symbol_of(l->check, l->inst->id, id);
+        symbol_id_t sym_id = lw_cur_symbol_of(l, id);
         if (sym_id == SYMBOL_NONE) {
-            fail(l, "missing symbol for ident #%" PRIu32, id);
+            lw_fail(l, "missing symbol for ident #%" PRIu32, id);
             return IR_VAL_NONE;
         }
         const symbol_t *sym = &l->check->names.symbols.items[sym_id];
         if (sym->fn_value != NODE_NONE || is_fn_type(l, ty)) {
-            return emit_const_fn(l, ty);
+            return lw_emit_const_fn(l, ty);
         }
         if (sym->kind == BIND_HASH &&
             (l->check->names.flags[sym->decl] & RESOLVE_F_CONSTANT) != 0) {
-            const ast_node_t *decl = ast_get(ast, sym->decl);
+            const ast_node_t *decl = ast_get(l->check->ast, sym->decl);
             if (decl == nullptr || decl->kind != AST_BIND_ITEM) {
-                fail(l, "invalid '#' constant declaration #%" PRIu32, sym->decl);
+                lw_fail(l, "invalid '#' constant declaration #%" PRIu32, sym->decl);
                 return IR_VAL_NONE;
             }
             type_id_t dummy = TYPE_NONE;
-            return lower_const_expr(l, decl->b, TYPE_NONE, &dummy);
+            const ast_t *saved_hole = l->hole_ast;
+            l->hole_ast = nullptr;
+            ir_val_t cv = lw_lower_const_expr(l, decl->b, TYPE_NONE, &dummy);
+            l->hole_ast = saved_hole;
+            return cv;
         }
         if (sym->fn != l->inst->key.fn.node || sym->slot.index >= l->inst->nslots) {
-            fail(l, "missing slot %" PRIu32 " for symbol %" PRIu32 " in instance %" PRIu32,
+            lw_fail(l, "missing slot %" PRIu32 " for symbol %" PRIu32 " in instance %" PRIu32,
                  sym->slot.index, sym_id, l->inst->id);
             return IR_VAL_NONE;
         }
-        return emit_load_slot(l, sym->slot.index, ty);
+        return lw_emit_load_slot(l, sym->slot.index, ty);
     }
     case AST_UNARY: {
         node_id_t lit = NODE_NONE;
-        if (is_negated_number(ast, id, &lit)) {
-            return lower_literal(l, lit, true, ty);
+        if (lw_is_negated_number(ast, id, &lit)) {
+            literal_val_t val = {0};
+            literal_status_t st = type_eval_literal(ast, lit, true,
+                                                    type_is_int(ty) ? ty : TYPE_NONE, &val);
+            if (st != LITERAL_OK) {
+                lw_fail(l, "failed to evaluate negated literal at node #%" PRIu32, lit);
+                return IR_VAL_NONE;
+            }
+            if (type_is_float(ty)) {
+                ir_inst_t in = {.op = IR_CONST_FLOAT, .tok_op = TOK_EOF, .type = ty,
+                                .aux_type = TYPE_NONE, .fval = val.f};
+                return lw_emit_inst(l, in, true);
+            }
+            ir_inst_t in = {.op = IR_CONST_INT, .tok_op = TOK_EOF, .type = ty,
+                            .aux_type = TYPE_NONE, .ival = val.u};
+            return lw_emit_inst(l, in, true);
         }
-        ir_val_t operand = lower_expr(l, node->a);
+        ir_val_t operand = lw_lower_expr(l, node->a);
         if (l->oom || l->error != nullptr) {
             return IR_VAL_NONE;
         }
-        return emit_unop(l, (token_kind_t)node->op, ty, operand);
+        return lw_emit_unop(l, (token_kind_t)node->op, ty, operand);
     }
     case AST_BINARY: {
         token_kind_t op = (token_kind_t)node->op;
         if (op == TOK_AMP_AMP || op == TOK_PIPE_PIPE) {
             return lower_logical_binary(l, node->a, node->b, op == TOK_AMP_AMP);
         }
-        ir_val_t lhs = lower_expr(l, node->a);
-        ir_val_t rhs = lower_expr(l, node->b);
+        ir_val_t lhs = lw_lower_expr(l, node->a);
+        ir_val_t rhs = lw_lower_expr(l, node->b);
         if (l->oom || l->error != nullptr) {
             return IR_VAL_NONE;
         }
-        type_id_t op_ty = check_type_of(l->check, l->inst->id, node->a);
-        return emit_binop(l, op, op_ty, ty, lhs, rhs);
+        type_id_t op_ty = lw_cur_type_of(l, node->a);
+        return lw_emit_binop(l, op, op_ty, ty, lhs, rhs);
     }
     case AST_CAST: {
-        ir_val_t operand = lower_expr(l, node->b);
+        ir_val_t operand = lw_lower_expr(l, node->b);
         if (l->oom || l->error != nullptr) {
             return IR_VAL_NONE;
         }
-        type_id_t src = check_type_of(l->check, l->inst->id, node->b);
+        type_id_t src = lw_cur_type_of(l, node->b);
         ir_inst_t in = {
             .op = IR_CAST,
             .tok_op = TOK_EOF,
@@ -883,51 +614,61 @@ static ir_val_t lower_expr(lower_t *l, node_id_t id) {
             .aux_type = src,
             .unop = {.operand = operand},
         };
-        return emit_inst(l, in, true);
+        return lw_emit_inst(l, in, true);
     }
     case AST_NAMED_STRUCT:
-        return lower_named_struct(l, id, node, ty);
+        return lw_lower_named_struct(l, id, node, ty);
     case AST_FIELD: {
-        ir_val_t base = lower_expr(l, node->a);
+        ir_val_t base = lw_lower_expr(l, node->a);
         if (l->oom || l->error != nullptr) {
             return IR_VAL_NONE;
         }
-        type_id_t base_ty = check_type_of(l->check, l->inst->id, node->a);
-        shape_id_t sid = type_shape_id(&l->check->types, base_ty);
+        type_id_t base_ty = lw_cur_type_of(l, node->a);
         str_t fname = ast_node_text(ast, node->b);
+        if (type_is_list(&l->check->types, base_ty) && str_eq_cstr(fname, "len")) {
+            ir_inst_t in = {
+                .op = IR_LIST_LEN,
+                .tok_op = TOK_EOF,
+                .type = TYPE_I64,
+                .aux_type = base_ty,
+                .unop = {.operand = base},
+            };
+            return lw_emit_inst(l, in, true);
+        }
+        shape_id_t sid = type_shape_id(&l->check->types, base_ty);
         const shape_member_t *mem = resolve_find_member(&l->check->names, sid, fname);
         if (mem == nullptr || mem->kind != MEMBER_FIELD) {
-            fail(l, "missing field '%.*s' at node #%" PRIu32, STR_ARG(fname), id);
+            lw_fail(l, "missing field '%.*s' at node #%" PRIu32, STR_ARG(fname), id);
             return IR_VAL_NONE;
         }
-        return emit_field_get(l, base, sid, mem->field_index, ty);
+        return lw_emit_field_get(l, base, sid, mem->field_index, ty);
     }
     case AST_RECEIVER: {
-        shape_id_t sid = l->check->names.shape_of[id];
-        ir_val_t self = load_receiver(l, sid);
+        shape_id_t sid = lw_cur_shape_of(l, id);
+        ir_val_t self = lw_load_receiver(l, sid);
         if (l->oom || l->error != nullptr || node->a == NODE_NONE) {
             return self;
         }
         str_t fname = ast_node_text(ast, node->a);
         const shape_member_t *mem = resolve_find_member(&l->check->names, sid, fname);
         if (mem == nullptr || mem->kind != MEMBER_FIELD) {
-            fail(l, "missing receiver field '%.*s' at node #%" PRIu32, STR_ARG(fname), id);
+            lw_fail(l, "missing receiver field '%.*s' at node #%" PRIu32, STR_ARG(fname), id);
             return IR_VAL_NONE;
         }
-        return emit_field_get(l, self, sid, mem->field_index, ty);
+        return lw_emit_field_get(l, self, sid, mem->field_index, ty);
     }
     case AST_CALL: {
-        if ((l->check->names.flags[id] & RESOLVE_F_BUILTIN_PRINT) != 0) {
+        if ((lw_cur_flags_of(l, id) & RESOLVE_F_BUILTIN_PRINT) != 0) {
             node_list_t arg_nodes = ast_kids(ast, id);
             if (arg_nodes.len != 1) {
-                fail(l, "invalid arity for builtin print");
+                lw_fail(l, "invalid arity for builtin print");
                 return IR_VAL_NONE;
             }
-            ir_val_t arg = lower_expr(l, arg_nodes.items[0]);
+            ir_val_t arg = lw_lower_expr(l, arg_nodes.items[0]);
             if (l->oom || l->error != nullptr) {
                 return IR_VAL_NONE;
             }
-            type_id_t aty = check_type_of(l->check, l->inst->id, arg_nodes.items[0]);
+            type_id_t aty = lw_cur_type_of(l, arg_nodes.items[0]);
             ir_inst_t in = {
                 .op = IR_PRINT,
                 .tok_op = TOK_EOF,
@@ -935,12 +676,12 @@ static ir_val_t lower_expr(lower_t *l, node_id_t id) {
                 .aux_type = aty,
                 .unop = {.operand = arg},
             };
-            (void)emit_inst(l, in, false);
+            (void)lw_emit_inst(l, in, false);
             return IR_VAL_NONE;
         }
-        instance_id_t target = check_call_target(l->check, l->inst->id, id);
+        instance_id_t target = lw_cur_call_target(l, id);
         if (target == INSTANCE_NONE || target >= l->check->instances.len) {
-            fail(l, "missing call target for call #%" PRIu32 " in instance %" PRIu32,
+            lw_fail(l, "missing call target for call #%" PRIu32 " in instance %" PRIu32,
                  id, l->inst->id);
             return IR_VAL_NONE;
         }
@@ -958,14 +699,14 @@ static ir_val_t lower_expr(lower_t *l, node_id_t id) {
         uint32_t base = 0;
         if (is_method) {
             if (callee->kind == AST_RECEIVER) {
-                vals[0] = load_receiver(l, l->check->names.shape_of[node->a]);
+                vals[0] = lw_load_receiver(l, lw_cur_shape_of(l, node->a));
             } else {
-                vals[0] = lower_expr(l, callee->a);
+                vals[0] = lw_lower_expr(l, callee->a);
             }
             base = 1;
         }
         for (uint32_t i = 0; i < arg_nodes.len; i++) {
-            vals[base + i] = lower_expr(l, arg_nodes.items[i]);
+            vals[base + i] = lw_lower_expr(l, arg_nodes.items[i]);
         }
         if (l->oom || l->error != nullptr) {
             return IR_VAL_NONE;
@@ -984,234 +725,35 @@ static ir_val_t lower_expr(lower_t *l, node_id_t id) {
             .aux_type = TYPE_NONE,
             .call = {.target = target, .arg_start = arg_start, .arg_count = total},
         };
-        return emit_inst(l, in, true);
+        return lw_emit_inst(l, in, true);
     }
     default:
-        fail(l, "unsupported expression %s (#%" PRIu32 ")", ast_kind_name(node->kind), id);
+        lw_fail(l, "unsupported expression %s (#%" PRIu32 ")", ast_kind_name(node->kind), id);
         return IR_VAL_NONE;
     }
 }
 
-static void store_symbol(lower_t *l, symbol_id_t sym_id, ir_val_t val) {
+void lw_store_symbol(lower_t *l, symbol_id_t sym_id, ir_val_t val) {
     if (sym_id == SYMBOL_NONE || sym_id >= l->check->names.symbols.len) {
-        fail(l, "invalid symbol %" PRIu32 " for store", sym_id);
+        lw_fail(l, "invalid symbol %" PRIu32 " for store", sym_id);
         return;
     }
     const symbol_t *sym = &l->check->names.symbols.items[sym_id];
     if (sym->fn != l->inst->key.fn.node || sym->slot.index >= l->inst->nslots) {
-        fail(l, "slot out of range for symbol %" PRIu32, sym_id);
+        lw_fail(l, "slot out of range for symbol %" PRIu32, sym_id);
         return;
     }
     type_id_t st = l->inst->slot_types[sym->slot.index];
     if (st == TYPE_NONE || st == TYPE_UNIT || type_is_sentinel(st)) {
         return;
     }
-    emit_store_slot(l, sym->slot.index, val);
+    lw_emit_store_slot(l, sym->slot.index, val);
 }
 
-static void lower_block(lower_t *l, node_id_t block_id);
+void lw_lower_block(lower_t *l, node_id_t block_id);
 
 /* Lowers a contiguous `?` / `: cond` / `:` chain starting at `stmts[start]`. */
-static uint32_t lower_if_chain(lower_t *l, node_list_t stmts, uint32_t start) {
-    const ast_t *ast = l->check->ast;
-    uint32_t end = start + 1;
-    while (end < stmts.len) {
-        if ((l->check->names.flags[stmts.items[end]] & RESOLVE_F_UNREACHABLE) != 0) {
-            break;
-        }
-        const ast_node_t *next = ast_get(ast, stmts.items[end]);
-        if (next == nullptr || next->kind != AST_ELSE) {
-            break;
-        }
-        end++;
-    }
 
-    ir_block_id_t merge_bb = new_block(l, "if.end");
-    bool merge_reachable = false;
-    bool fell_through = true;
-
-    for (uint32_t i = start; i < end && !l->oom && l->error == nullptr; i++) {
-        const ast_node_t *branch = ast_get(ast, stmts.items[i]);
-        if (branch->a != NODE_NONE) {
-            ir_val_t cond = lower_expr(l, branch->a);
-            if (l->oom || l->error != nullptr) {
-                return end;
-            }
-            ir_block_id_t then_bb = new_block(l, "if.then");
-            ir_block_id_t next_bb = new_block(l, "if.next");
-            emit_cond_br(l, cond, then_bb, next_bb);
-
-            l->cur_bb = then_bb;
-            lower_block(l, branch->b);
-            if (!cur_terminated(l)) {
-                emit_br(l, merge_bb);
-                merge_reachable = true;
-            }
-            l->cur_bb = next_bb;
-        } else {
-            lower_block(l, branch->b);
-            if (!cur_terminated(l)) {
-                emit_br(l, merge_bb);
-                merge_reachable = true;
-            }
-            fell_through = false;
-            break;
-        }
-    }
-
-    if (fell_through && !cur_terminated(l)) {
-        emit_br(l, merge_bb);
-        merge_reachable = true;
-    }
-
-    if (merge_reachable) {
-        l->cur_bb = merge_bb;
-    }
-    return end;
-}
-
-/* Lowers a `*` loop (infinite or conditional). */
-static void lower_loop(lower_t *l, const ast_node_t *node) {
-    bool has_cond = node->b != NODE_NONE;
-    ir_block_id_t cond_bb = has_cond ? new_block(l, "loop.cond") : 0;
-    ir_block_id_t body_bb = new_block(l, "loop.body");
-    ir_block_id_t exit_bb = new_block(l, "loop.end");
-
-    if (has_cond) {
-        emit_br(l, cond_bb);
-        l->cur_bb = cond_bb;
-        ir_val_t cond = lower_expr(l, node->b);
-        if (l->oom || l->error != nullptr) {
-            return;
-        }
-        emit_cond_br(l, cond, body_bb, exit_bb);
-    } else {
-        emit_br(l, body_bb);
-    }
-
-    loop_ctx_t ctx = {
-        .continue_bb = has_cond ? cond_bb : body_bb,
-        .break_bb = exit_bb,
-        .scope_depth = (uint32_t)l->scope_stack.len,
-        .has_break = has_cond,
-    };
-    if (!array_push(l->arena, &l->loops, ctx)) {
-        l->oom = true;
-        return;
-    }
-
-    l->cur_bb = body_bb;
-    lower_block(l, node->c);
-    if (!cur_terminated(l)) {
-        emit_br(l, ctx.continue_bb);
-    }
-
-    bool exit_reachable = l->loops.items[l->loops.len - 1].has_break;
-    l->loops.len--;
-
-    if (exit_reachable) {
-        l->cur_bb = exit_bb;
-    }
-}
-
-/* Lowers a `|` match statement. First matching arm wins; `:` is default. */
-static void lower_match(lower_t *l, node_id_t id, const ast_node_t *node) {
-    const ast_t *ast = l->check->ast;
-    type_id_t subj_ty = check_type_of(l->check, l->inst->id, node->a);
-    ir_val_t subj = lower_expr(l, node->a);
-    if (l->oom || l->error != nullptr) {
-        return;
-    }
-
-    /* Store the scrutinee in a temp slot so every arm block reloads it locally
-     * (xo IR values are block-local and may not cross CFG edges). */
-    ir_slot_id_t subj_slot = alloc_temp_slot(l, subj_ty);
-    emit_store_slot(l, subj_slot, subj);
-
-    node_list_t arms = ast_kids(ast, id);
-    ir_block_id_t merge_bb = new_block(l, "match.end");
-    bool merge_reachable = false;
-    bool saw_default = false;
-    bool saw_true = false;
-    bool saw_false = false;
-
-    for (uint32_t i = 0; i < arms.len && !l->oom && l->error == nullptr; i++) {
-        node_id_t arm_id = arms.items[i];
-        if ((l->check->names.flags[arm_id] & RESOLVE_F_UNREACHABLE) != 0) {
-            break;
-        }
-        const ast_node_t *arm = ast_get(ast, arm_id);
-        if (arm == nullptr) {
-            continue;
-        }
-
-        if (arm->kind == AST_ARM_COLON ||
-            (arm->kind == AST_ARM_PIPE && saw_false) ||
-            (arm->kind == AST_ARM_FALSE && saw_true)) {
-            lower_block(l, arm->a);
-            if (!cur_terminated(l)) {
-                emit_br(l, merge_bb);
-                merge_reachable = true;
-            }
-            saw_default = true;
-            break;
-        }
-
-        ir_block_id_t arm_bb = new_block(l, "match.arm");
-        ir_block_id_t next_bb = new_block(l, "match.next");
-
-        if (arm->kind == AST_ARM_PIPE || arm->kind == AST_ARM_FALSE) {
-            bool want_true = arm->kind == AST_ARM_PIPE;
-            if (want_true) {
-                saw_true = true;
-            } else {
-                saw_false = true;
-            }
-            ir_val_t s = emit_load_slot(l, subj_slot, subj_ty);
-            ir_val_t cond = want_true ? s : emit_unop(l, TOK_BANG, TYPE_BOOL, s);
-            emit_cond_br(l, cond, arm_bb, next_bb);
-        } else if (arm->kind == AST_ARM_COND) {
-            node_list_t conds = ast_kids(ast, arm_id);
-            for (uint32_t j = 0; j < conds.len; j++) {
-                ir_val_t s = emit_load_slot(l, subj_slot, subj_ty);
-                ir_val_t cv = lower_expr(l, conds.items[j]);
-                if (l->oom || l->error != nullptr) {
-                    return;
-                }
-                ir_val_t eq = emit_binop(l, TOK_EQ_EQ, subj_ty, TYPE_BOOL, s, cv);
-                if (j + 1 < conds.len) {
-                    ir_block_id_t try_next = new_block(l, "match.or");
-                    emit_cond_br(l, eq, arm_bb, try_next);
-                    l->cur_bb = try_next;
-                } else {
-                    emit_cond_br(l, eq, arm_bb, next_bb);
-                }
-            }
-        } else {
-            fail(l, "unsupported match arm %s (#%" PRIu32 ")", ast_kind_name(arm->kind), arm_id);
-            return;
-        }
-
-        l->cur_bb = arm_bb;
-        lower_block(l, arm->a);
-        if (!cur_terminated(l)) {
-            emit_br(l, merge_bb);
-            merge_reachable = true;
-        }
-        l->cur_bb = next_bb;
-    }
-
-    if (!saw_default && !cur_terminated(l)) {
-        emit_br(l, merge_bb);
-        merge_reachable = true;
-    }
-
-    if (merge_reachable) {
-        l->cur_bb = merge_bb;
-    }
-}
-
-/* Lowers one `AST_BIND_ITEM` of a `$`, `~`, or `#` statement. */
 static void lower_bind_item(lower_t *l, node_id_t item_id) {
     const ast_node_t *item = ast_get(l->check->ast, item_id);
     if (item == nullptr || item->kind != AST_BIND_ITEM) {
@@ -1219,139 +761,81 @@ static void lower_bind_item(lower_t *l, node_id_t item_id) {
     }
     const ast_node_t *init = ast_get(l->check->ast, item->b);
     if (init == nullptr) {
-        fail(l, "bind item #%" PRIu32 " has no initializer", item_id);
+        lw_fail(l, "bind item #%" PRIu32 " has no initializer", item_id);
         return;
     }
     /* A function literal binds no runtime value. */
     if (init->kind == AST_FUNCTION) {
         return;
     }
-    ir_val_t val = lower_expr(l, item->b);
+    ir_val_t val = lw_lower_expr(l, item->b);
     if (l->oom || l->error != nullptr) {
         return;
     }
     symbol_id_t sym_id = check_symbol_of(l->check, l->inst->id, item_id);
-    store_symbol(l, sym_id, val);
+    lw_store_symbol(l, sym_id, val);
+}
+
+/* Lowers an index or append assignment (`~ xs[i] = v`, `~ xs[] = v`, `~ obj.f[] = v`, `~ .f[i] = v`). */
+void lw_lower_index_assign(lower_t *l, const ast_node_t *node) {
+    const ast_t *ast = l->check->ast;
+    const ast_node_t *leaf = ast_get(ast, node->a);
+    bool is_append = (leaf->flags & AST_F_APPEND) != 0;
+    ir_val_t list_val = lw_lower_expr(l, leaf->a);
+    ir_val_t idx_val = is_append ? IR_VAL_NONE : lw_lower_expr(l, leaf->b);
+    ir_val_t rhs = lw_lower_expr(l, node->b);
+    if (l->oom || l->error != nullptr) {
+        return;
+    }
+    type_id_t list_ty = check_type_of(l->check, l->inst->id, leaf->a);
+    type_id_t elem_ty = type_list_elem(&l->check->types, list_ty);
+    if (is_append) {
+        ir_inst_t in = {
+            .op = IR_LIST_PUSH,
+            .tok_op = TOK_EOF,
+            .type = TYPE_UNIT,
+            .aux_type = elem_ty,
+            .binop = {.lhs = list_val, .rhs = rhs},
+        };
+        (void)lw_emit_inst(l, in, false);
+    } else {
+        type_id_t idx_ty = check_type_of(l->check, l->inst->id, leaf->b);
+        ir_inst_t in = {
+            .op = IR_LIST_SET,
+            .tok_op = TOK_EOF,
+            .type = TYPE_UNIT,
+            .aux_type = elem_ty,
+            .list_set = {
+                .list = list_val,
+                .index = idx_val,
+                .val = rhs,
+                .index_type = idx_ty,
+            },
+        };
+        (void)lw_emit_inst(l, in, false);
+    }
 }
 
 /* Lowers a field or nested-field assignment (`~ x.f = v`, `~ x.a.b = v`, `~ .f = v`). */
-static void lower_field_assign(lower_t *l, const ast_node_t *node) {
-    const ast_t *ast = l->check->ast;
-    array_t(node_id_t) rev_nodes = {0};
-    node_id_t cur_id = node->a;
-    const ast_node_t *cur = ast_get(ast, cur_id);
-    while (cur != nullptr && cur->kind == AST_FIELD) {
-        if (!array_push(l->arena, &rev_nodes, cur_id)) {
-            l->oom = true;
-            return;
-        }
-        cur_id = cur->a;
-        cur = ast_get(ast, cur_id);
-    }
-    if (cur == nullptr) {
-        fail(l, "missing field assignment target");
-        return;
-    }
 
-    ir_slot_id_t root_slot = 0;
-    shape_id_t sid = SHAPE_NONE;
-    array_t(uint32_t) path = {0};
-
-    if (cur->kind == AST_RECEIVER) {
-        if (!l->info->is_method || l->info->recv_sym == SYMBOL_NONE) {
-            fail(l, "receiver assignment outside method in instance %" PRIu32, l->inst->id);
-            return;
-        }
-        const symbol_t *rsym = &l->check->names.symbols.items[l->info->recv_sym];
-        root_slot = rsym->slot.index;
-        sid = l->check->names.shape_of[cur_id];
-        str_t fname = ast_node_text(ast, cur->a);
-        const shape_member_t *mem = resolve_find_member(&l->check->names, sid, fname);
-        if (mem == nullptr || mem->kind != MEMBER_FIELD) {
-            fail(l, "missing receiver field '%.*s'", STR_ARG(fname));
-            return;
-        }
-        if (!array_push(l->arena, &path, mem->field_index)) {
-            l->oom = true;
-            return;
-        }
-        sid = type_shape_id(&l->check->types, check_field_type(l->check, sid, mem->field_index));
-    } else if (cur->kind == AST_IDENT) {
-        symbol_id_t sym_id = check_symbol_of(l->check, l->inst->id, cur_id);
-        if (sym_id == SYMBOL_NONE) {
-            fail(l, "missing symbol for field assignment root #%" PRIu32, cur_id);
-            return;
-        }
-        const symbol_t *sym = &l->check->names.symbols.items[sym_id];
-        root_slot = sym->slot.index;
-        sid = type_shape_id(&l->check->types, l->inst->slot_types[root_slot]);
-    } else {
-        fail(l, "unsupported field assignment root %s (#%" PRIu32 ")", ast_kind_name(cur->kind),
-             cur_id);
-        return;
-    }
-
-    for (size_t i = rev_nodes.len; i-- > 0;) {
-        const ast_node_t *step = ast_get(ast, rev_nodes.items[i]);
-        str_t fname = ast_node_text(ast, step->b);
-        const shape_member_t *mem = resolve_find_member(&l->check->names, sid, fname);
-        if (mem == nullptr || mem->kind != MEMBER_FIELD) {
-            fail(l, "missing field '%.*s' in assignment path", STR_ARG(fname));
-            return;
-        }
-        if (!array_push(l->arena, &path, mem->field_index)) {
-            l->oom = true;
-            return;
-        }
-        sid = type_shape_id(&l->check->types, check_field_type(l->check, sid, mem->field_index));
-    }
-
-    ir_val_t val = lower_expr(l, node->b);
-    if (l->oom || l->error != nullptr) {
-        return;
-    }
-
-    uint32_t path_start = (uint32_t)l->fn->field_paths.len;
-    for (size_t i = 0; i < path.len; i++) {
-        if (!array_push(l->arena, &l->fn->field_paths, path.items[i])) {
-            l->oom = true;
-            return;
-        }
-    }
-    ir_inst_t in = {
-        .op = IR_FIELD_SET,
-        .tok_op = TOK_EOF,
-        .type = TYPE_UNIT,
-        .aux_type = TYPE_NONE,
-        .field_set = {
-            .slot = root_slot,
-            .path_start = path_start,
-            .path_len = (uint32_t)path.len,
-            .val = val,
-        },
-    };
-    (void)emit_inst(l, in, false);
-}
-
-/* Lowers a `^` return statement, unwinding every active lexical scope first. */
 static void lower_return(lower_t *l, const ast_node_t *node) {
     if (node->a == NODE_NONE || l->inst->return_type == TYPE_UNIT) {
         if (node->a != NODE_NONE) {
-            (void)lower_expr(l, node->a);
+            (void)lw_lower_expr(l, node->a);
         }
-        emit_unwind_scopes(l, 0);
-        emit_ret(l, IR_VAL_NONE);
+        lw_emit_unwind_scopes(l, 0);
+        lw_emit_ret(l, IR_VAL_NONE);
         return;
     }
-    ir_val_t val = lower_expr(l, node->a);
+    ir_val_t val = lw_lower_expr(l, node->a);
     if (l->oom || l->error != nullptr) {
         return;
     }
-    emit_unwind_scopes(l, 0);
-    emit_ret(l, val);
+    lw_emit_unwind_scopes(l, 0);
+    lw_emit_ret(l, val);
 }
 
-static void lower_stmts(lower_t *l, node_id_t container_id) {
+void lw_lower_stmts(lower_t *l, node_id_t container_id) {
     const ast_t *ast = l->check->ast;
     node_list_t stmts = ast_kids(ast, container_id);
     uint32_t i = 0;
@@ -1360,7 +844,7 @@ static void lower_stmts(lower_t *l, node_id_t container_id) {
         if ((l->check->names.flags[id] & RESOLVE_F_UNREACHABLE) != 0) {
             break;
         }
-        if (cur_terminated(l)) {
+        if (lw_cur_terminated(l)) {
             break;
         }
         const ast_node_t *node = ast_get(ast, id);
@@ -1385,29 +869,34 @@ static void lower_stmts(lower_t *l, node_id_t container_id) {
         }
         case AST_ASSIGN: {
             const ast_node_t *target = ast_get(ast, node->a);
-            if (target != nullptr && (target->kind == AST_FIELD || target->kind == AST_RECEIVER)) {
-                lower_field_assign(l, node);
+            if (target != nullptr && target->kind == AST_INDEX) {
+                lw_lower_index_assign(l, node);
                 i++;
                 break;
             }
-            ir_val_t val = lower_expr(l, node->b);
+            if (target != nullptr && (target->kind == AST_FIELD || target->kind == AST_RECEIVER)) {
+                lw_lower_field_assign(l, node);
+                i++;
+                break;
+            }
+            ir_val_t val = lw_lower_expr(l, node->b);
             if (l->oom || l->error != nullptr) {
                 return;
             }
             symbol_id_t sym_id = check_symbol_of(l->check, l->inst->id, node->a);
-            store_symbol(l, sym_id, val);
+            lw_store_symbol(l, sym_id, val);
             i++;
             break;
         }
         case AST_IF:
-            i = lower_if_chain(l, stmts, i);
+            i = lw_lower_if_chain(l, stmts, i);
             break;
         case AST_LOOP:
-            lower_loop(l, node);
+            lw_lower_loop(l, node);
             i++;
             break;
         case AST_MATCH:
-            lower_match(l, id, node);
+            lw_lower_match(l, id, node);
             i++;
             break;
         case AST_RETURN:
@@ -1416,40 +905,40 @@ static void lower_stmts(lower_t *l, node_id_t container_id) {
             break;
         case AST_BREAK: {
             if (l->loops.len == 0) {
-                fail(l, "break outside loop at node #%" PRIu32, id);
+                lw_fail(l, "break outside loop at node #%" PRIu32, id);
                 return;
             }
             loop_ctx_t *loop = &l->loops.items[l->loops.len - 1];
             loop->has_break = true;
-            emit_unwind_scopes(l, loop->scope_depth);
-            emit_br(l, loop->break_bb);
+            lw_emit_unwind_scopes(l, loop->scope_depth);
+            lw_emit_br(l, loop->break_bb);
             i++;
             break;
         }
         case AST_CONTINUE: {
             if (l->loops.len == 0) {
-                fail(l, "continue outside loop at node #%" PRIu32, id);
+                lw_fail(l, "continue outside loop at node #%" PRIu32, id);
                 return;
             }
             loop_ctx_t *loop = &l->loops.items[l->loops.len - 1];
-            emit_unwind_scopes(l, loop->scope_depth);
-            emit_br(l, loop->continue_bb);
+            lw_emit_unwind_scopes(l, loop->scope_depth);
+            lw_emit_br(l, loop->continue_bb);
             i++;
             break;
         }
         case AST_EXPR_STMT:
-            (void)lower_expr(l, node->a);
+            (void)lw_lower_expr(l, node->a);
             i++;
             break;
         default:
-            fail(l, "unsupported statement %s (#%" PRIu32 ")", ast_kind_name(node->kind), id);
+            lw_fail(l, "unsupported statement %s (#%" PRIu32 ")", ast_kind_name(node->kind), id);
             return;
         }
     }
 }
 
 /* Enters `block_id`'s lexical scope (if recorded), lowers its statements, and exits it. */
-static void lower_block(lower_t *l, node_id_t block_id) {
+void lw_lower_block(lower_t *l, node_id_t block_id) {
     const ast_node_t *block = ast_get(l->check->ast, block_id);
     if (block == nullptr || block->kind != AST_BLOCK) {
         return;
@@ -1463,15 +952,15 @@ static void lower_block(lower_t *l, node_id_t block_id) {
             l->oom = true;
             return;
         }
-        emit_scope_enter(l, scope_id);
+        lw_emit_scope_enter(l, scope_id);
         pushed = true;
     }
 
-    lower_stmts(l, block_id);
+    lw_lower_stmts(l, block_id);
 
     if (pushed) {
-        if (!cur_terminated(l)) {
-            emit_scope_exit(l, scope_id);
+        if (!lw_cur_terminated(l)) {
+            lw_emit_scope_exit(l, scope_id);
         }
         l->scope_stack.len--;
     }
@@ -1648,7 +1137,7 @@ static void lower_fn(lower_t *l, const fn_instance_t *inst, ir_fn_t *fn) {
         fn->nparams = p;
     }
 
-    l->cur_bb = new_block(l, "entry");
+    l->cur_bb = lw_new_block(l, "entry");
     node_id_t body_id = l->is_main ? 0 : info->body;
     uint32_t body_scope = body_id < l->check->ast->nodes.len
                               ? l->check->names.scope_of[body_id]
@@ -1659,32 +1148,32 @@ static void lower_fn(lower_t *l, const fn_instance_t *inst, ir_fn_t *fn) {
             l->oom = true;
             return;
         }
-        emit_scope_enter(l, body_scope);
+        lw_emit_scope_enter(l, body_scope);
         pushed = true;
     }
-    lower_stmts(l, body_id);
+    lw_lower_stmts(l, body_id);
     if (l->oom || l->error != nullptr) {
         return;
     }
 
-    if (!cur_terminated(l)) {
+    if (!lw_cur_terminated(l)) {
         if (inst->return_type == TYPE_UNIT) {
             if (pushed) {
-                emit_scope_exit(l, body_scope);
+                lw_emit_scope_exit(l, body_scope);
             }
-            emit_ret(l, IR_VAL_NONE);
+            lw_emit_ret(l, IR_VAL_NONE);
         } else if (info->is_method && info->falls_off && info->recv_sym != SYMBOL_NONE) {
             /* Plain method falling off the end returns its receiver `.` before leaving scope. */
-            ir_val_t self = load_receiver(l, info->shape);
+            ir_val_t self = lw_load_receiver(l, info->shape);
             if (pushed) {
-                emit_scope_exit(l, body_scope);
+                lw_emit_scope_exit(l, body_scope);
             }
-            emit_ret(l, self);
+            lw_emit_ret(l, self);
         } else {
             if (pushed) {
-                emit_scope_exit(l, body_scope);
+                lw_emit_scope_exit(l, body_scope);
             }
-            emit_unreachable(l);
+            lw_emit_unreachable(l);
         }
     }
     if (pushed) {

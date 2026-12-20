@@ -1,0 +1,298 @@
+/*
+ * llvmgen/ops.c - Numeric casts, equality, div/rem traps, shifts, and operators.
+ */
+
+#include "llvmgen/internal.h"
+
+#include <inttypes.h>
+#include <stdio.h>
+#include <string.h>
+
+/* ---- Numeric casts, equality, arithmetic ---- */
+
+LLVMValueRef lg_emit_cast(gen_t *g, LLVMValueRef val, type_id_t src, type_id_t dst) {
+    if (src == dst) {
+        return val;
+    }
+    LLVMTypeRef dst_ty = lg_llvm_type_of(g, dst);
+    if (dst_ty == nullptr) {
+        return nullptr;
+    }
+    bool src_int = type_is_int(src);
+    bool dst_int = type_is_int(dst);
+    bool src_flt = type_is_float(src);
+    bool dst_flt = type_is_float(dst);
+    unsigned src_bits = lg_type_bits(src);
+    unsigned dst_bits = lg_type_bits(dst);
+
+    if (src_int && dst_int) {
+        if (dst_bits < src_bits) {
+            return LLVMBuildTrunc(g->builder, val, dst_ty, "trunc");
+        }
+        if (dst_bits > src_bits) {
+            return type_is_signed_int(src) ? LLVMBuildSExt(g->builder, val, dst_ty, "sext")
+                                           : LLVMBuildZExt(g->builder, val, dst_ty, "zext");
+        }
+        return val;
+    }
+    if (src_int && dst_flt) {
+        return type_is_signed_int(src) ? LLVMBuildSIToFP(g->builder, val, dst_ty, "sitofp")
+                                       : LLVMBuildUIToFP(g->builder, val, dst_ty, "uitofp");
+    }
+    if (src_flt && dst_int) {
+        LLVMTypeRef src_ty = lg_llvm_type_of(g, src);
+        if (src_ty == nullptr) {
+            return nullptr;
+        }
+        bool dst_sig = type_is_signed_int(dst);
+        const char *name = dst_sig ? "llvm.fptosi.sat" : "llvm.fptoui.sat";
+        unsigned intr_id = LLVMLookupIntrinsicID(name, strlen(name));
+        if (intr_id == 0) {
+            lg_fail(g, "missing LLVM intrinsic %s", name);
+            return nullptr;
+        }
+        LLVMTypeRef overload_tys[2] = {dst_ty, src_ty};
+        LLVMValueRef intr_fn = LLVMGetIntrinsicDeclaration(g->mod, intr_id, overload_tys, 2);
+        LLVMTypeRef intr_ty = LLVMIntrinsicGetType(g->ctx, intr_id, overload_tys, 2);
+        LLVMValueRef args[1] = {val};
+        return LLVMBuildCall2(g->builder, intr_ty, intr_fn, args, 1,
+                              dst_sig ? "fptosi.sat" : "fptoui.sat");
+    }
+    if (src_flt && dst_flt) {
+        if (dst_bits < src_bits) {
+            return LLVMBuildFPTrunc(g->builder, val, dst_ty, "fptrunc");
+        }
+        if (dst_bits > src_bits) {
+            return LLVMBuildFPExt(g->builder, val, dst_ty, "fpext");
+        }
+        return val;
+    }
+    lg_fail(g, "unsupported cast from type %" PRIu32 " to %" PRIu32, src, dst);
+    return nullptr;
+}
+
+static LLVMValueRef emit_eq(gen_t *g, LLVMValueRef lhs, LLVMValueRef rhs, type_id_t ty,
+                            bool negate);
+
+/* Emits (once) `internal i1 @xo.eq.<list_ty>(ptr %a, ptr %b)` for deep list equality. */
+static LLVMValueRef get_list_eq_fn(gen_t *g, type_id_t list_ty) {
+    char ename[48];
+    snprintf(ename, sizeof ename, "xo.eq.%" PRIu32, list_ty);
+    LLVMValueRef existing = LLVMGetNamedFunction(g->mod, ename);
+    if (existing != nullptr) {
+        return existing;
+    }
+    LLVMTypeRef ptr_ty = LLVMPointerTypeInContext(g->ctx, 0);
+    LLVMTypeRef i1_ty = LLVMInt1TypeInContext(g->ctx);
+    LLVMTypeRef i64_ty = LLVMInt64TypeInContext(g->ctx);
+    LLVMTypeRef hdr_ty = lg_llvm_list_header_type(g->ctx);
+    LLVMTypeRef params[2] = {ptr_ty, ptr_ty};
+    LLVMTypeRef fn_ty = LLVMFunctionType(i1_ty, params, 2, 0);
+    LLVMValueRef fn = LLVMAddFunction(g->mod, ename, fn_ty);
+    LLVMSetLinkage(fn, LLVMInternalLinkage);
+
+    type_id_t elem_ty = type_list_elem(g->ir->types, list_ty);
+    LLVMTypeRef elem_llvm_ty = lg_llvm_type_of(g, elem_ty);
+
+    LLVMBuilderRef saved = g->builder;
+    LLVMBuilderRef b = LLVMCreateBuilderInContext(g->ctx);
+    g->builder = b;
+
+    LLVMBasicBlockRef entry = LLVMAppendBasicBlockInContext(g->ctx, fn, "entry");
+    LLVMBasicBlockRef cmp_len = LLVMAppendBasicBlockInContext(g->ctx, fn, "cmp_len");
+    LLVMBasicBlockRef loop_init = LLVMAppendBasicBlockInContext(g->ctx, fn, "loop_init");
+    LLVMBasicBlockRef cond = LLVMAppendBasicBlockInContext(g->ctx, fn, "cond");
+    LLVMBasicBlockRef body = LLVMAppendBasicBlockInContext(g->ctx, fn, "body");
+    LLVMBasicBlockRef step = LLVMAppendBasicBlockInContext(g->ctx, fn, "step");
+    LLVMBasicBlockRef ret_true = LLVMAppendBasicBlockInContext(g->ctx, fn, "ret_true");
+    LLVMBasicBlockRef ret_false = LLVMAppendBasicBlockInContext(g->ctx, fn, "ret_false");
+
+    LLVMPositionBuilderAtEnd(b, entry);
+    LLVMValueRef pa = LLVMGetParam(fn, 0);
+    LLVMValueRef pb = LLVMGetParam(fn, 1);
+    LLVMValueRef same_ptr = LLVMBuildICmp(b, LLVMIntEQ, pa, pb, "samep");
+    LLVMBuildCondBr(b, same_ptr, ret_true, cmp_len);
+
+    LLVMPositionBuilderAtEnd(b, cmp_len);
+    LLVMValueRef alen = LLVMBuildLoad2(b, i64_ty, LLVMBuildStructGEP2(b, hdr_ty, pa, 1, "alp"), "alen");
+    LLVMValueRef blen = LLVMBuildLoad2(b, i64_ty, LLVMBuildStructGEP2(b, hdr_ty, pb, 1, "blp"), "blen");
+    LLVMValueRef len_eq = LLVMBuildICmp(b, LLVMIntEQ, alen, blen, "leq");
+    LLVMBuildCondBr(b, len_eq, loop_init, ret_false);
+
+    LLVMPositionBuilderAtEnd(b, loop_init);
+    LLVMValueRef adata = LLVMBuildLoad2(b, ptr_ty, LLVMBuildStructGEP2(b, hdr_ty, pa, 0, "adp"), "adata");
+    LLVMValueRef bdata = LLVMBuildLoad2(b, ptr_ty, LLVMBuildStructGEP2(b, hdr_ty, pb, 0, "bdp"), "bdata");
+    LLVMValueRef idx_slot = LLVMBuildAlloca(b, i64_ty, "i");
+    LLVMBuildStore(b, LLVMConstInt(i64_ty, 0, 0), idx_slot);
+    LLVMBuildBr(b, cond);
+
+    LLVMPositionBuilderAtEnd(b, cond);
+    LLVMValueRef ci = LLVMBuildLoad2(b, i64_ty, idx_slot, "ci");
+    LLVMValueRef lt = LLVMBuildICmp(b, LLVMIntSLT, ci, alen, "lt");
+    LLVMBuildCondBr(b, lt, body, ret_true);
+
+    LLVMPositionBuilderAtEnd(b, body);
+    LLVMValueRef aev = LLVMBuildLoad2(b, elem_llvm_ty, LLVMBuildGEP2(b, elem_llvm_ty, adata, &ci, 1, "aep"), "aev");
+    LLVMValueRef bev = LLVMBuildLoad2(b, elem_llvm_ty, LLVMBuildGEP2(b, elem_llvm_ty, bdata, &ci, 1, "bep"), "bev");
+    LLVMValueRef eq = emit_eq(g, aev, bev, elem_ty, false);
+    LLVMBuildCondBr(b, eq, step, ret_false);
+
+    LLVMPositionBuilderAtEnd(b, step);
+    LLVMBuildStore(b, LLVMBuildAdd(b, ci, LLVMConstInt(i64_ty, 1, 0), "ni"), idx_slot);
+    LLVMBuildBr(b, cond);
+
+    LLVMPositionBuilderAtEnd(b, ret_true);
+    LLVMBuildRet(b, LLVMConstInt(i1_ty, 1, 0));
+
+    LLVMPositionBuilderAtEnd(b, ret_false);
+    LLVMBuildRet(b, LLVMConstInt(i1_ty, 0, 0));
+
+    g->builder = saved;
+    LLVMDisposeBuilder(b);
+    return fn;
+}
+
+static LLVMValueRef emit_eq(gen_t *g, LLVMValueRef lhs, LLVMValueRef rhs, type_id_t ty,
+                            bool negate) {
+    if (ty == TYPE_STR) {
+        LLVMTypeRef ptr_ty = LLVMPointerTypeInContext(g->ctx, 0);
+        LLVMTypeRef i64_ty = LLVMInt64TypeInContext(g->ctx);
+        LLVMTypeRef i8_ty = LLVMInt8TypeInContext(g->ctx);
+        LLVMTypeRef params[4] = {ptr_ty, i64_ty, ptr_ty, i64_ty};
+        LLVMTypeRef fn_ty = nullptr;
+        LLVMValueRef fn = lg_get_rt_fn(g->mod, g->ctx, "xo_str_eq", i8_ty, params, 4, &fn_ty);
+        LLVMValueRef args[4] = {
+            LLVMBuildExtractValue(g->builder, lhs, 0, "aptr"),
+            LLVMBuildExtractValue(g->builder, lhs, 1, "alen"),
+            LLVMBuildExtractValue(g->builder, rhs, 0, "bptr"),
+            LLVMBuildExtractValue(g->builder, rhs, 1, "blen"),
+        };
+        LLVMValueRef raw = LLVMBuildCall2(g->builder, fn_ty, fn, args, 4, "streq");
+        LLVMIntPredicate pred = negate ? LLVMIntEQ : LLVMIntNE;
+        return LLVMBuildICmp(g->builder, pred, raw, LLVMConstInt(i8_ty, 0, 0),
+                             negate ? "sne" : "seq");
+    }
+    if (type_is_list(g->ir->types, ty)) {
+        LLVMValueRef eq_fn = get_list_eq_fn(g, ty);
+        LLVMValueRef args[2] = {lhs, rhs};
+        LLVMValueRef eq = LLVMBuildCall2(g->builder, LLVMGlobalGetValueType(eq_fn), eq_fn, args, 2,
+                                         "listeq");
+        if (negate) {
+            return LLVMBuildXor(g->builder, eq, LLVMConstInt(LLVMInt1TypeInContext(g->ctx), 1, 0),
+                                "listne");
+        }
+        return eq;
+    }
+    if (type_is_float(ty)) {
+        LLVMRealPredicate pred = negate ? LLVMRealUNE : LLVMRealOEQ;
+        return LLVMBuildFCmp(g->builder, pred, lhs, rhs, negate ? "fne" : "feq");
+    }
+    LLVMIntPredicate pred = negate ? LLVMIntNE : LLVMIntEQ;
+    return LLVMBuildICmp(g->builder, pred, lhs, rhs, negate ? "ne" : "eq");
+}
+
+static LLVMValueRef emit_int_divrem(gen_t *g, LLVMValueRef lhs, LLVMValueRef rhs, type_id_t ty,
+                                    bool is_rem) {
+    LLVMTypeRef int_ty = lg_llvm_type_of(g, ty);
+    LLVMValueRef zero = LLVMConstInt(int_ty, 0, 0);
+    LLVMValueRef is_zero = LLVMBuildICmp(g->builder, LLVMIntEQ, rhs, zero, "divzero");
+    if (type_is_signed_int(ty)) {
+        unsigned bits = lg_type_bits(ty);
+        uint64_t min_bits = UINT64_C(1) << (bits - 1);
+        LLVMValueRef int_min = LLVMConstInt(int_ty, min_bits, 0);
+        LLVMValueRef neg_one = LLVMConstAllOnes(int_ty);
+        LLVMValueRef lhs_min = LLVMBuildICmp(g->builder, LLVMIntEQ, lhs, int_min, "is_min");
+        LLVMValueRef rhs_m1 = LLVMBuildICmp(g->builder, LLVMIntEQ, rhs, neg_one, "is_neg1");
+        LLVMValueRef overflow = LLVMBuildAnd(g->builder, lhs_min, rhs_m1, "divovf");
+        LLVMValueRef bad = LLVMBuildOr(g->builder, is_zero, overflow, "divbad");
+        lg_emit_trap_if(g, bad, "divtrap");
+        return is_rem ? LLVMBuildSRem(g->builder, lhs, rhs, "srem")
+                      : LLVMBuildSDiv(g->builder, lhs, rhs, "sdiv");
+    }
+    lg_emit_trap_if(g, is_zero, "divtrap");
+    return is_rem ? LLVMBuildURem(g->builder, lhs, rhs, "urem")
+                  : LLVMBuildUDiv(g->builder, lhs, rhs, "udiv");
+}
+
+static LLVMValueRef emit_shift(gen_t *g, LLVMValueRef lhs, LLVMValueRef rhs, type_id_t ty,
+                               bool is_right) {
+    LLVMTypeRef int_ty = lg_llvm_type_of(g, ty);
+    unsigned bits = lg_type_bits(ty);
+    LLVMValueRef mask = LLVMConstInt(int_ty, (uint64_t)(bits - 1), 0);
+    LLVMValueRef count = LLVMBuildAnd(g->builder, rhs, mask, "shamt");
+    if (!is_right) {
+        return LLVMBuildShl(g->builder, lhs, count, "shl");
+    }
+    return type_is_signed_int(ty) ? LLVMBuildAShr(g->builder, lhs, count, "ashr")
+                                  : LLVMBuildLShr(g->builder, lhs, count, "lshr");
+}
+
+LLVMValueRef lg_emit_binary_op(gen_t *g, token_kind_t op, LLVMValueRef lhs, LLVMValueRef rhs,
+                                   type_id_t op_ty) {
+    bool is_flt = type_is_float(op_ty);
+    bool is_sig = type_is_signed_int(op_ty);
+    switch (op) {
+    case TOK_PLUS:
+        return is_flt ? LLVMBuildFAdd(g->builder, lhs, rhs, "fadd")
+                      : LLVMBuildAdd(g->builder, lhs, rhs, "add");
+    case TOK_MINUS:
+        return is_flt ? LLVMBuildFSub(g->builder, lhs, rhs, "fsub")
+                      : LLVMBuildSub(g->builder, lhs, rhs, "sub");
+    case TOK_STAR:
+        return is_flt ? LLVMBuildFMul(g->builder, lhs, rhs, "fmul")
+                      : LLVMBuildMul(g->builder, lhs, rhs, "mul");
+    case TOK_SLASH:
+        return is_flt ? LLVMBuildFDiv(g->builder, lhs, rhs, "fdiv")
+                      : emit_int_divrem(g, lhs, rhs, op_ty, false);
+    case TOK_PERCENT:
+        return emit_int_divrem(g, lhs, rhs, op_ty, true);
+    case TOK_AMP:
+        return LLVMBuildAnd(g->builder, lhs, rhs, "band");
+    case TOK_PIPE:
+        return LLVMBuildOr(g->builder, lhs, rhs, "bor");
+    case TOK_CARET:
+        return LLVMBuildXor(g->builder, lhs, rhs, "bxor");
+    case TOK_LT_LT:
+        return emit_shift(g, lhs, rhs, op_ty, false);
+    case TOK_GT_GT:
+        return emit_shift(g, lhs, rhs, op_ty, true);
+    case TOK_LT:
+        return is_flt ? LLVMBuildFCmp(g->builder, LLVMRealOLT, lhs, rhs, "flt")
+                      : LLVMBuildICmp(g->builder, is_sig ? LLVMIntSLT : LLVMIntULT, lhs, rhs, "lt");
+    case TOK_LT_EQ:
+        return is_flt ? LLVMBuildFCmp(g->builder, LLVMRealOLE, lhs, rhs, "fle")
+                      : LLVMBuildICmp(g->builder, is_sig ? LLVMIntSLE : LLVMIntULE, lhs, rhs, "le");
+    case TOK_GT:
+        return is_flt ? LLVMBuildFCmp(g->builder, LLVMRealOGT, lhs, rhs, "fgt")
+                      : LLVMBuildICmp(g->builder, is_sig ? LLVMIntSGT : LLVMIntUGT, lhs, rhs, "gt");
+    case TOK_GT_EQ:
+        return is_flt ? LLVMBuildFCmp(g->builder, LLVMRealOGE, lhs, rhs, "fge")
+                      : LLVMBuildICmp(g->builder, is_sig ? LLVMIntSGE : LLVMIntUGE, lhs, rhs, "ge");
+    case TOK_EQ_EQ:
+    case TOK_EQ_EQ_EQ:
+        return emit_eq(g, lhs, rhs, op_ty, false);
+    case TOK_BANG_EQ:
+    case TOK_BANG_EQ_EQ:
+        return emit_eq(g, lhs, rhs, op_ty, true);
+    default:
+        lg_fail(g, "unsupported binary operator %s", token_kind_name(op));
+        return nullptr;
+    }
+}
+
+LLVMValueRef lg_emit_unary_op(gen_t *g, token_kind_t op, LLVMValueRef val, type_id_t ty) {
+    if (op == TOK_MINUS) {
+        return type_is_float(ty) ? LLVMBuildFNeg(g->builder, val, "fneg")
+                                 : LLVMBuildNeg(g->builder, val, "neg");
+    }
+    if (op == TOK_BANG) {
+        LLVMValueRef one = LLVMConstInt(LLVMInt1TypeInContext(g->ctx), 1, 0);
+        return LLVMBuildXor(g->builder, val, one, "lnot");
+    }
+    if (op == TOK_TILDE) {
+        return LLVMBuildXor(g->builder, val, LLVMConstAllOnes(lg_llvm_type_of(g, ty)), "bnot");
+    }
+    lg_fail(g, "unsupported unary operator %s", token_kind_name(op));
+    return nullptr;
+}
+

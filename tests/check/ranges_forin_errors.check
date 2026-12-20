@@ -1,0 +1,45 @@
+instance 0 <main>() -> unit
+  #2 bind_item: <error> $ sym 5 bad_rg_bind slot 0:5
+  #6 binary: <error>
+  #8 bind_item: fn#10 $ sym 0 bad_rg_mix slot 0:0
+  #10 function: fn#10
+  #19 ident: fn#10 sym 0 bad_rg_mix
+  #20 call: unit -> instance 1
+  #22 bind_item: fn#24 $ sym 1 bad_rg_arg slot 0:1
+  #24 function: fn#24
+  #30 bind_item: <error> $ sym 8 r slot 0:6
+  #32 ident: fn#24 sym 1 bad_rg_arg
+  #33 call: <error>
+  #36 binary: <error>
+  #38 bind_item: fn#40 $ sym 2 bad_rg_print slot 0:2
+  #40 function: fn#40
+  #49 ident: fn#40 sym 2 bad_rg_print
+  #50 call: unit -> instance 2
+  #52 bind_item: fn#54 $ sym 3 bad_iter slot 0:3
+  #54 function: fn#54
+  #61 ident: fn#54 sym 3 bad_iter
+  #62 call: unit -> instance 3
+  #64 bind_item: fn#66 $ sym 4 bad_str_iter slot 0:4
+  #66 function: fn#66
+  #73 ident: fn#66 sym 4 bad_str_iter
+  #74 call: unit -> instance 4
+  #76 bind_item: i64 $ sym 11 outer slot 0:7
+  #78 number: i64
+  #80 ident: i64 param sym 12 outer slot 9:8
+  #81 number: i64
+  #82 number: i64
+  #83 binary: i64
+instance 1 bad_rg_mix() -> unit
+  #13 ident: <error> param sym 6 i slot 2:0
+  #14 number: i64
+  #15 string: str
+  #16 binary: <error>
+instance 2 bad_rg_print() -> unit
+  #44 call: unit
+  #47 binary: <error>
+instance 3 bad_iter() -> unit
+  #57 ident: <error> param sym 9 x slot 6:0
+  #58 number: i64
+instance 4 bad_str_iter() -> unit
+  #69 ident: <error> param sym 10 c slot 8:0
+  #70 string: str

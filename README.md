@@ -23,24 +23,36 @@ node id), typed CFG IR (`xo ir`), and LLVM code generator/ORC LLJIT runner
 - **Pipeline:**
   - **Current:** `lex` → `parse` → `check` → `ir` → `region` → `verify` → `llvmgen`
     straight to LLVM-C (typed non-SSA CFG with lexical scope markers, region
-    inference/escape analysis, per-scope bump arenas, and refcount fallback).
-  - **Later:** connect lists and computed strings in Step 3c through
-    `ir_type_needs_heap()` and `ir_inst_allocates()`, add BLAKE3
-    content-addressed caching keyed by `(content hash, argument types)`, and
-    Erlang-style live hot swap through a function-pointer table.
+    inference/escape analysis, per-scope bump arenas, refcount fallback with
+    explicit `retain`/`release`, lists, ranges, `for-in`, and interpolated
+    strings connected through `ir_type_needs_heap()` and `ir_inst_allocates()`).
+  - **Later:** BLAKE3 content-addressed caching keyed by
+    `(content hash, argument types)` and Erlang-style live hot swap through a
+    function-pointer table.
 
 ## Usage
 
 ```sh
-xo run <file>              # compile and run a program via ORC LLJIT
-xo emit-ir <file>          # print verified LLVM IR for a program
-xo build <file> [-o <out>] # compile a program to a native executable
-xo ir <file>               # lower, verify, and dump typed xo IR
-xo lex <file>              # print tokens for a source file
-xo parse <file>            # print the syntax tree of a source file
-xo check <file>            # resolve names, infer types, and print each function instance
-xo version                 # print the xo and LLVM versions
+xo run [-p|--profile] [--json] <file>                        # compile and run a program via ORC LLJIT
+xo bench [-n <N>|--iters <N>] [--warmup <W>] [--json] <file> # benchmark a program via ORC LLJIT
+xo emit-ir <file>                                            # print verified LLVM IR for a program
+xo build [-o <out>] [-p|--profile] [--json] <file>           # compile a program to a native executable
+xo ir <file>                                                 # lower, verify, and dump typed xo IR
+xo lex <file>                                                # print tokens for a source file
+xo parse <file>                                              # print the syntax tree of a source file
+xo check <file>                                              # resolve names, infer types, and print each function instance
+xo version                                                   # print the xo and LLVM versions
 ```
+
+Passing `-p` / `--profile` to `xo run` or `xo build` writes a stage-by-stage
+timing breakdown (and single-run region/RC allocation counters for `xo run`) to
+`stderr` while keeping program output on `stdout`. `xo bench` compiles once,
+runs one normal unmuted execution (muted under `--json`), warms up, and runs
+auto-calibrated (or `-n <N>`) batched iterations to report `min`, `median`,
+`mean`, `p95`, `max`, `runs/s`, compile total, and per-run allocation counters.
+`--json` emits single-line JSON (`stderr` for `-p`, `stdout` for `xo bench`).
+Use the release binary (`build/xo`, `-O2`) rather than the sanitized debug
+binary (`build/debug/xo`) for realistic timings.
 
 `xo ir` runs `lex` -> `parse` -> `check` -> `ir_lower` -> `ir_infer_regions` ->
 `ir_verify` and
@@ -54,11 +66,13 @@ format is documented in `src/ir/ir.h`).
 `xo run` runs the full pipeline (`lex` -> `parse` -> `check` -> `ir` -> `region` -> `verify` -> `llvmgen`
 -> `LLVMVerifyModule` -> `default<O2>` -> ORC LLJIT) and
 prints the script's result (nothing for `unit`, `|` / `_` for `bool`, decimal
-for integers, round-trip precision for floats, raw bytes for `str`, and
-`name{ f1: v1, f2: v2 }` for named shapes, or `name{}` when empty, with `str`
-fields double-quoted and `"`/`\` escaped). `xo emit-ir` prints the verified
+for integers, round-trip precision for floats, raw bytes for `str`,
+`[e1, e2, ...]` / `[]` for lists, and `name{ f1: v1, f2: v2 }` for named
+shapes, or `name{}` when empty; `str` values inside shapes and lists are
+double-quoted with `"`/`\` escaped). `xo emit-ir` prints the verified
 LLVM IR module before optimization. `xo build` emits a C `main()` wrapper calling
-`xo.0` and the shared `xo_print_*` / `xo_write_*` / `xo_str_eq` helpers from
+`xo.0` and the shared `xo_print_*` / `xo_write_*` / `xo_str_eq` / `xo_region_*` /
+`xo_rc_*` / `xo_list_*` / `xo_strbuf_*` helpers from
 `runtime/`, optimizes with `default<O2>`, emits a PIC native object file, and
 links it with `CC` (default `cc`) and `build/runtime/xo_rt.o` into `./<stem>`
 (or `-o <out>`).
@@ -66,7 +80,8 @@ All three print diagnostics with notes exactly as `xo check` does and exit 1
 on any error. Integer division and remainder trap on zero (and signed
 `INT_MIN / -1`, `INT_MIN % -1`); shift counts are masked to `bit_width - 1`;
 float-to-int casts saturate (`llvm.fptosi.sat` / `llvm.fptoui.sat`); float
-`!=` and `!==` are unordered (`fcmp une`).
+`!=` and `!==` are unordered (`fcmp une`); out-of-bounds or negative list
+indexing (`list.get` / `list.set`) traps with `llvm.trap`.
 
 `xo check` treats the file's top-level statements as an implicit `<main>`
 function and checks each function when it is first called, once per
@@ -74,10 +89,12 @@ distinct tuple of argument types (a *specialization*). It prints every
 instance with the type of each expression it checked; the format is
 documented at the top of `src/types/check.c`. Today the checker covers
 integers (`i8`..`i64`, `ui8`..`ui64`, `byte`), floats (`f32`, `f64`), `bool`,
-literal strings (`str`), builtin `print(x)`, named shapes (`%`, `@`,
+literal and interpolated strings (`str`), lists (`[T]`, indexing, `[]` append,
+`.len`, structural equality), inclusive integer ranges (`a..b` as `for-in`
+iterables), `for-in` loops, builtin `print(x)`, named shapes (`%`, `@`,
 `name{ ... }`, field access/assignment, methods, `.`), bindings, conditionals,
 loops, value matches, and direct/method calls, with no implicit conversions.
-Other constructs (byte strings, locators, lists, anonymous objects, indexing,
+Other constructs (byte strings, locators, anonymous objects, indexing `str`,
 tasks, imports, `!` error returns, option-shaped functions, and so on) are
 reported as not supported yet.
 
@@ -135,16 +152,51 @@ The rules it enforces:
   or parameter root and `~` fields along the entire path. Direct or indirect
   value-containment cycles are rejected. Equality, ordering, arithmetic, match,
   and `#` constants on shapes are not supported yet.
-- Literal strings (`str`) are immutable `{ ptr, i64 }` UTF-8 fat slices backed
-  by private constant globals (no heap, no NUL requirement). Pure `'...'`
-  strings keep raw bytes; rich `"..."` strings decode `\n`, `\t`, `\r`, `\\`,
-  `\"`, `\{`, `\}`, and `\xHH`/`\XHH` (unescaped `{` interpolation is rejected).
-  Strings support `==`, `!=`, `===`, `!==` (byte-wise via `xo_str_eq`), `match`
-  with `:` default, `#` constants, and shape fields. Ordering and arithmetic on
-  strings are not supported yet.
+- Strings (`str`) are immutable `{ ptr, i64 len, ptr owner }` UTF-8 fat slices.
+  `owner` is `NULL` for static constant-pool literals and region-allocated
+  interpolated strings, and equals `ptr` (an `xo_rc_alloc` payload) for
+  RC-allocated interpolated strings, so `xo_rc_retain`/`xo_rc_release` are
+  no-ops on `NULL`. Pure `'...'` strings keep raw bytes and never interpolate;
+  rich `"..."` strings decode `\n`, `\t`, `\r`, `\\`, `\"`, `\{`, `\}`, and
+  `\xHH`/`\XHH`, and split unescaped `{expr}` holes in a later pass. Hole
+  expressions may be any printable type (integers, floats, `bool`, `str`,
+  shapes, lists) and format identically to `print(x)`. Strings support `==`,
+  `!=`, `===`, `!==` (byte-wise via `xo_str_eq`), `match` with `:` default,
+  `#` constants (literals only), and shape fields. Ordering and `+` on strings
+  are not supported yet.
+- Lists (`[T]`) are reference-semantic heap objects (`xo_list_t`:
+  `{ data, len, cap, owner, region }`). Binding, assignment, passing,
+  returning, and storing in a shape field copy the reference, not the
+  elements; copying a shape that holds a list shares that list. Empty `[]`
+  adopts its element type from context (other operand, `~` target, return type,
+  shape field, or outer list literal). `xs.len` returns `i64`. `xs[i]` and
+  `~ xs[i] = v` check bounds as unsigned against `len` and trap on negative or
+  out-of-range indices; `~ xs[] = v` appends, growing capacity `0 -> 4 -> x2`
+  from the list's owning region (or `realloc`/aligned alloc for RC lists).
+  `~ obj.f[] = v` and `~ .f[i] = v` follow the normal field-write mutability
+  rules. Lists support structural `==`/`!=`/`===`/`!==` (except lists of
+  shapes). Indexing a `str` is not supported yet.
+- Inclusive integer ranges (`a..b`) are valid only as `for-in` iterables;
+  descending ranges iterate zero times, and iteration guards against overflow
+  at the integer type's maximum (`cur < end` before incrementing).
+- `for-in` (`* x: iterable { ... }`) binds `x` immutably in the loop body
+  scope (no shadowing). Over a list, length is re-read on each check so appends
+  during the loop are visible. `<`, `>`, and `^` exit the body scope (and its
+  per-iteration region) cleanly.
+- Heap lifetime and RC ownership: non-escaping lists and interpolated strings
+  live in the innermost enclosing scope's `xo_region_t` bump arena and are
+  freed in bulk on `region.exit`. Values that escape (returned, stored into
+  an outer scope or across a loop, passed to an escaping parameter, or
+  containers receiving RC-capable elements) promote to `xo_rc_alloc`. For
+  values that may be RC-owned, the compiler inserts explicit `retain`,
+  `release`, and `release.slot` IR instructions: producers yield 1 owned ref,
+  loads/field gets/list gets retain, calls transfer argument ownership to the
+  callee (which releases parameters on exit), returns transfer ownership to
+  the caller, overwrites release the old value, and scope exits release owned
+  RC slots (zeroed on entry and on release to prevent double-frees).
 - `print(x)` is a builtin taking one printable value (integers, floats, `bool`,
-  `str`, or named shapes) and returning `unit`. It cannot be used as a value or
-  shadowed at file scope.
+  `str`, lists, or named shapes) and returning `unit`. It cannot be used as a
+  value or shadowed at file scope.
 - Code that can never run is an error: anything after a `^`, a `!`, a `<`
   or a `>` in the same block, after an if / else chain or a match none of
   whose branches reaches its end, or after a `*` loop with no condition
@@ -201,12 +253,13 @@ just run version   # build, then run build/xo with the given arguments
 
 ```
 src/main.c     command-line driver
-src/base/      arena allocator, string slices, growable arrays, hash map
-src/syntax/    lexer and parser
-src/types/     checker: interned types, scopes and symbols, specialization
-src/ir/        typed CFG (xo IR), verifier, dump, lowering, and region inference (`region.{h,c}`)
-src/llvmgen/   LLVM-C code generation, verification, optimization, ORC LLJIT, and AOT object emission
-runtime/       standalone C23 runtime (value formatting, string equality, per-scope bump arenas, and RC fallback heap)
+src/report.c   human-readable and JSON printers for profiling and `xo bench`
+src/base/      arena allocator, string slices, growable arrays, hash map, monotonic timer (`time.h`)
+src/syntax/    lexer, parser, and AST helpers
+src/types/     checker: `types`, `scope` (`scope_reach`, `scope_interp`, `scope_shapes`), `check` (`check_interp`, `check_shapes`, `check_print`)
+src/ir/        typed CFG (`ir`, `verify`, `print`), lowering (`lower`, `lower_const`, `lower_interp`, `lower_shapes`, `lower_ctrl`), region inference (`region`), borrowed params (`borrow`), and RC insertion (`rc`)
+src/llvmgen/   LLVM-C lowering (`llvmgen`, `ops`, `print_fmt`, `inline_list`, `inline_rc`), ORC LLJIT/bench runner (`jit`), and AOT emission (`aot`)
+runtime/       standalone C23 runtime (`xo_print`, `xo_alloc`, `xo_list`, `xo_strbuf`, public `xo_rt.h`)
 tests/         unit tests, one program per file
 NORTHSTAR.md   design direction and language grammar
 ```

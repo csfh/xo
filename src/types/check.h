@@ -162,6 +162,20 @@ typedef enum : uint8_t {
     INST_DONE,     /* checked; return_type is final once check_file() returns */
 } inst_state_t;
 
+/* Per-instance inferred types and call targets for one interpolated string piece. */
+typedef struct interp_hole_types_t {
+    type_id_t *types;
+    instance_id_t *targets;
+    uint32_t count;
+    type_id_t expr_type;
+} interp_hole_types_t;
+
+/* Per-string array of hole types (one entry per `interp_info_t.pieces` element). */
+typedef struct interp_instance_t {
+    interp_hole_types_t *holes;
+    uint32_t nholes;
+} interp_instance_t;
+
 /* Arena-backed list of instance ids. A zeroed value is an empty list. */
 typedef array_t(instance_id_t) instance_id_array_t;
 
@@ -221,6 +235,9 @@ typedef struct fn_instance_t {
 
     /* Per covered node: for AST_CALL, the instance called; else INSTANCE_NONE. */
     instance_id_t *targets;
+
+    /* Per covered node: for interpolated AST_STRING, per-hole types/targets; else NULL. */
+    interp_instance_t **interp_types;
 
     /* Per frame slot of the function: the type of the binding in it. */
     type_id_t *slot_types;
@@ -369,6 +386,13 @@ instance_id_t check_call_target(const check_t *check, instance_id_t inst, node_i
 
 /* The resolved type of field `field_index` on shape `sid`, or TYPE_NONE. */
 type_id_t check_field_type(const check_t *check, shape_id_t sid, uint32_t field_index);
+
+/* Read-only decoded pieces for an interpolated AST_STRING node, or NULL. */
+const interp_info_t *check_interp_of(const check_t *check, node_id_t node);
+
+/* Read-only per-instance hole types/targets for an interpolated AST_STRING node, or NULL. */
+const interp_instance_t *check_interp_instance(const check_t *check, instance_id_t inst,
+                                               node_id_t node);
 
 /*
  * The scope and frame slot of the binding `node` (an AST_BIND_ITEM, or a

@@ -123,6 +123,38 @@ case "$first|$second" in
     failures=$((failures + 1)) ;;
 esac
 
+# Profiling flags (-p / --profile / --json) and `xo bench`.
+check_case "run_profile_short"  0 '^55$' 'profile: examples/fib\.xo' run -p examples/fib.xo
+check_case "run_profile_exec"   0 '^55$' '^  exec ' run -p examples/fib.xo
+check_case "run_profile_alloc"  0 '^55$' '^  alloc:' run -p examples/fib.xo
+check_case "run_profile_long"   0 '^55$' 'profile: examples/fib\.xo' run --profile examples/fib.xo
+check_case "run_profile_json"   0 '^55$' '\{"mode":"run-profile","file":"examples/fib\.xo","compile_ns":\{.*"exec_ns":[0-9]+,"total_ns":[0-9]+,"alloc":\{.*\}\}$' run -p --json examples/fib.xo
+check_case "run_json_no_prof"   2 '' "xo run: '--json' requires '-p' or '--profile'" run --json examples/fib.xo
+check_case "run_bad_opt"        2 '' "xo run: unknown option '--bogus'" run --bogus examples/fib.xo
+
+check_case "bench_fib"          0 '^55$' 'bench: examples/fib\.xo \(50 iters, batch 1, warmup' bench -n 50 examples/fib.xo
+check_case "bench_sieve_json"   0 '\{"mode":"bench","file":"examples/sieve\.xo","iters":20,.*"rc_allocs":[1-9][0-9]*.*"rc_frees":[1-9][0-9]*' '' bench --iters=20 --json examples/sieve.xo
+check_case "bench_quicksort"    0 'sorted: \|' 'bench: examples/quicksort\.xo \(20 iters' bench -n 20 examples/quicksort.xo
+check_case "bench_gradebook"    0 '^Ada$' 'bench: examples/gradebook\.xo \(20 iters' bench -n 20 examples/gradebook.xo
+check_case "bench_no_file"      2 '' 'xo bench: expected exactly one <file>' bench
+check_case "bench_bad_n_zero"   2 '' "xo bench: '-n' requires a positive integer count" bench -n 0 examples/fib.xo
+check_case "bench_bad_iters"    2 '' "xo bench: invalid iteration count 'nope'" bench --iters=nope examples/fib.xo
+check_case "bench_bad_warmup"   2 '' "xo bench: invalid warmup count 'bad'" bench --warmup=bad examples/fib.xo
+check_case "bench_bad_opt"      2 '' "xo bench: unknown option '--bogus'" bench --bogus examples/fib.xo
+
+prof_bin=$(mktemp)
+check_case "build_profile"      0 '' 'profile: examples/fib\.xo' build -p -o "$prof_bin" examples/fib.xo
+check_case "build_profile_link" 0 '' '^  link ' build -p -o "$prof_bin" examples/fib.xo
+check_case "build_profile_json" 0 '' '\{"mode":"build-profile","file":"examples/fib\.xo","compile_ns":\{.*"codegen_ns":[0-9]+,"link_ns":[0-9]+,"total_ns":[0-9]+\}$' build -p --json -o "$prof_bin" examples/fib.xo
+check_case "build_json_no_prof" 2 '' "xo build: '--json' requires '-p' or '--profile'" build --json -o "$prof_bin" examples/fib.xo
+if [ -x "$prof_bin" ] && [ "$("$prof_bin")" = "55" ]; then
+    printf '  ok   build_profile_bin_runs\n'
+else
+    printf 'FAIL build_profile_bin_runs\n' >&2
+    failures=$((failures + 1))
+fi
+rm -f "$prof_bin"
+
 if [ "$failures" -ne 0 ]; then
     printf '%d CLI check(s) failed\n' "$failures" >&2
     exit 1

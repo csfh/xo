@@ -1,0 +1,22 @@
+; Ranges and for-in loops (valid).
+$ xs = [10, 20, 30]
+~ sum = 0
+* i: 0..5 {
+  ? i == 2 {
+    >
+  }
+  ? i == 4 {
+    <
+  }
+  ~ sum = sum + i
+}
+* v: xs {
+  ~ sum = sum + v
+}
+$ early = () {
+  * k: 1..3 {
+    ^ k
+  }
+  ^ 0
+}
+^ sum + early()

@@ -1,0 +1,85 @@
+shape pt
+  ~ field x: i64 (default)
+shape holder
+  $ field imm: [i64]
+  ~ field mut: [i64]
+instance 0 <main>() -> unit
+  #18 bind_item: holder $ sym 1 ok_h slot 0:1
+  #25 list: [i64]
+  #26 number: i64
+  #27 number: i64
+  #30 list: [i64]
+  #31 number: i64
+  #32 number: i64
+  #33 named_struct: holder
+  #35 bind_item: <error> $ sym 2 bad_empty slot 0:2
+  #37 list: <error>
+  #39 bind_item: [i64] $ sym 3 bad_mix slot 0:3
+  #41 list: [i64]
+  #42 number: i64
+  #43 string: str
+  #45 bind_item: [i64] $ sym 4 xs slot 0:4
+  #47 list: [i64]
+  #48 number: i64
+  #49 number: i64
+  #50 number: i64
+  #52 bind_item: i64 $ sym 5 bad_idx slot 0:5
+  #54 ident: [i64] sym 4 xs
+  #55 index: i64
+  #56 string: str
+  #58 bind_item: <error> $ sym 6 bad_str_idx slot 0:6
+  #60 string: str
+  #61 index: <error>
+  #62 number: i64
+  #64 bind_item: <error> $ sym 7 bad_non_list slot 0:7
+  #66 number: i64
+  #67 index: <error>
+  #68 number: i64
+  #70 ident: [i64] sym 4 xs
+  #71 index: i64
+  #72 number: i64
+  #73 number: i64
+  #75 bind_item: holder ~ sym 8 h slot 0:8
+  #82 list: [i64]
+  #83 number: i64
+  #84 number: i64
+  #87 list: [i64]
+  #88 number: i64
+  #89 number: i64
+  #90 named_struct: holder
+  #92 ident: holder sym 8 h
+  #93 field: [i64]
+  #95 index: i64
+  #96 number: i64
+  #97 number: i64
+  #99 bind_item: [pt] ~ sym 9 pts slot 0:9
+  #101 list: [pt]
+  #107 number: i64
+  #108 named_struct: pt
+  #110 ident: [pt] sym 9 pts
+  #111 index: pt
+  #112 number: i64
+  #113 error: <error>
+  #115 bind_item: bool $ sym 10 bad_pt_eq slot 0:10
+  #117 ident: [pt] sym 9 pts
+  #118 list: [pt]
+  #124 number: i64
+  #125 named_struct: pt
+  #126 binary: bool
+  #128 bind_item: bool $ sym 11 bad_pt_lt slot 0:11
+  #130 ident: [i64] sym 4 xs
+  #131 list: [i64]
+  #132 number: i64
+  #133 binary: bool
+  #135 bind_item: <error> $ sym 12 bad_list_add slot 0:12
+  #137 ident: [i64] sym 4 xs
+  #138 list: [i64]
+  #139 number: i64
+  #140 binary: <error>
+  #142 bind_item: fn#144 $ sym 0 bad_unit slot 0:0
+  #144 function: fn#144
+  #147 bind_item: <error> $ sym 13 bad_elem_unit slot 0:13
+  #149 list: <error>
+  #150 ident: fn#144 sym 0 bad_unit
+  #151 call: unit -> instance 1
+instance 1 bad_unit() -> unit

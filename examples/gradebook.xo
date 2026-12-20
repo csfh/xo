@@ -1,0 +1,75 @@
+; Student gradebook: shapes holding lists and strings, methods,
+; range/list iteration, and interpolated report output.
+% student {
+  $ name
+  ~ scores
+}
+
+@ student {
+  $ add_score = (score) {
+    ~ .scores[] = score
+  }
+
+  $ average = () {
+    ? .scores.len == 0 {
+      ^ 0.0
+    }
+    ~ total = 0.0
+    * s: .scores {
+      ~ total = total + <f64> (s)
+    }
+    ^ total / <f64> (.scores.len)
+  }
+
+  $ letter = () {
+    $ avg = .average()
+    ? avg >= 90.0 {
+      ^ 'A'
+    }
+    ? avg >= 80.0 {
+      ^ 'B'
+    }
+    ? avg >= 70.0 {
+      ^ 'C'
+    }
+    ? avg >= 60.0 {
+      ^ 'D'
+    }
+    ^ 'F'
+  }
+}
+
+$ make_student = (name, scores) {
+  ^ student{ name: name, scores: scores }
+}
+
+~ roster = [
+  make_student('Ada', [96, 98, 94]),
+  make_student('Grace', [91, 88, 95]),
+  make_student('Linus', [82, 79, 85]),
+  make_student('Ken', [74, 68, 72])
+]
+
+; Late extra-credit assignment mutates Grace's scores list in place.
+roster[1].add_score(97)
+
+~ best_idx = 0
+~ best_avg = roster[0].average()
+~ class_total = 0.0
+
+* i: 0..roster.len - 1 {
+  $ st = roster[i]
+  $ avg = st.average()
+  ~ class_total = class_total + avg
+  ? avg > best_avg {
+    ~ best_avg = avg
+    ~ best_idx = i
+  }
+  print("{st.name}: {st.scores} -> avg {avg} ({st.letter()})")
+}
+
+$ class_avg = class_total / <f64> (roster.len)
+$ top = roster[best_idx]
+print("class average: {class_avg}")
+print("top student:   {top.name} ({best_avg})")
+^ top.name

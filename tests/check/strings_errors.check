@@ -13,8 +13,8 @@ instance 0 <main>() -> unit
   #20 ident: str sym 2 s
   #21 string: str
   #22 binary: <error>
-  #24 bind_item: <error> $ sym 6 bad_interp slot 0:6
-  #26 string: <error>
+  #24 bind_item: str $ sym 6 bad_interp slot 0:6
+  #26 string: str
   #28 bind_item: fn#30 $ sym 0 unit_fn slot 0:0
   #30 function: fn#30
   #33 bind_item: fn#35 $ sym 1 fn_val slot 0:1

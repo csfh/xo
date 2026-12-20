@@ -11,15 +11,19 @@ instance 0 <main>() -> <error>
   #16 locator: <error>
   #18 bind_item: <error> $ sym 6 dur slot 0:6
   #20 duration: <error>
-  #22 bind_item: <error> $ sym 7 l slot 0:7
-  #24 list: <error>
+  #22 bind_item: [i64] $ sym 7 l slot 0:7
+  #24 list: [i64]
+  #25 number: i64
+  #26 number: i64
   #28 bind_item: <error> $ sym 8 o slot 0:8
   #30 object: <error>
   #35 bind_item: <error> $ sym 9 ns slot 0:9
   #42 number: i64
   #43 named_struct: <error>
-  #45 bind_item: <error> $ sym 10 ix slot 0:10
-  #48 index: <error>
+  #45 bind_item: i64 $ sym 10 ix slot 0:10
+  #47 ident: [i64] sym 7 l
+  #48 index: i64
+  #49 number: i64
   #51 bind_item: <error> $ sym 11 fa slot 0:11
   #53 ident: <error> sym 8 o
   #54 field: <error>
@@ -29,26 +33,33 @@ instance 0 <main>() -> <error>
   #65 ident: str sym 2 s
   #66 number: i64
   #67 binary: <error>
+  #83 ident: i64 param sym 14 item slot 1:14
+  #84 ident: [i64] sym 7 l
+  #87 bind_item: i64 ~ sym 15 z slot 1:15
+  #89 ident: i64 sym 14 item
   #112 ident: <error> sym 8 o
   #115 number: i64
   #119 number: i64
-  #121 bind_item: <error> $ sym 14 m slot 0:14
+  #121 bind_item: <error> $ sym 16 m slot 0:16
   #125 call: <error>
   #128 ident: str sym 2 s
   #137 bind_item: fn#139 $ sym 0 hidden_loop slot 0:0
   #139 function: fn#139
-  #149 bind_item: <error> $ sym 16 hl slot 0:15
+  #149 bind_item: <error> $ sym 19 hl slot 0:17
   #151 ident: fn#139 sym 0 hidden_loop
   #152 call: <error> -> instance 1
   #153 number: i64
   #155 bind_item: fn#157 $ sym 1 hidden_arm slot 0:1
   #157 function: fn#157
-  #168 bind_item: <error> $ sym 18 ha slot 0:16
+  #168 bind_item: <error> $ sym 21 ha slot 0:18
   #170 ident: fn#157 sym 1 hidden_arm
   #171 call: <error> -> instance 2
   #172 number: i64
 instance 1 hidden_loop(i64) -> <error>
-  #140 ident: i64 param sym 15 n slot 1:0
+  #140 ident: i64 param sym 17 n slot 2:0
+  #143 ident: <error> param sym 18 item slot 3:1
+  #144 ident: i64 sym 17 n
+  #147 number: i64
 instance 2 hidden_arm(i64) -> <error>
-  #158 ident: i64 param sym 17 n slot 2:0
-  #161 ident: i64 sym 17 n
+  #158 ident: i64 param sym 20 n slot 4:0
+  #161 ident: i64 sym 20 n

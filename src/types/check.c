@@ -49,117 +49,29 @@ constexpr uint32_t CHECK_MAX_DEPTH = 6000;
 constexpr uint32_t CHECK_MAX_INSTANCES = 10000;
 
 /* Walk state. */
-typedef struct checker_t {
-    /* The result being built. */
-    check_t *c;
+#include "types/check_internal.h"
 
-    /*
-     * Diagnostics that belong to no single check of one instance: an
-     * uninferable return type, and the depth and specialization limits.
-     * They survive re-checks.
-     */
-    diag_array_t persist;
-
-    /*
-     * Per entry of `persist`: the instance it is about, whose call chain
-     * its notes show, or INSTANCE_NONE.
-     */
-    instance_id_array_t persist_from;
-
-    /* The instance whose body is being checked. */
-    fn_instance_t *inst;
-
-    /* `<main>`. */
-    fn_instance_t *main;
-
-    /* Scratch bytes for an instance key. */
-    array_t(uint32_t) key;
-    /*
-     * The argument types of the calls being checked, innermost last: each
-     * check_call() takes its slice on top and gives it back as it returns,
-     * so this holds the deepest nest of calls, not every call of every
-     * check; new_instance() copies what an instance keeps.
-     */
-    array_t(uint32_t) arg_types;
-
-    /*
-     * Per symbol: the type of a `#` constant once constant_type() computed
-     * it, TYPE_UNKNOWN while it does, else TYPE_NONE. Allocated on first use.
-     */
-    type_id_t *const_types;
-
-    /*
-     * The instance constant_type() checks constant values in: it covers
-     * every node, and its diagnostics are dropped. Not in check_t.instances.
-     */
-    fn_instance_t *scratch;
-
-    /*
-     * Per shape, per field_index: true when a literal or assignment passed an
-     * untagged integer literal while the field's type was still TYPE_UNKNOWN.
-     */
-    bool **field_saw_literal;
-
-    /* Set whenever a shape field type changes from TYPE_UNKNOWN during a pass. */
-    bool field_progress;
-
-    /* Current recursion depth. */
-    uint32_t depth;
-
-    /* True once the depth limit was reported. */
-    bool depth_reported;
-
-    /* True once CHECK_MAX_INSTANCES was reported. */
-    bool limit_reported;
-} checker_t;
-
-/* Marks the result unusable after an allocation failure. */
-static void set_oom(checker_t *k) {
+void ck_set_oom(checker_t *k) {
     k->c->oom = true;
 }
 
-/* Reports into the current instance's diagnostics. */
-#define REPORT(k, id, ...)                                                             \
-    do {                                                                               \
-        (k)->c->has_errors = true;                                                     \
-        if (!types_report((k)->c->arena, &(k)->inst->diags, (k)->c->ast, (id),         \
-                          __VA_ARGS__)) {                                              \
-            set_oom(k);                                                                \
-        }                                                                              \
-    } while (0)
-
-/*
- * Reports at `node` into the diagnostics that survive re-checks, about
- * instance `from` (NULL for none), whose call chain the notes show.
- */
-#define REPORT_PERSIST(k, from, node, ...)                                             \
-    do {                                                                               \
-        const fn_instance_t *from_ = (from);                                           \
-        instance_id_t from_id_ = from_ == nullptr ? INSTANCE_NONE : from_->id;         \
-        (k)->c->has_errors = true;                                                     \
-        if (!types_report((k)->c->arena, &(k)->persist, (k)->c->ast, (node), __VA_ARGS__) || \
-            !array_push((k)->c->arena, &(k)->persist_from, from_id_)) {                \
-            set_oom(k);                                                                \
-        }                                                                              \
-    } while (0)
-
 /* A type name for a message; `buf` must hold 32 bytes. */
-static const char *tname(const checker_t *k, type_id_t type, char buf[32]) {
+const char *ck_tname(const checker_t *k, type_id_t type, char buf[32]) {
     return type_name(&k->c->types, type, buf, 32);
 }
 
 /* The resolve record of `inst`'s function. */
-static const fn_info_t *inst_info(const checker_t *k, const fn_instance_t *inst) {
+const fn_info_t *ck_inst_info(const checker_t *k, const fn_instance_t *inst) {
     return &k->c->names.fns.items[inst->fn_info];
 }
 
 /* True when the instance is `<main>`. */
-static bool is_main(const fn_instance_t *inst) {
+bool ck_is_main(const fn_instance_t *inst) {
     return inst->key.fn.node == 0;
 }
 
 /* Allocates `count` uint32_t entries, or returns NULL. `count` may be 0. */
-static uint32_t *alloc_u32(arena_t *arena, size_t count) {
+uint32_t *ck_alloc_u32(arena_t *arena, size_t count) {
     if (count > SIZE_MAX / sizeof(uint32_t)) {
         return nullptr;
     }
@@ -167,19 +79,19 @@ static uint32_t *alloc_u32(arena_t *arena, size_t count) {
 }
 
 /* Fills `count` entries of `items` with `value`. */
-static void fill_u32(uint32_t *items, size_t count, uint32_t value) {
+void ck_fill_u32(uint32_t *items, size_t count, uint32_t value) {
     for (size_t i = 0; i < count; i++) {
         items[i] = value;
     }
 }
 
 /* Notes that the current check observed TYPE_UNKNOWN. */
-static void saw_unknown(checker_t *k) {
+void ck_saw_unknown(checker_t *k) {
     k->inst->saw_unknown = true;
 }
 
 /* Records `type` for `node` in the current instance, when the node is covered. */
-static void set_type(checker_t *k, node_id_t node, type_id_t type) {
+void ck_set_type(checker_t *k, node_id_t node, type_id_t type) {
     fn_instance_t *inst = k->inst;
     if (node >= inst->lo && node - inst->lo < inst->count) {
         inst->types[node - inst->lo] = type;
@@ -188,9 +100,9 @@ static void set_type(checker_t *k, node_id_t node, type_id_t type) {
 
 /*
  * Enters one level of recursion at `id`. Returns false, reporting once,
- * at CHECK_MAX_DEPTH. Pair a true return with leave().
+ * at CHECK_MAX_DEPTH. Pair a true return with ck_leave().
  */
-static bool enter(checker_t *k, node_id_t id) {
+bool ck_enter(checker_t *k, node_id_t id) {
     if (k->depth >= CHECK_MAX_DEPTH) {
         if (!k->depth_reported) {
             REPORT_PERSIST(k, k->inst, id, "calls nest too deeply to check");
@@ -202,7 +114,7 @@ static bool enter(checker_t *k, node_id_t id) {
     return true;
 }
 
-static void leave(checker_t *k) {
+void ck_leave(checker_t *k) {
     k->depth--;
 }
 
@@ -210,9 +122,9 @@ static void leave(checker_t *k) {
  * A name for instance messages: `'fib'`, `the script`, or `this function`.
  * A name is copied into the arena, so a long one is never cut.
  */
-static const char *fn_label(checker_t *k, const fn_instance_t *inst) {
-    const fn_info_t *info = inst_info(k, inst);
-    if (is_main(inst)) {
+const char *ck_fn_label(checker_t *k, const fn_instance_t *inst) {
+    const fn_info_t *info = ck_inst_info(k, inst);
+    if (ck_is_main(inst)) {
         return "the script";
     }
     if (info->name.len == 0) {
@@ -220,7 +132,7 @@ static const char *fn_label(checker_t *k, const fn_instance_t *inst) {
     }
     char *label = arena_alloc(k->c->arena, info->name.len + 3);
     if (label == nullptr) {
-        set_oom(k);
+        ck_set_oom(k);
         return "this function";
     }
     label[0] = '\'';
@@ -230,8 +142,8 @@ static const char *fn_label(checker_t *k, const fn_instance_t *inst) {
     return label;
 }
 
-static type_id_t check_expr(checker_t *k, node_id_t id);
-static bool ensure_scratch(checker_t *k);
+type_id_t ck_check_expr(checker_t *k, node_id_t id);
+bool ck_ensure_scratch(checker_t *k);
 
 /*
  * The type of the `#` constant `symbol`, whose bind item passed the
@@ -244,27 +156,47 @@ static bool ensure_scratch(checker_t *k);
  * binding has been checked, and a function can read a constant whose
  * binding comes after the function's first call.
  */
-static type_id_t constant_type(checker_t *k, symbol_id_t symbol) {
+type_id_t ck_constant_type(checker_t *k, symbol_id_t symbol) {
     check_t *c = k->c;
-    if (!ensure_scratch(k)) {
-        return TYPE_ERROR;
+    const ast_t *saved_ast = c->ast;
+    symbol_id_t *saved_sym = c->names.symbol_of;
+    shape_id_t *saved_shape = c->names.shape_of;
+    uint32_t *saved_mem = c->names.member_of;
+    uint32_t *saved_scope = c->names.scope_of;
+    interp_info_t **saved_interp = c->names.interp_of;
+    uint8_t *saved_flags = c->names.flags;
+    bool saved_in_hole = k->in_hole;
+    if (saved_in_hole) {
+        c->ast = k->main_ast;
+        c->names.symbol_of = k->main_symbol_of;
+        c->names.shape_of = k->main_shape_of;
+        c->names.member_of = k->main_member_of;
+        c->names.scope_of = k->main_scope_of;
+        c->names.interp_of = k->main_interp_of;
+        c->names.flags = k->main_flags;
+        k->in_hole = false;
+    }
+    type_id_t res_type = TYPE_ERROR;
+    if (!ck_ensure_scratch(k)) {
+        goto restore;
     }
     if (k->const_types == nullptr) {
-        type_id_t *const_types = alloc_u32(c->arena, c->names.symbols.len);
+        type_id_t *const_types = ck_alloc_u32(c->arena, c->names.symbols.len);
         if (const_types == nullptr) {
-            set_oom(k);
-            return TYPE_ERROR;
+            ck_set_oom(k);
+            goto restore;
         }
-        fill_u32(const_types, c->names.symbols.len, TYPE_NONE);
+        ck_fill_u32(const_types, c->names.symbols.len, TYPE_NONE);
         k->const_types = const_types;
     }
     type_id_t known = k->const_types[symbol];
     if (known == TYPE_UNKNOWN) {
         /* Reading itself: the resolver rules this out ("used before its definition"). */
-        return TYPE_ERROR;
+        goto restore;
     }
     if (known != TYPE_NONE) {
-        return known;
+        res_type = known;
+        goto restore;
     }
     k->const_types[symbol] = TYPE_UNKNOWN;
     const ast_node_t *item = ast_get(c->ast, c->names.symbols.items[symbol].decl);
@@ -277,14 +209,14 @@ static type_id_t constant_type(checker_t *k, symbol_id_t symbol) {
         k->depth = 0;
     }
     k->inst = k->scratch;
-    type_id_t type = check_expr(k, item->b);
+    type_id_t type = ck_check_expr(k, item->b);
     /* Keep constant diagnostics in persist so an error in an unreachable `#`
      * read by a reachable pre-declared function is never swallowed;
      * merge_diags() deduplicates if the binding itself is also checked. */
     for (size_t i = 0; i < k->scratch->diags.len && !c->oom; i++) {
         if (!array_push(c->arena, &k->persist, k->scratch->diags.items[i]) ||
             !array_push(c->arena, &k->persist_from, INSTANCE_NONE)) {
-            set_oom(k);
+            ck_set_oom(k);
         }
     }
     k->scratch->diags.len = 0;
@@ -296,7 +228,19 @@ static type_id_t constant_type(checker_t *k, symbol_id_t symbol) {
         type = TYPE_ERROR;
     }
     k->const_types[symbol] = type;
-    return type;
+    res_type = type;
+restore:
+    if (saved_in_hole) {
+        c->ast = saved_ast;
+        c->names.symbol_of = saved_sym;
+        c->names.shape_of = saved_shape;
+        c->names.member_of = saved_mem;
+        c->names.scope_of = saved_scope;
+        c->names.interp_of = saved_interp;
+        c->names.flags = saved_flags;
+        k->in_hole = true;
+    }
+    return res_type;
 }
 
 /*
@@ -304,10 +248,10 @@ static type_id_t constant_type(checker_t *k, symbol_id_t symbol) {
  * function (`$ name = (...) { ... }`, in any block) is always ready: its
  * value is its literal, so its type is known before its block runs, from
  * any function that can see it. A `#` constant's type comes from
- * constant_type(). Anything else is read from the instance's own frame:
+ * ck_constant_type(). Anything else is read from the instance's own frame:
  * functions are closed, so the resolver binds no other use.
  */
-static type_id_t symbol_type(checker_t *k, symbol_id_t symbol) {
+type_id_t ck_symbol_type(checker_t *k, symbol_id_t symbol) {
     if (symbol == SYMBOL_NONE) {
         return TYPE_ERROR;
     }
@@ -315,13 +259,13 @@ static type_id_t symbol_type(checker_t *k, symbol_id_t symbol) {
     if (sym->fn_value != NODE_NONE) {
         type_id_t type = type_fn(&k->c->types, sym->fn_value);
         if (type == TYPE_NONE) {
-            set_oom(k);
+            ck_set_oom(k);
             return TYPE_ERROR;
         }
         return type;
     }
     if (sym->kind == BIND_HASH && (k->c->names.flags[sym->decl] & RESOLVE_F_CONSTANT) != 0) {
-        return constant_type(k, symbol);
+        return ck_constant_type(k, symbol);
     }
     if (sym->fn != k->inst->key.fn.node) {
         /* A rejected `#` constant of an outer function: reported at its binding. */
@@ -332,13 +276,13 @@ static type_id_t symbol_type(checker_t *k, symbol_id_t symbol) {
         return TYPE_ERROR;
     }
     if (type == TYPE_UNKNOWN) {
-        saw_unknown(k);
+        ck_saw_unknown(k);
     }
     return type;
 }
 
-static void check_stmts(checker_t *k, node_id_t block);
-static fn_instance_t *specialize(checker_t *k, node_id_t at, node_id_t fn, const type_id_t *args,
+void ck_check_stmts(checker_t *k, node_id_t block);
+fn_instance_t *ck_specialize(checker_t *k, node_id_t at, node_id_t fn, const type_id_t *args,
                                  uint32_t nargs);
 
 /* Operand rules of a binary operator. */
@@ -383,7 +327,30 @@ static op_class_t binary_class(token_kind_t op) {
 }
 
 /* True when operand type `type` is allowed for class `cls`. */
-static bool class_accepts(op_class_t cls, type_id_t type) {
+/* True when a value of `ty` can be printed or interpolated into a string. */
+bool ck_is_printable_type(const type_table_t *types, type_id_t ty) {
+    if (ty == TYPE_UNIT || ty == TYPE_NONE || type_is_sentinel(ty)) {
+        return false;
+    }
+    const type_t *t = type_get(types, ty);
+    if (t == nullptr || t->kind == TYPE_KIND_FN) {
+        return false;
+    }
+    if (t->kind == TYPE_KIND_LIST) {
+        return ck_is_printable_type(types, t->elem_type);
+    }
+    return true;
+}
+
+/* True when a list type supports deep equality (rejects lists of shapes). */
+static bool list_supports_eq(const type_table_t *types, type_id_t ty) {
+    while (type_is_list(types, ty)) {
+        ty = type_list_elem(types, ty);
+    }
+    return !type_is_shape(types, ty);
+}
+
+static bool class_accepts(const type_table_t *types, op_class_t cls, type_id_t type) {
     switch (cls) {
     case OPS_ARITH:
     case OPS_ORDER:
@@ -393,7 +360,7 @@ static bool class_accepts(op_class_t cls, type_id_t type) {
     case OPS_LOGIC:
         return type == TYPE_BOOL;
     case OPS_EQUALITY:
-        return type_is_primitive(type) || type == TYPE_STR;
+        return type_is_primitive(type) || type == TYPE_STR || type_is_list(types, type);
     }
     return false;
 }
@@ -423,10 +390,10 @@ static str_t op_text(const checker_t *k, const ast_node_t *node) {
  * The untagged integer literal that expression `id` is, through any
  * parentheses and unary minuses (`1`, `-1`, `(-(2))`), or NODE_NONE. Such a
  * literal adopts the integer type its context gives it; see "Literals" in
- * types/check.h. A node the checker does not enter (too deep, unsupported)
+ * types/check.h. A node the checker does not ck_enter(too deep, unsupported)
  * ends the search with NODE_NONE.
  */
-static node_id_t int_literal(const checker_t *k, node_id_t id) {
+node_id_t ck_int_literal(const checker_t *k, node_id_t id) {
     const ast_t *ast = k->c->ast;
     for (;;) {
         const ast_node_t *node = ast_get(ast, id);
@@ -444,7 +411,7 @@ static node_id_t int_literal(const checker_t *k, node_id_t id) {
 }
 
 /*
- * The literal at the bottom of expression `id` (int_literal() found one),
+ * The literal at the bottom of expression `id` (ck_int_literal() found one),
  * in `*negated` whether a minus applies to it directly, which makes it part
  * of the literal's value as in the resolve pass (`-128`; in `-(128)` and
  * `- -128` the outer minus negates a value at run time), and in `*minus`
@@ -477,7 +444,7 @@ static node_id_t literal_chain(const checker_t *k, node_id_t id, bool *negated, 
 /* Records `type` for every node from `id` down to the literal `at`. */
 static void set_chain_type(checker_t *k, node_id_t id, node_id_t at, type_id_t type) {
     for (node_id_t node = id;; node = ast_get(k->c->ast, node)->a) {
-        set_type(k, node, type);
+        ck_set_type(k, node, type);
         if (node == at) {
             break;
         }
@@ -488,11 +455,11 @@ static void set_chain_type(checker_t *k, node_id_t id, node_id_t at, type_id_t t
  * Types the untagged integer literal expression `id` i64 for now, without
  * reporting anything, when what it stands next to is TYPE_UNKNOWN or
  * TYPE_ERROR, so the type it adopts is not known. For TYPE_UNKNOWN the
- * caller has noted saw_unknown(), so the instance is checked again once it
+ * caller has noted ck_saw_unknown(), so the instance is checked again once it
  * is; next to TYPE_ERROR the error was reported and nothing more is. The
  * result is TYPE_ERROR when the resolve pass reported the literal itself.
  */
-static type_id_t literal_pending(checker_t *k, node_id_t id) {
+type_id_t ck_literal_pending(checker_t *k, node_id_t id) {
     bool negated = false;
     bool reported = false;
     node_id_t minus = NODE_NONE;
@@ -503,14 +470,14 @@ static type_id_t literal_pending(checker_t *k, node_id_t id) {
 }
 
 /*
- * Checks expression `id`, for which int_literal() found an untagged integer
+ * Checks expression `id`, for which ck_int_literal() found an untagged integer
  * literal, as integer type `type`: the value, with a minus directly on it
  * (see literal_chain()), must fit, and any minus needs a signed type.
  * Records `type` (or
  * TYPE_ERROR) for every node from `id` down to the literal and returns it.
  * A literal the resolve pass already reported is TYPE_ERROR silently.
  */
-static type_id_t check_literal_as(checker_t *k, node_id_t id, type_id_t type) {
+type_id_t ck_check_literal_as(checker_t *k, node_id_t id, type_id_t type) {
     const ast_t *ast = k->c->ast;
     bool negated = false;
     bool reported = false;
@@ -521,16 +488,24 @@ static type_id_t check_literal_as(checker_t *k, node_id_t id, type_id_t type) {
     if (reported) {
         result = TYPE_ERROR;
     } else if (minus != NODE_NONE && type_is_unsigned_int(type)) {
-        REPORT(k, minus, "cannot negate a value of unsigned type %s", tname(k, type, a));
+        REPORT(k, minus, "cannot negate a value of unsigned type %s", ck_tname(k, type, a));
         result = TYPE_ERROR;
     } else if (type_check_literal_as(ast, at, negated, type) != LITERAL_OK) {
         str_t text = ast_node_text(ast, at);
         REPORT(k, at, "literal '%s%.*s' is out of range for %s", negated ? "-" : "", STR_ARG(text),
-               tname(k, type, a));
+               ck_tname(k, type, a));
         result = TYPE_ERROR;
     }
     set_chain_type(k, id, at, result);
     return result;
+}
+
+type_id_t ck_check_expr_hint(checker_t *k, node_id_t id, type_id_t hint);
+
+/* True when `id` is an empty list literal `[]`. */
+bool ck_is_empty_list(const checker_t *k, node_id_t id) {
+    const ast_node_t *n = ast_get(k->c->ast, id);
+    return n != nullptr && n->kind == AST_LIST && ast_kids(k->c->ast, id).len == 0;
 }
 
 static type_id_t check_binary(checker_t *k, node_id_t id, const ast_node_t *node) {
@@ -545,22 +520,33 @@ static type_id_t check_binary(checker_t *k, node_id_t id, const ast_node_t *node
      * integer type (see "Literals" in types/check.h); against a side still
      * TYPE_UNKNOWN it must not decide the result, so it stays unknown.
      */
-    bool literal_left = cls != OPS_LOGIC && int_literal(k, node->a) != NODE_NONE;
-    bool literal_right = cls != OPS_LOGIC && int_literal(k, node->b) != NODE_NONE;
-    bool adopting = literal_left != literal_right;
-    if (adopting) {
+    bool literal_left = cls != OPS_LOGIC && ck_int_literal(k, node->a) != NODE_NONE;
+    bool literal_right = cls != OPS_LOGIC && ck_int_literal(k, node->b) != NODE_NONE;
+    bool empty_left = cls == OPS_EQUALITY && ck_is_empty_list(k, node->a);
+    bool empty_right = cls == OPS_EQUALITY && ck_is_empty_list(k, node->b);
+    bool adopting = (literal_left != literal_right) || (empty_left != empty_right);
+    if (empty_left != empty_right) {
+        node_id_t empty = empty_left ? node->a : node->b;
+        type_id_t other = ck_check_expr(k, empty_left ? node->b : node->a);
+        type_id_t hint = type_is_list(&k->c->types, other) ? other : TYPE_NONE;
+        type_id_t own = other == TYPE_UNKNOWN ? TYPE_UNKNOWN
+                        : other == TYPE_ERROR ? TYPE_ERROR
+                        : ck_check_expr_hint(k, empty, hint);
+        left = empty_left ? own : other;
+        right = empty_left ? other : own;
+    } else if (adopting) {
         node_id_t literal = literal_left ? node->a : node->b;
-        type_id_t other = check_expr(k, literal_left ? node->b : node->a);
+        type_id_t other = ck_check_expr(k, literal_left ? node->b : node->a);
         /* Next to an error, the type it would adopt is not known either. */
-        type_id_t own = type_is_int(other) ? check_literal_as(k, literal, other)
+        type_id_t own = type_is_int(other) ? ck_check_literal_as(k, literal, other)
                         : other == TYPE_UNKNOWN || other == TYPE_ERROR
-                            ? literal_pending(k, literal)
-                            : check_expr(k, literal);
+                            ? ck_literal_pending(k, literal)
+                            : ck_check_expr(k, literal);
         left = literal_left ? own : other;
         right = literal_left ? other : own;
     } else {
-        left = check_expr(k, node->a);
-        right = check_expr(k, node->b);
+        left = ck_check_expr(k, node->a);
+        right = ck_check_expr(k, node->b);
     }
     str_t op = op_text(k, node);
     char a[32];
@@ -573,24 +559,37 @@ static type_id_t check_binary(checker_t *k, node_id_t id, const ast_node_t *node
      */
     type_id_t sides[2] = {left, right};
     for (int i = 0; i < 2; i++) {
-        if (sides[i] != TYPE_UNKNOWN && sides[i] != TYPE_ERROR && !class_accepts(cls, sides[i])) {
+        if (sides[i] != TYPE_UNKNOWN && sides[i] != TYPE_ERROR &&
+            !class_accepts(&k->c->types, cls, sides[i])) {
             if (sides[i] == TYPE_STR) {
                 REPORT(k, id, "operator '%.*s' on str is not supported yet", STR_ARG(op));
             } else if (type_is_shape(&k->c->types, sides[i])) {
                 REPORT(k, id, "operator '%.*s' on shape %s is not supported yet", STR_ARG(op),
-                       tname(k, sides[i], a));
+                       ck_tname(k, sides[i], a));
+            } else if (type_is_list(&k->c->types, sides[i])) {
+                REPORT(k, id, "operator '%.*s' on list %s is not supported yet", STR_ARG(op),
+                       ck_tname(k, sides[i], a));
             } else {
                 REPORT(k, id, "operator '%.*s' needs %s, found %s", STR_ARG(op), class_needs(cls),
-                       tname(k, sides[i], a));
+                       ck_tname(k, sides[i], a));
             }
             return failed;
+        }
+    }
+    if (cls == OPS_EQUALITY) {
+        for (int i = 0; i < 2; i++) {
+            if (type_is_list(&k->c->types, sides[i]) &&
+                !list_supports_eq(&k->c->types, sides[i])) {
+                REPORT(k, id, "equality on lists of shapes is not supported yet");
+                return failed;
+            }
         }
     }
     if (left == TYPE_ERROR || right == TYPE_ERROR) {
         return failed;
     }
     if (left == TYPE_UNKNOWN || right == TYPE_UNKNOWN) {
-        saw_unknown(k);
+        ck_saw_unknown(k);
         if (fixed != TYPE_NONE || adopting) {
             return fixed != TYPE_NONE ? fixed : TYPE_UNKNOWN;
         }
@@ -599,7 +598,7 @@ static type_id_t check_binary(checker_t *k, node_id_t id, const ast_node_t *node
     }
     if (left != right) {
         REPORT(k, id, "mismatched operand types for '%.*s': %s and %s (no implicit conversion)",
-               STR_ARG(op), tname(k, left, a), tname(k, right, b));
+               STR_ARG(op), ck_tname(k, left, a), ck_tname(k, right, b));
         return failed;
     }
     return fixed != TYPE_NONE ? fixed : left;
@@ -617,17 +616,17 @@ static type_id_t check_unary(checker_t *k, node_id_t id, const ast_node_t *node)
         if (type_check_literal(k->c->ast, node->a, true, &type) == LITERAL_OK) {
             operand = type;
         }
-        set_type(k, node->a, operand);
+        ck_set_type(k, node->a, operand);
     } else {
-        operand = check_expr(k, node->a);
+        operand = ck_check_expr(k, node->a);
     }
     str_t op = op_text(k, node);
     char a[32];
     if (node->op == TOK_BANG) {
         if (operand == TYPE_UNKNOWN) {
-            saw_unknown(k);
+            ck_saw_unknown(k);
         } else if (operand != TYPE_ERROR && operand != TYPE_BOOL) {
-            REPORT(k, id, "operator '!' needs a bool operand, found %s", tname(k, operand, a));
+            REPORT(k, id, "operator '!' needs a bool operand, found %s", ck_tname(k, operand, a));
         }
         return TYPE_BOOL;
     }
@@ -635,7 +634,7 @@ static type_id_t check_unary(checker_t *k, node_id_t id, const ast_node_t *node)
         return TYPE_ERROR;
     }
     if (operand == TYPE_UNKNOWN) {
-        saw_unknown(k);
+        ck_saw_unknown(k);
         return TYPE_UNKNOWN;
     }
     if (node->op == TOK_MINUS) {
@@ -643,10 +642,10 @@ static type_id_t check_unary(checker_t *k, node_id_t id, const ast_node_t *node)
             return operand;
         }
         if (type_is_unsigned_int(operand)) {
-            REPORT(k, id, "cannot negate a value of unsigned type %s", tname(k, operand, a));
+            REPORT(k, id, "cannot negate a value of unsigned type %s", ck_tname(k, operand, a));
         } else {
             REPORT(k, id, "operator '-' needs a signed integer or float operand, found %s",
-                   tname(k, operand, a));
+                   ck_tname(k, operand, a));
         }
         return TYPE_ERROR;
     }
@@ -654,7 +653,7 @@ static type_id_t check_unary(checker_t *k, node_id_t id, const ast_node_t *node)
         return operand;
     }
     REPORT(k, id, "operator '%.*s' needs an integer operand, found %s", STR_ARG(op),
-           tname(k, operand, a));
+           ck_tname(k, operand, a));
     return TYPE_ERROR;
 }
 
@@ -663,325 +662,44 @@ static type_id_t check_cast(checker_t *k, node_id_t id, const ast_node_t *node) 
     if ((node->flags & AST_F_KNOWN_WIDTH) != 0) {
         target = type_from_width_name(ast_node_text(k->c->ast, node->a));
     }
-    type_id_t operand = check_expr(k, node->b);
+    type_id_t operand = ck_check_expr(k, node->b);
     if (target == TYPE_NONE) {
         /* An unknown tag was reported by the resolve pass. */
         return TYPE_ERROR;
     }
     if (operand == TYPE_UNKNOWN) {
-        saw_unknown(k);
+        ck_saw_unknown(k);
     } else if (operand != TYPE_ERROR && !type_is_numeric(operand)) {
         char a[32];
         char b[32];
         REPORT(k, id, "cannot cast %s to %s: casts convert between numeric types only",
-               tname(k, operand, a), tname(k, target, b));
+               ck_tname(k, operand, a), ck_tname(k, target, b));
     }
     /* The tag says what the result is, so later uses need not cascade. */
     return target;
 }
 
-/*
- * Checks a value expression `val_id` stored into field `mem` of shape `sid`
- * (used by both named struct literals and field assignments). Returns the
- * checked value type.
- */
-static type_id_t check_field_value(checker_t *k, shape_id_t sid, const shape_member_t *mem,
-                                   node_id_t val_id, bool is_assign) {
-    const shape_info_t *shape = &k->c->names.shapes.items[sid];
-    uint32_t fi = mem->field_index;
-    type_id_t ft = k->c->shape_field_types[sid][fi];
-    char a[32];
-    char b[32];
 
-    if (int_literal(k, val_id) != NODE_NONE) {
-        if (type_is_int(ft)) {
-            return check_literal_as(k, val_id, ft);
-        }
-        if (ft == TYPE_UNKNOWN) {
-            k->field_saw_literal[sid][fi] = true;
-            saw_unknown(k);
-            return literal_pending(k, val_id);
-        }
-        if (ft == TYPE_ERROR) {
-            return literal_pending(k, val_id);
-        }
-    }
-
-    type_id_t vty = check_expr(k, val_id);
-    if (vty == TYPE_UNIT) {
-        REPORT(k, val_id, "cannot %s field '%.*s' with a value of type unit",
-               is_assign ? "assign" : "initialize", STR_ARG(mem->name));
-        return TYPE_ERROR;
-    }
-    if (vty == TYPE_UNKNOWN) {
-        saw_unknown(k);
-        return TYPE_UNKNOWN;
-    }
-    if (vty == TYPE_ERROR) {
-        return TYPE_ERROR;
-    }
-    const type_t *vt = type_get(&k->c->types, vty);
-    if (vt != nullptr && vt->kind == TYPE_KIND_FN) {
-        REPORT(k, val_id, "function-typed fields are not supported yet");
-        if (ft == TYPE_UNKNOWN) {
-            /* Avoid cascading "cannot infer" once this field has been diagnosed. */
-            k->c->shape_field_types[sid][fi] = TYPE_ERROR;
-        }
-        return TYPE_ERROR;
-    }
-    if (ft == TYPE_UNKNOWN) {
-        k->c->shape_field_types[sid][fi] = vty;
-        k->field_progress = true;
-        return vty;
-    }
-    if (ft != TYPE_ERROR && ft != vty) {
-        if (is_assign) {
-            REPORT(k, val_id, "cannot assign %s to field '%.*s' of shape '%.*s' of type %s",
-                   tname(k, vty, a), STR_ARG(mem->name), STR_ARG(shape->name), tname(k, ft, b));
-        } else {
-            REPORT(k, val_id, "field '%.*s' of shape '%.*s' expects %s, found %s",
-                   STR_ARG(mem->name), STR_ARG(shape->name), tname(k, ft, a), tname(k, vty, b));
-        }
-        return TYPE_ERROR;
-    }
-    return ft;
-}
-
-static type_id_t check_named_struct(checker_t *k, node_id_t id, const ast_node_t *node) {
-    shape_id_t sid = k->c->names.shape_of[id];
-    if (sid == SHAPE_NONE) {
-        const ast_node_t *obj = ast_get(k->c->ast, node->b);
-        if (obj != nullptr && obj->kind == AST_OBJECT) {
-            node_list_t fields = ast_kids(k->c->ast, node->b);
-            for (uint32_t i = 0; i < fields.len; i++) {
-                const ast_node_t *f = ast_get(k->c->ast, fields.items[i]);
-                if (f != nullptr && f->kind == AST_OBJ_FIELD) {
-                    (void)check_expr(k, f->b);
-                }
-            }
-        }
-        return TYPE_ERROR;
-    }
-    const ast_node_t *obj = ast_get(k->c->ast, node->b);
-    if (obj != nullptr && obj->kind == AST_OBJECT) {
-        node_list_t fields = ast_kids(k->c->ast, node->b);
-        for (uint32_t i = 0; i < fields.len; i++) {
-            const ast_node_t *f = ast_get(k->c->ast, fields.items[i]);
-            if (f == nullptr || f->kind != AST_OBJ_FIELD) {
-                continue;
-            }
-            str_t key = ast_node_text(k->c->ast, f->a);
-            const shape_member_t *mem = resolve_find_member(&k->c->names, sid, key);
-            if (mem == nullptr || mem->kind != MEMBER_FIELD) {
-                (void)check_expr(k, f->b);
-                continue;
-            }
-            (void)check_field_value(k, sid, mem, f->b, false);
-        }
-    }
-    type_id_t sty = type_shape(&k->c->types, sid);
-    if (sty == TYPE_NONE) {
-        set_oom(k);
-        return TYPE_ERROR;
-    }
-    return sty;
-}
-
-/* Types a field read (`AST_FIELD`) or receiver read (`AST_RECEIVER`) outside a call callee. */
-static type_id_t check_field_or_receiver(checker_t *k, node_id_t id, const ast_node_t *node) {
-    type_id_t base_ty = TYPE_ERROR;
-    node_id_t name_node = NODE_NONE;
-    if (node->kind == AST_RECEIVER) {
-        shape_id_t sid = k->c->names.shape_of[id];
-        if (sid == SHAPE_NONE) {
-            return TYPE_ERROR;
-        }
-        base_ty = type_shape(&k->c->types, sid);
-        if (base_ty == TYPE_NONE) {
-            set_oom(k);
-            return TYPE_ERROR;
-        }
-        if (node->a == NODE_NONE) {
-            return base_ty;
-        }
-        name_node = node->a;
-    } else {
-        base_ty = check_expr(k, node->a);
-        name_node = node->b;
-    }
-    if (type_is_sentinel(base_ty)) {
-        if (base_ty == TYPE_UNKNOWN) {
-            saw_unknown(k);
-        }
-        return base_ty;
-    }
-    str_t fname = ast_node_text(k->c->ast, name_node);
-    if (!type_is_shape(&k->c->types, base_ty)) {
-        char a[32];
-        REPORT(k, name_node, "cannot access field '%.*s' on value of type %s",
-               STR_ARG(fname), tname(k, base_ty, a));
-        return TYPE_ERROR;
-    }
-    shape_id_t sid = type_shape_id(&k->c->types, base_ty);
-    const shape_info_t *shape = &k->c->names.shapes.items[sid];
-    const shape_member_t *mem = resolve_find_member(&k->c->names, sid, fname);
-    if (mem == nullptr) {
-        REPORT(k, name_node, "shape '%.*s' has no field or method '%.*s'",
-               STR_ARG(shape->name), STR_ARG(fname));
-        return TYPE_ERROR;
-    }
-    if (mem->kind == MEMBER_METHOD) {
-        REPORT(k, name_node, "method '%.*s' of shape '%.*s' is not a value (call it with '()')",
-               STR_ARG(fname), STR_ARG(shape->name));
-        return TYPE_ERROR;
-    }
-    type_id_t ft = k->c->shape_field_types[sid][mem->field_index];
-    if (ft == TYPE_UNKNOWN) {
-        saw_unknown(k);
-    }
-    return ft;
-}
-
-/*
- * Checks a method call `x.m(args)` or `.m(args)` whose argument buffer starts
- * at `base` (reserving `base + 0` for the implicit receiver).
- */
-static type_id_t check_method_call_at(checker_t *k, node_id_t id, const ast_node_t *node,
-                                      size_t base) {
-    const ast_node_t *callee = ast_get(k->c->ast, node->a);
-    type_id_t recv_ty = TYPE_ERROR;
-    node_id_t name_node = NODE_NONE;
-    if (callee->kind == AST_RECEIVER) {
-        shape_id_t sid = k->c->names.shape_of[node->a];
-        if (sid != SHAPE_NONE) {
-            recv_ty = type_shape(&k->c->types, sid);
-            if (recv_ty == TYPE_NONE) {
-                set_oom(k);
-                return TYPE_ERROR;
-            }
-        }
-        name_node = callee->a;
-    } else {
-        recv_ty = check_expr(k, callee->a);
-        name_node = callee->b;
-    }
-
-    node_list_t args = ast_kids(k->c->ast, id);
-    if (!array_reserve(k->c->arena, &k->arg_types, base + 1 + args.len)) {
-        set_oom(k);
-        return TYPE_ERROR;
-    }
-    k->arg_types.len = base + 1 + args.len;
-    k->arg_types.items[base] = recv_ty;
-
-    bool any_error = false;
-    bool any_unknown = false;
-    for (uint32_t i = 0; i < args.len; i++) {
-        type_id_t type = check_expr(k, args.items[i]);
-        k->arg_types.items[base + 1 + i] = type;
-        any_error = any_error || type == TYPE_ERROR;
-        any_unknown = any_unknown || type == TYPE_UNKNOWN;
-    }
-
-    if (recv_ty == TYPE_ERROR) {
-        return TYPE_ERROR;
-    }
-    if (recv_ty == TYPE_UNKNOWN) {
-        saw_unknown(k);
-        return TYPE_UNKNOWN;
-    }
-    str_t mname = ast_node_text(k->c->ast, name_node);
-    if (!type_is_shape(&k->c->types, recv_ty)) {
-        char a[32];
-        REPORT(k, name_node, "cannot call method '%.*s' on value of type %s",
-               STR_ARG(mname), tname(k, recv_ty, a));
-        return TYPE_ERROR;
-    }
-    shape_id_t sid = type_shape_id(&k->c->types, recv_ty);
-    const shape_info_t *shape = &k->c->names.shapes.items[sid];
-    const shape_member_t *mem = resolve_find_member(&k->c->names, sid, mname);
-    if (mem == nullptr) {
-        REPORT(k, name_node, "shape '%.*s' has no method '%.*s'",
-               STR_ARG(shape->name), STR_ARG(mname));
-        return TYPE_ERROR;
-    }
-    if (mem->kind != MEMBER_METHOD) {
-        REPORT(k, name_node, "'%.*s' of shape '%.*s' is a field, not a method",
-               STR_ARG(mname), STR_ARG(shape->name));
-        return TYPE_ERROR;
-    }
-    node_id_t fn = mem->fn_node;
-    type_id_t fn_ty = type_fn(&k->c->types, fn);
-    if (fn_ty == TYPE_NONE) {
-        set_oom(k);
-        return TYPE_ERROR;
-    }
-    set_type(k, node->a, fn_ty);
-
-    uint32_t fi = k->c->names.fn_index[fn];
-    if (fi == UINT32_MAX) {
-        return TYPE_ERROR;
-    }
-    const fn_info_t *info = &k->c->names.fns.items[fi];
-    if (args.len != info->nparams) {
-        REPORT(k, id, "'%.*s.%.*s' takes %" PRIu32 " argument%s, but %" PRIu32 " %s given",
-               STR_ARG(shape->name), STR_ARG(mname), info->nparams, info->nparams == 1 ? "" : "s",
-               args.len, args.len == 1 ? "was" : "were");
-        return TYPE_ERROR;
-    }
-    for (uint32_t i = 0; i < args.len; i++) {
-        if (k->arg_types.items[base + 1 + i] == TYPE_UNIT) {
-            REPORT(k, args.items[i], "cannot pass a value of type unit to '%.*s.%.*s'",
-                   STR_ARG(shape->name), STR_ARG(mname));
-            any_error = true;
-        }
-    }
-    if (any_error) {
-        return TYPE_ERROR;
-    }
-    if (any_unknown) {
-        if (info->return_unsupported) {
-            saw_unknown(k);
-            return TYPE_ERROR;
-        }
-        saw_unknown(k);
-        return TYPE_UNKNOWN;
-    }
-    fn_instance_t *callee_inst =
-        specialize(k, id, fn, k->arg_types.items + base, 1 + args.len);
-    if (callee_inst == nullptr) {
-        return TYPE_ERROR;
-    }
-    fn_instance_t *inst = k->inst;
-    if (id >= inst->lo && id - inst->lo < inst->count) {
-        inst->targets[id - inst->lo] = callee_inst->id;
-    }
-    if (callee_inst->return_type == TYPE_UNKNOWN) {
-        saw_unknown(k);
-    }
-    return callee_inst->return_type;
-}
-
-/*
- * Checks call `id`, whose argument types are at `base` of k->arg_types
- * (see check_call()).
- */
 static type_id_t check_call_at(checker_t *k, node_id_t id, const ast_node_t *node, size_t base) {
     if ((k->c->names.flags[id] & RESOLVE_F_BUILTIN_PRINT) != 0) {
         node_list_t args = ast_kids(k->c->ast, id);
         for (uint32_t i = 0; i < args.len; i++) {
-            type_id_t aty = check_expr(k, args.items[i]);
+            type_id_t aty = ck_check_expr(k, args.items[i]);
             if (args.len != 1) {
                 continue;
             }
             if (aty == TYPE_UNKNOWN) {
-                saw_unknown(k);
+                ck_saw_unknown(k);
             } else if (aty == TYPE_UNIT) {
                 REPORT(k, args.items[i], "cannot print a value of type unit");
             } else if (aty != TYPE_ERROR) {
                 const type_t *t = type_get(&k->c->types, aty);
                 if (t != nullptr && t->kind == TYPE_KIND_FN) {
                     REPORT(k, args.items[i], "cannot print a function value");
+                } else if (!ck_is_printable_type(&k->c->types, aty)) {
+                    char buf[32];
+                    REPORT(k, args.items[i], "cannot print a value of type %s",
+                           ck_tname(k, aty, buf));
                 }
             }
         }
@@ -991,13 +709,13 @@ static type_id_t check_call_at(checker_t *k, node_id_t id, const ast_node_t *nod
     if (callee_node != nullptr &&
         (callee_node->kind == AST_FIELD ||
          (callee_node->kind == AST_RECEIVER && callee_node->a != NODE_NONE))) {
-        return check_method_call_at(k, id, node, base);
+        return ck_check_method_call_at(k, id, node, base);
     }
     /* The callee is a name or an error node; resolve_unsupported() did the rest. */
-    type_id_t callee = check_expr(k, node->a);
+    type_id_t callee = ck_check_expr(k, node->a);
     node_list_t args = ast_kids(k->c->ast, id);
     if (!array_reserve(k->c->arena, &k->arg_types, base + args.len)) {
-        set_oom(k);
+        ck_set_oom(k);
         return TYPE_ERROR;
     }
     k->arg_types.len = base + args.len;
@@ -1005,18 +723,18 @@ static type_id_t check_call_at(checker_t *k, node_id_t id, const ast_node_t *nod
     bool any_unknown = false;
     for (uint32_t i = 0; i < args.len; i++) {
         /* A call in the argument may grow the stack, so index it afresh. */
-        type_id_t type = check_expr(k, args.items[i]);
+        type_id_t type = ck_check_expr(k, args.items[i]);
         k->arg_types.items[base + i] = type;
         any_error = any_error || type == TYPE_ERROR;
         any_unknown = any_unknown || type == TYPE_UNKNOWN;
     }
-    /* No more checks run before specialize() reads it. */
+    /* No more checks run before ck_specialize() reads it. */
     const type_id_t *types = args.len > 0 ? k->arg_types.items + base : nullptr;
     if (callee == TYPE_ERROR) {
         return TYPE_ERROR;
     }
     if (callee == TYPE_UNKNOWN) {
-        saw_unknown(k);
+        ck_saw_unknown(k);
         return TYPE_UNKNOWN;
     }
     str_t name = ast_node_text(k->c->ast, node->a);
@@ -1024,7 +742,7 @@ static type_id_t check_call_at(checker_t *k, node_id_t id, const ast_node_t *nod
     if (fn == NODE_NONE) {
         char a[32];
         REPORT(k, node->a, "'%.*s' is not a function; it has type %s", STR_ARG(name),
-               tname(k, callee, a));
+               ck_tname(k, callee, a));
         return TYPE_ERROR;
     }
     uint32_t fi = k->c->names.fn_index[fn];
@@ -1056,14 +774,14 @@ static type_id_t check_call_at(checker_t *k, node_id_t id, const ast_node_t *nod
              * types. The re-check with concrete types still specializes, so
              * the callee's own diagnostics are not lost.
              */
-            saw_unknown(k);
+            ck_saw_unknown(k);
             return TYPE_ERROR;
         }
         /* Specialize only on concrete types; the re-check will get here. */
-        saw_unknown(k);
+        ck_saw_unknown(k);
         return TYPE_UNKNOWN;
     }
-    fn_instance_t *callee_inst = specialize(k, id, fn, types, args.len);
+    fn_instance_t *callee_inst = ck_specialize(k, id, fn, types, args.len);
     if (callee_inst == nullptr) {
         return TYPE_ERROR;
     }
@@ -1072,7 +790,7 @@ static type_id_t check_call_at(checker_t *k, node_id_t id, const ast_node_t *nod
         inst->targets[id - inst->lo] = callee_inst->id;
     }
     if (callee_inst->return_type == TYPE_UNKNOWN) {
-        saw_unknown(k);
+        ck_saw_unknown(k);
     }
     return callee_inst->return_type;
 }
@@ -1088,8 +806,102 @@ static type_id_t check_call(checker_t *k, node_id_t id, const ast_node_t *node) 
     return result;
 }
 
-/* The type of expression `id`, without recording it. */
-static type_id_t expr_type(checker_t *k, node_id_t id, const ast_node_t *node) {
+/* Checks a list literal `[e1, e2, ...]`, adopting `hint` for empty `[]` or element literals. */
+static type_id_t check_list(checker_t *k, node_id_t id, type_id_t hint) {
+    node_list_t elems = ast_kids(k->c->ast, id);
+    if (elems.len == 0) {
+        if (hint != TYPE_NONE && type_is_list(&k->c->types, hint)) {
+            return hint;
+        }
+        REPORT(k, id, "cannot infer element type of empty list");
+        return TYPE_ERROR;
+    }
+    type_id_t elem_hint = (hint != TYPE_NONE && type_is_list(&k->c->types, hint))
+                              ? type_list_elem(&k->c->types, hint)
+                              : TYPE_NONE;
+    type_id_t elem_ty = elem_hint != TYPE_NONE ? elem_hint : TYPE_UNKNOWN;
+    bool saw_err = false;
+    bool saw_unk = false;
+    char a[32];
+    char b[32];
+    for (uint32_t i = 0; i < elems.len; i++) {
+        node_id_t eid = elems.items[i];
+        type_id_t et = TYPE_ERROR;
+        if (ck_int_literal(k, eid) != NODE_NONE && type_is_int(elem_ty)) {
+            et = ck_check_literal_as(k, eid, elem_ty);
+        } else {
+            et = ck_check_expr_hint(k, eid, elem_ty == TYPE_UNKNOWN ? TYPE_NONE : elem_ty);
+        }
+        if (et == TYPE_UNIT) {
+            REPORT(k, eid, "cannot store a value of type unit in a list");
+            saw_err = true;
+            continue;
+        }
+        if (et == TYPE_ERROR) {
+            saw_err = true;
+            continue;
+        }
+        if (et == TYPE_UNKNOWN) {
+            saw_unk = true;
+            ck_saw_unknown(k);
+            continue;
+        }
+        const type_t *t = type_get(&k->c->types, et);
+        if (t != nullptr && t->kind == TYPE_KIND_FN) {
+            REPORT(k, eid, "lists of functions are not supported yet");
+            saw_err = true;
+            continue;
+        }
+        if (elem_ty == TYPE_UNKNOWN) {
+            elem_ty = et;
+        } else if (elem_ty != et) {
+            REPORT(k, eid, "list element has type %s, expected %s",
+                   ck_tname(k, et, a), ck_tname(k, elem_ty, b));
+            saw_err = true;
+        }
+    }
+    if (saw_err && elem_ty == TYPE_UNKNOWN) {
+        return TYPE_ERROR;
+    }
+    if (elem_ty == TYPE_UNKNOWN) {
+        return saw_unk ? TYPE_UNKNOWN : TYPE_ERROR;
+    }
+    type_id_t list_ty = type_list(&k->c->types, elem_ty);
+    if (list_ty == TYPE_NONE) {
+        ck_set_oom(k);
+        return TYPE_ERROR;
+    }
+    return list_ty;
+}
+
+/* Checks an index read `xs[i]`. */
+static type_id_t check_index(checker_t *k, node_id_t id, const ast_node_t *node) {
+    type_id_t base = ck_check_expr(k, node->a);
+    type_id_t idx = node->b == NODE_NONE ? TYPE_ERROR : ck_check_expr(k, node->b);
+    if (node->b != NODE_NONE && !type_is_sentinel(idx) && !type_is_int(idx)) {
+        char a[32];
+        REPORT(k, node->b, "list index must be an integer, found %s", ck_tname(k, idx, a));
+    }
+    if (type_is_sentinel(base)) {
+        if (base == TYPE_UNKNOWN) {
+            ck_saw_unknown(k);
+        }
+        return base;
+    }
+    if (base == TYPE_STR) {
+        REPORT(k, id, "indexing on str is not supported yet");
+        return TYPE_ERROR;
+    }
+    if (!type_is_list(&k->c->types, base)) {
+        char a[32];
+        REPORT(k, id, "cannot index a value of type %s", ck_tname(k, base, a));
+        return TYPE_ERROR;
+    }
+    return type_list_elem(&k->c->types, base);
+}
+
+
+static type_id_t expr_type(checker_t *k, node_id_t id, const ast_node_t *node, type_id_t hint) {
     switch (node->kind) {
     case AST_NUMBER:
     case AST_TAGGED: {
@@ -1108,11 +920,15 @@ static type_id_t expr_type(checker_t *k, node_id_t id, const ast_node_t *node) {
     case AST_FALSE:
         return TYPE_BOOL;
     case AST_STRING:
-        return TYPE_STR;
+        return ck_check_interp_string(k, id);
+    case AST_LIST:
+        return check_list(k, id, hint);
+    case AST_INDEX:
+        return check_index(k, id, node);
     case AST_IDENT:
-        return symbol_type(k, k->c->names.symbol_of[id]);
+        return ck_symbol_type(k, k->c->names.symbol_of[id]);
     case AST_GROUP:
-        return check_expr(k, node->a);
+        return ck_check_expr_hint(k, node->a, hint);
     case AST_UNARY:
         return check_unary(k, id, node);
     case AST_BINARY:
@@ -1123,13 +939,13 @@ static type_id_t expr_type(checker_t *k, node_id_t id, const ast_node_t *node) {
         return check_call(k, id, node);
     case AST_FIELD:
     case AST_RECEIVER:
-        return check_field_or_receiver(k, id, node);
+        return ck_check_field_or_receiver(k, id, node);
     case AST_NAMED_STRUCT:
-        return check_named_struct(k, id, node);
+        return ck_check_named_struct(k, id, node);
     case AST_FUNCTION: {
         type_id_t type = type_fn(&k->c->types, id);
         if (type == TYPE_NONE) {
-            set_oom(k);
+            ck_set_oom(k);
             return TYPE_ERROR;
         }
         return type;
@@ -1140,8 +956,8 @@ static type_id_t expr_type(checker_t *k, node_id_t id, const ast_node_t *node) {
     }
 }
 
-/* Checks expression `id`, records its type, and returns it. */
-static type_id_t check_expr(checker_t *k, node_id_t id) {
+/* Checks expression `id` with optional type `hint`, records its type, and returns it. */
+type_id_t ck_check_expr_hint(checker_t *k, node_id_t id, type_id_t hint) {
     const ast_node_t *node = ast_get(k->c->ast, id);
     if (node == nullptr) {
         return TYPE_ERROR;
@@ -1150,33 +966,38 @@ static type_id_t check_expr(checker_t *k, node_id_t id) {
     bool skip = k->c->oom ||
                 (k->c->names.flags[id] & (RESOLVE_F_TOO_DEEP | RESOLVE_F_REJECTED)) != 0 ||
                 resolve_unsupported(k->c->ast, id) != nullptr;
-    if (!skip && enter(k, id)) {
-        type = expr_type(k, id, node);
-        leave(k);
+    if (!skip && ck_enter(k, id)) {
+        type = expr_type(k, id, node, hint);
+        ck_leave(k);
     }
-    set_type(k, id, type);
+    ck_set_type(k, id, type);
     return type;
+}
+
+/* Checks expression `id`, records its type, and returns it. */
+type_id_t ck_check_expr(checker_t *k, node_id_t id) {
+    return ck_check_expr_hint(k, id, TYPE_NONE);
 }
 
 /* Checks a condition, which must be bool. */
 static void check_cond(checker_t *k, node_id_t id) {
-    type_id_t type = check_expr(k, id);
+    type_id_t type = ck_check_expr(k, id);
     if (!type_is_sentinel(type) && type != TYPE_BOOL) {
         char a[32];
-        REPORT(k, id, "condition must be bool, found %s", tname(k, type, a));
+        REPORT(k, id, "condition must be bool, found %s", ck_tname(k, type, a));
     }
 }
 
 /* Checks a block's statements. Scopes were the resolve pass's concern. */
-static void check_block(checker_t *k, node_id_t id) {
+void ck_check_block(checker_t *k, node_id_t id) {
     const ast_node_t *node = ast_get(k->c->ast, id);
     if (node != nullptr && node->kind == AST_BLOCK) {
-        check_stmts(k, id);
+        ck_check_stmts(k, id);
     }
 }
 
 /* Reports at `at` when a value of type `value` cannot be stored in `target`. */
-static void check_assign_types(checker_t *k, node_id_t at, symbol_id_t symbol, type_id_t target,
+void ck_check_assign_types(checker_t *k, node_id_t at, symbol_id_t symbol, type_id_t target,
                                type_id_t value) {
     if (type_is_sentinel(target) || type_is_sentinel(value) || target == value) {
         return;
@@ -1184,28 +1005,28 @@ static void check_assign_types(checker_t *k, node_id_t at, symbol_id_t symbol, t
     char a[32];
     char b[32];
     const symbol_t *sym = &k->c->names.symbols.items[symbol];
-    REPORT(k, at, "cannot assign %s to '%.*s' of type %s", tname(k, value, a),
-           STR_ARG(sym->name), tname(k, target, b));
+    REPORT(k, at, "cannot assign %s to '%.*s' of type %s", ck_tname(k, value, a),
+           STR_ARG(sym->name), ck_tname(k, target, b));
 }
 
 /*
  * Checks `value`, assigned to a binding of type `target`: an untagged
  * integer literal adopts the target's integer type.
  */
-static type_id_t check_assigned(checker_t *k, node_id_t value, type_id_t target) {
-    if (int_literal(k, value) != NODE_NONE) {
+type_id_t ck_check_assigned(checker_t *k, node_id_t value, type_id_t target) {
+    if (ck_int_literal(k, value) != NODE_NONE) {
         if (type_is_int(target)) {
-            return check_literal_as(k, value, target);
+            return ck_check_literal_as(k, value, target);
         }
         if (target == TYPE_UNKNOWN) {
-            saw_unknown(k);
-            return literal_pending(k, value);
+            ck_saw_unknown(k);
+            return ck_literal_pending(k, value);
         }
         if (target == TYPE_ERROR) {
-            return literal_pending(k, value);
+            return ck_literal_pending(k, value);
         }
     }
-    return check_expr(k, value);
+    return ck_check_expr_hint(k, value, type_is_list(&k->c->types, target) ? target : TYPE_NONE);
 }
 
 /* Checks one item of a `$`, `~`, or `#` statement. */
@@ -1216,13 +1037,13 @@ static void check_bind_item(checker_t *k, node_id_t id) {
     }
     symbol_id_t symbol = k->c->names.symbol_of[id];
     if ((k->c->names.flags[id] & RESOLVE_F_ASSIGN) != 0) {
-        type_id_t target = symbol_type(k, symbol);
-        type_id_t value = check_assigned(k, item->b, target);
-        set_type(k, id, target);
-        check_assign_types(k, id, symbol, target, value);
+        type_id_t target = ck_symbol_type(k, symbol);
+        type_id_t value = ck_check_assigned(k, item->b, target);
+        ck_set_type(k, id, target);
+        ck_check_assign_types(k, id, symbol, target, value);
         return;
     }
-    type_id_t type = item->b == NODE_NONE ? TYPE_ERROR : check_expr(k, item->b);
+    type_id_t type = item->b == NODE_NONE ? TYPE_ERROR : ck_check_expr(k, item->b);
     if (type == TYPE_UNIT) {
         /* Nothing can use a unit value, so binding one is a mistake. */
         str_t name = ast_node_text(k->c->ast, item->a);
@@ -1235,7 +1056,7 @@ static void check_bind_item(checker_t *k, node_id_t id) {
             k->inst->slot_types[sym->slot.index] = type;
         }
     }
-    set_type(k, id, type);
+    ck_set_type(k, id, type);
 }
 
 /*
@@ -1245,7 +1066,7 @@ static void check_bind_item(checker_t *k, node_id_t id) {
  * give a narrower one (`^ 1` before `^ n` with n i32): the check records
  * that it saw one and, once every `^` has a type or none can get one, an
  * otherwise unknown return type is i64. The literal is typed i64 for now,
- * and saw_unknown() gets it checked again with the final type. Next to a
+ * and ck_saw_unknown() gets it checked again with the final type. Next to a
  * TYPE_ERROR return type it adopts nothing and reports nothing.
  */
 static void check_literal_return(checker_t *k, node_id_t id, node_id_t value);
@@ -1259,7 +1080,7 @@ static void check_return(checker_t *k, node_id_t id, type_id_t type) {
     }
     if (type == TYPE_UNKNOWN) {
         inst->returned_unknown = true;
-        saw_unknown(k);
+        ck_saw_unknown(k);
         return;
     }
     if (inst->return_type == TYPE_UNKNOWN) {
@@ -1267,9 +1088,9 @@ static void check_return(checker_t *k, node_id_t id, type_id_t type) {
     } else if (inst->return_type != TYPE_ERROR && inst->return_type != type) {
         char a[32];
         char b[32];
-        const char *who = fn_label(k, inst);
+        const char *who = ck_fn_label(k, inst);
         REPORT(k, id, "return type mismatch: this '^' returns %s, but %s returns %s",
-               tname(k, type, a), who, tname(k, inst->return_type, b));
+               ck_tname(k, type, a), who, ck_tname(k, inst->return_type, b));
     }
 }
 
@@ -1282,11 +1103,11 @@ static void check_literal_return(checker_t *k, node_id_t id, node_id_t value) {
          * either, so a value too big for i64 is not reported: it might be
          * a ui64.
          */
-        (void)literal_pending(k, value);
+        (void)ck_literal_pending(k, value);
         return;
     }
     if (type_is_int(inst->return_type)) {
-        if (check_literal_as(k, value, inst->return_type) == TYPE_ERROR) {
+        if (ck_check_literal_as(k, value, inst->return_type) == TYPE_ERROR) {
             inst->returned_error = true;
         }
         return;
@@ -1296,27 +1117,27 @@ static void check_literal_return(checker_t *k, node_id_t id, node_id_t value) {
          * Nothing is reported yet, not even a value too big for i64: the
          * return type may still be ui64. The check that knows it runs next.
          */
-        if (literal_pending(k, value) == TYPE_ERROR) {
+        if (ck_literal_pending(k, value) == TYPE_ERROR) {
             inst->returned_error = true;
             return;
         }
         inst->returned_literal = true;
-        saw_unknown(k);
+        ck_saw_unknown(k);
         return;
     }
-    check_return(k, id, check_expr(k, value));
+    check_return(k, id, ck_check_expr(k, value));
 }
 
 static void check_match(checker_t *k, node_id_t id, const ast_node_t *node) {
-    type_id_t subject = check_expr(k, node->a);
+    type_id_t subject = ck_check_expr(k, node->a);
     char a[32];
     char b[32];
     if (!type_is_sentinel(subject) && !type_is_primitive(subject) && subject != TYPE_STR) {
         if (type_is_shape(&k->c->types, subject)) {
             REPORT(k, node->a, "matching on shape %s is not supported yet",
-                   tname(k, subject, a));
+                   ck_tname(k, subject, a));
         } else {
-            REPORT(k, node->a, "cannot match on a value of type %s", tname(k, subject, a));
+            REPORT(k, node->a, "cannot match on a value of type %s", ck_tname(k, subject, a));
         }
         subject = TYPE_ERROR;
     }
@@ -1332,153 +1153,29 @@ static void check_match(checker_t *k, node_id_t id, const ast_node_t *node) {
             node_list_t conds = ast_kids(k->c->ast, arms.items[i]);
             for (uint32_t j = 0; j < conds.len; j++) {
                 /* An untagged integer literal adopts the matched value's integer type. */
-                type_id_t type = check_assigned(k, conds.items[j], subject);
+                type_id_t type = ck_check_assigned(k, conds.items[j], subject);
                 if (!type_is_sentinel(subject) && !type_is_sentinel(type) && type != subject) {
                     REPORT(k, conds.items[j],
                            "match arm value has type %s, but the matched value has type %s",
-                           tname(k, type, a), tname(k, subject, b));
+                           ck_tname(k, type, a), ck_tname(k, subject, b));
                 }
             }
         } else if ((arm->kind == AST_ARM_PIPE || arm->kind == AST_ARM_FALSE) &&
                    !type_is_sentinel(subject) && subject != TYPE_BOOL) {
             REPORT(k, arms.items[i], "'%s' arm matches a bool, but the matched value has type %s",
-                   arm->kind == AST_ARM_PIPE ? "|" : "_", tname(k, subject, a));
+                   arm->kind == AST_ARM_PIPE ? "|" : "_", ck_tname(k, subject, a));
         }
-        check_block(k, arm->a);
+        ck_check_block(k, arm->a);
     }
 }
 
-/* Checks a field assignment (`~ x.f = v`, `~ x.a.b = v`, `~ .f = v`, etc.). */
-static void check_field_assign(checker_t *k, const ast_node_t *node) {
-    array_t(node_id_t) path = {0};
-    node_id_t cur_id = node->a;
-    const ast_node_t *cur = ast_get(k->c->ast, cur_id);
-    while (cur != nullptr && cur->kind == AST_FIELD) {
-        if (!array_push(k->c->arena, &path, cur_id)) {
-            set_oom(k);
-            return;
-        }
-        cur_id = cur->a;
-        cur = ast_get(k->c->ast, cur_id);
-    }
-    if (cur == nullptr || cur->kind == AST_ERROR) {
-        (void)check_expr(k, node->b);
-        return;
-    }
-
-    type_id_t cur_ty = TYPE_ERROR;
-    shape_id_t last_sid = SHAPE_NONE;
-    const shape_member_t *last_mem = nullptr;
-
-    if (cur->kind == AST_RECEIVER) {
-        shape_id_t sid = k->c->names.shape_of[cur_id];
-        if (sid == SHAPE_NONE || cur->a == NODE_NONE) {
-            (void)check_expr(k, node->b);
-            return;
-        }
-        cur_ty = type_shape(&k->c->types, sid);
-        if (cur_ty == TYPE_NONE) {
-            set_oom(k);
-            return;
-        }
-        str_t fname = ast_node_text(k->c->ast, cur->a);
-        const shape_info_t *shape = &k->c->names.shapes.items[sid];
-        const shape_member_t *mem = resolve_find_member(&k->c->names, sid, fname);
-        if (mem == nullptr) {
-            REPORT(k, cur->a, "shape '%.*s' has no field '%.*s'", STR_ARG(shape->name),
-                   STR_ARG(fname));
-            (void)check_expr(k, node->b);
-            return;
-        }
-        if (mem->kind == MEMBER_METHOD) {
-            REPORT(k, cur->a, "'%.*s' of shape '%.*s' is a method, not a field", STR_ARG(fname),
-                   STR_ARG(shape->name));
-            (void)check_expr(k, node->b);
-            return;
-        }
-        if (mem->bind_kind != BIND_TILDE) {
-            const char *why = mem->bind_kind == BIND_HASH ? "it is a constant bound with '#'"
-                                                          : "it is immutable, bound with '$'";
-            REPORT(k, cur->a, "cannot assign to field '%.*s' of shape '%.*s': %s",
-                   STR_ARG(fname), STR_ARG(shape->name), why);
-        }
-        last_sid = sid;
-        last_mem = mem;
-        cur_ty = k->c->shape_field_types[sid][mem->field_index];
-        set_type(k, cur_id, cur_ty);
-    } else if (cur->kind == AST_IDENT) {
-        cur_ty = symbol_type(k, k->c->names.symbol_of[cur_id]);
-        set_type(k, cur_id, cur_ty);
-    } else {
-        /* Temporary receiver: already diagnosed in resolve. */
-        (void)check_expr(k, node->b);
-        return;
-    }
-
-    for (size_t i = path.len; i-- > 0;) {
-        node_id_t step_id = path.items[i];
-        const ast_node_t *step = ast_get(k->c->ast, step_id);
-        str_t fname = ast_node_text(k->c->ast, step->b);
-        if (type_is_sentinel(cur_ty)) {
-            if (cur_ty == TYPE_UNKNOWN) {
-                saw_unknown(k);
-            }
-            (void)check_expr(k, node->b);
-            return;
-        }
-        if (!type_is_shape(&k->c->types, cur_ty)) {
-            char a[32];
-            REPORT(k, step->b, "cannot access field '%.*s' on value of type %s",
-                   STR_ARG(fname), tname(k, cur_ty, a));
-            (void)check_expr(k, node->b);
-            return;
-        }
-        shape_id_t sid = type_shape_id(&k->c->types, cur_ty);
-        const shape_info_t *shape = &k->c->names.shapes.items[sid];
-        const shape_member_t *mem = resolve_find_member(&k->c->names, sid, fname);
-        if (mem == nullptr) {
-            REPORT(k, step->b, "shape '%.*s' has no field '%.*s'", STR_ARG(shape->name),
-                   STR_ARG(fname));
-            (void)check_expr(k, node->b);
-            return;
-        }
-        if (mem->kind == MEMBER_METHOD) {
-            REPORT(k, step->b, "'%.*s' of shape '%.*s' is a method, not a field", STR_ARG(fname),
-                   STR_ARG(shape->name));
-            (void)check_expr(k, node->b);
-            return;
-        }
-        if (mem->bind_kind != BIND_TILDE) {
-            const char *why = mem->bind_kind == BIND_HASH ? "it is a constant bound with '#'"
-                                                          : "it is immutable, bound with '$'";
-            REPORT(k, step->b, "cannot assign to field '%.*s' of shape '%.*s': %s",
-                   STR_ARG(fname), STR_ARG(shape->name), why);
-        }
-        last_sid = sid;
-        last_mem = mem;
-        cur_ty = k->c->shape_field_types[sid][mem->field_index];
-        set_type(k, step_id, cur_ty);
-    }
-
-    if (last_mem != nullptr) {
-        (void)check_field_value(k, last_sid, last_mem, node->b, true);
-    } else {
-        (void)check_expr(k, node->b);
-    }
-}
-
-static void check_shape_methods(checker_t *k, node_id_t stmt_id) {
-    (void)k;
-    (void)stmt_id;
-    /* Method bodies are checked lazily on first call, just like free functions. */
-}
 
 static void check_stmt(checker_t *k, node_id_t id) {
     const ast_node_t *node = ast_get(k->c->ast, id);
     if (node == nullptr || k->c->oom || resolve_unsupported(k->c->ast, id) != nullptr) {
         return;
     }
-    if ((k->c->names.flags[id] & RESOLVE_F_TOO_DEEP) != 0 || !enter(k, id)) {
+    if ((k->c->names.flags[id] & RESOLVE_F_TOO_DEEP) != 0 || !ck_enter(k, id)) {
         /*
          * Too deep, and reported once: what the statement returns is not
          * known, so the return type becomes TYPE_ERROR rather than what
@@ -1490,10 +1187,10 @@ static void check_stmt(checker_t *k, node_id_t id) {
     switch (node->kind) {
     case AST_PERCENT_SHAPE:
     case AST_AT_SHAPE:
-        check_shape_methods(k, id);
+        ck_check_shape_methods(k, id);
         break;
     case AST_EXPR_STMT:
-        check_expr(k, node->a);
+        ck_check_expr(k, node->a);
         break;
     case AST_TILDE_BIND:
     case AST_DOLLAR_BIND:
@@ -1507,30 +1204,31 @@ static void check_stmt(checker_t *k, node_id_t id) {
     case AST_ASSIGN: {
         const ast_node_t *target_node = ast_get(k->c->ast, node->a);
         if (target_node != nullptr &&
-            (target_node->kind == AST_FIELD || target_node->kind == AST_RECEIVER)) {
-            check_field_assign(k, node);
+            (target_node->kind == AST_FIELD || target_node->kind == AST_RECEIVER ||
+             target_node->kind == AST_INDEX)) {
+            ck_check_field_assign(k, node);
             break;
         }
         if ((k->c->names.flags[node->a] & RESOLVE_F_ASSIGN) == 0) {
-            check_expr(k, node->b);
+            ck_check_expr(k, node->b);
             break;
         }
         symbol_id_t symbol = k->c->names.symbol_of[node->a];
-        type_id_t target = symbol_type(k, symbol);
-        type_id_t value = check_assigned(k, node->b, target);
-        set_type(k, node->a, target);
-        check_assign_types(k, id, symbol, target, value);
+        type_id_t target = ck_symbol_type(k, symbol);
+        type_id_t value = ck_check_assigned(k, node->b, target);
+        ck_set_type(k, node->a, target);
+        ck_check_assign_types(k, id, symbol, target, value);
         break;
     }
     case AST_IF:
         check_cond(k, node->a);
-        check_block(k, node->b);
+        ck_check_block(k, node->b);
         break;
     case AST_ELSE:
         if (node->a != NODE_NONE) {
             check_cond(k, node->a);
         }
-        check_block(k, node->b);
+        ck_check_block(k, node->b);
         break;
     case AST_RETURN:
         /*
@@ -1538,17 +1236,91 @@ static void check_stmt(checker_t *k, node_id_t id) {
          * `^ value` too it would be "none", and the return type is
          * TYPE_ERROR already: see fn_info_t.return_unsupported).
          */
-        if (node->a != NODE_NONE && int_literal(k, node->a) != NODE_NONE) {
+        if (node->a != NODE_NONE && ck_int_literal(k, node->a) != NODE_NONE) {
             check_literal_return(k, id, node->a);
         } else {
-            check_return(k, id, node->a == NODE_NONE ? TYPE_UNIT : check_expr(k, node->a));
+            type_id_t rhint = type_is_list(&k->c->types, k->inst->return_type)
+                                  ? k->inst->return_type
+                                  : TYPE_NONE;
+            check_return(k, id, node->a == NODE_NONE ? TYPE_UNIT : ck_check_expr_hint(k, node->a, rhint));
         }
         break;
     case AST_LOOP:
+        if (node->a != NODE_NONE) {
+            /* For-in loop: `a..b` range (same integer type) or list `[T]`. */
+            const ast_node_t *iter = ast_get(k->c->ast, node->b);
+            type_id_t elem_ty = TYPE_ERROR;
+            if (iter != nullptr && iter->kind == AST_BINARY && iter->op == TOK_DOT_DOT) {
+                bool ll = ck_int_literal(k, iter->a) != NODE_NONE;
+                bool lr = ck_int_literal(k, iter->b) != NODE_NONE;
+                type_id_t lt = TYPE_ERROR;
+                type_id_t rt = TYPE_ERROR;
+                if (ll != lr) {
+                    node_id_t lit = ll ? iter->a : iter->b;
+                    type_id_t other = ck_check_expr(k, ll ? iter->b : iter->a);
+                    type_id_t own = type_is_int(other) ? ck_check_literal_as(k, lit, other)
+                                    : other == TYPE_UNKNOWN || other == TYPE_ERROR
+                                        ? ck_literal_pending(k, lit)
+                                        : ck_check_expr(k, lit);
+                    lt = ll ? own : other;
+                    rt = ll ? other : own;
+                } else {
+                    lt = ck_check_expr(k, iter->a);
+                    rt = ck_check_expr(k, iter->b);
+                }
+                if (!type_is_sentinel(lt) && !type_is_int(lt)) {
+                    char a[32];
+                    REPORT(k, iter->a, "range bound must be an integer, found %s",
+                           ck_tname(k, lt, a));
+                } else if (!type_is_sentinel(rt) && !type_is_int(rt)) {
+                    char a[32];
+                    REPORT(k, iter->b, "range bound must be an integer, found %s",
+                           ck_tname(k, rt, a));
+                } else if (lt == TYPE_UNKNOWN || rt == TYPE_UNKNOWN) {
+                    ck_saw_unknown(k);
+                    elem_ty = TYPE_UNKNOWN;
+                } else if (lt != TYPE_ERROR && rt != TYPE_ERROR) {
+                    if (lt != rt) {
+                        char a[32];
+                        char b[32];
+                        REPORT(k, node->b,
+                               "mismatched range bounds: %s and %s (no implicit conversion)",
+                               ck_tname(k, lt, a), ck_tname(k, rt, b));
+                    } else {
+                        elem_ty = lt;
+                    }
+                }
+                ck_set_type(k, node->b, elem_ty);
+            } else {
+                type_id_t ity = ck_check_expr(k, node->b);
+                if (type_is_sentinel(ity)) {
+                    elem_ty = ity;
+                    if (ity == TYPE_UNKNOWN) {
+                        ck_saw_unknown(k);
+                    }
+                } else if (type_is_list(&k->c->types, ity)) {
+                    elem_ty = type_list_elem(&k->c->types, ity);
+                } else {
+                    char a[32];
+                    REPORT(k, node->b, "cannot iterate over a value of type %s",
+                           ck_tname(k, ity, a));
+                }
+            }
+            symbol_id_t vsym = k->c->names.symbol_of[node->a];
+            if (vsym != SYMBOL_NONE) {
+                const symbol_t *sym = &k->c->names.symbols.items[vsym];
+                if (sym->fn == k->inst->key.fn.node) {
+                    k->inst->slot_types[sym->slot.index] = elem_ty;
+                }
+            }
+            ck_set_type(k, node->a, elem_ty);
+            ck_check_block(k, node->c);
+            break;
+        }
         if (node->b != NODE_NONE) {
             check_cond(k, node->b);
         }
-        check_block(k, node->c);
+        ck_check_block(k, node->c);
         break;
     case AST_MATCH:
         check_match(k, id, node);
@@ -1560,7 +1332,7 @@ static void check_stmt(checker_t *k, node_id_t id) {
          */
         break;
     }
-    leave(k);
+    ck_leave(k);
 }
 
 /*
@@ -1568,7 +1340,7 @@ static void check_stmt(checker_t *k, node_id_t id) {
  * the first unreachable one (RESOLVE_F_UNREACHABLE), and it and the rest
  * of the block are not checked, so they add nothing to the return type.
  */
-static void check_stmts(checker_t *k, node_id_t block) {
+void ck_check_stmts(checker_t *k, node_id_t block) {
     node_list_t stmts = ast_kids(k->c->ast, block);
     for (uint32_t i = 0; i < stmts.len && !k->c->oom; i++) {
         if (k->c->names.flags[stmts.items[i]] & RESOLVE_F_UNREACHABLE) {
@@ -1598,7 +1370,7 @@ static void fail_return(checker_t *k, fn_instance_t *inst) {
     inst->return_type = TYPE_ERROR;
     for (size_t i = 0; i < inst->diags.len; i++) {
         if (!array_push(k->c->arena, &inst->kept, inst->diags.items[i])) {
-            set_oom(k);
+            ck_set_oom(k);
             return;
         }
     }
@@ -1609,13 +1381,13 @@ static void fail_return(checker_t *k, fn_instance_t *inst) {
  * the parameters, walks the statements, and settles the return type.
  */
 static void check_pass(checker_t *k, fn_instance_t *inst) {
-    const fn_info_t *info = inst_info(k, inst);
+    const fn_info_t *info = ck_inst_info(k, inst);
     fn_instance_t *outer = k->inst;
     k->inst = inst;
 
-    fill_u32(inst->types, inst->count, TYPE_NONE);
-    fill_u32(inst->targets, inst->count, INSTANCE_NONE);
-    fill_u32(inst->slot_types, inst->nslots, TYPE_NONE);
+    ck_fill_u32(inst->types, inst->count, TYPE_NONE);
+    ck_fill_u32(inst->targets, inst->count, INSTANCE_NONE);
+    ck_fill_u32(inst->slot_types, inst->nslots, TYPE_NONE);
     inst->diags.len = 0;
     inst->saw_unknown = false;
     inst->returned_unknown = false;
@@ -1623,9 +1395,9 @@ static void check_pass(checker_t *k, fn_instance_t *inst) {
     inst->returned_literal = false;
 
     const resolve_t *names = &k->c->names;
-    if (is_main(inst)) {
-        /* The file's statements, like a block's: see check_stmts(). */
-        check_stmts(k, 0);
+    if (ck_is_main(inst)) {
+        /* The file's statements, like a block's: see ck_check_stmts(). */
+        ck_check_stmts(k, 0);
     } else {
         uint32_t param_base = 0;
         if (info->is_method && inst->key.nargs > 0) {
@@ -1642,9 +1414,9 @@ static void check_pass(checker_t *k, fn_instance_t *inst) {
                 inst->slot_types[names->symbols.items[symbol].slot.index] =
                     inst->key.args[param_base + i];
             }
-            set_type(k, params.items[i], inst->key.args[param_base + i]);
+            ck_set_type(k, params.items[i], inst->key.args[param_base + i]);
         }
-        check_block(k, info->body);
+        ck_check_block(k, info->body);
     }
 
     if (inst->return_type == TYPE_UNKNOWN && !inst->returned_unknown) {
@@ -1695,13 +1467,13 @@ static void run_passes(checker_t *k, fn_instance_t *inst) {
 
 /* Checks a new instance, counting the nested specialization as depth. */
 static void check_new_instance(checker_t *k, fn_instance_t *inst, node_id_t at) {
-    if (!enter(k, at)) {
+    if (!ck_enter(k, at)) {
         inst->return_type = TYPE_ERROR;
         inst->state = INST_DONE;
         return;
     }
     run_passes(k, inst);
-    leave(k);
+    ck_leave(k);
 }
 
 /* Builds the key bytes of (fn, args) into k->key. Returns false on OOM. */
@@ -1728,9 +1500,9 @@ static fn_instance_t *new_instance(checker_t *k, node_id_t fn, const type_id_t *
     uint32_t info_index = c->names.fn_index[fn];
     const fn_info_t *info = &c->names.fns.items[info_index];
     fn_instance_t *inst = arena_new(c->arena, fn_instance_t);
-    uint32_t *copy = alloc_u32(c->arena, nargs);
+    uint32_t *copy = ck_alloc_u32(c->arena, nargs);
     if (inst == nullptr || copy == nullptr || c->instances.len >= (size_t)INSTANCE_NONE) {
-        set_oom(k);
+        ck_set_oom(k);
         return nullptr;
     }
     for (uint32_t i = 0; i < nargs; i++) {
@@ -1740,7 +1512,7 @@ static fn_instance_t *new_instance(checker_t *k, node_id_t fn, const type_id_t *
         .id = (instance_id_t)c->instances.len,
         .key = {.fn = {.node = fn}, .args = copy, .nargs = nargs},
         .fn_info = info_index,
-        /* specialize() fills in the call; `<main>` has none. */
+        /* ck_specialize() fills in the call; `<main>` has none. */
         .caller = INSTANCE_NONE,
         .outer = INSTANCE_NONE,
         .state = INST_CHECKING,
@@ -1750,18 +1522,18 @@ static fn_instance_t *new_instance(checker_t *k, node_id_t fn, const type_id_t *
         .count = info->hi - info->lo + 1,
         .nslots = info->nslots,
     };
-    inst->types = alloc_u32(c->arena, inst->count);
-    inst->targets = alloc_u32(c->arena, inst->count);
-    inst->slot_types = alloc_u32(c->arena, inst->nslots);
+    inst->types = ck_alloc_u32(c->arena, inst->count);
+    inst->targets = ck_alloc_u32(c->arena, inst->count);
+    inst->slot_types = ck_alloc_u32(c->arena, inst->nslots);
     if (inst->types == nullptr || inst->targets == nullptr || inst->slot_types == nullptr ||
         !array_push(c->arena, &c->instances, inst) || !map_put(&c->index, key, inst)) {
-        set_oom(k);
+        ck_set_oom(k);
         return nullptr;
     }
     /* Filled again by every check_pass(); filled here so they are never unset. */
-    fill_u32(inst->types, inst->count, TYPE_NONE);
-    fill_u32(inst->targets, inst->count, INSTANCE_NONE);
-    fill_u32(inst->slot_types, inst->nslots, TYPE_NONE);
+    ck_fill_u32(inst->types, inst->count, TYPE_NONE);
+    ck_fill_u32(inst->targets, inst->count, INSTANCE_NONE);
+    ck_fill_u32(inst->slot_types, inst->nslots, TYPE_NONE);
     return inst;
 }
 
@@ -1770,11 +1542,11 @@ static fn_instance_t *new_instance(checker_t *k, node_id_t fn, const type_id_t *
  * first use. A call that finds an instance still being checked gets it as
  * it is, return type TYPE_UNKNOWN included. NULL on OOM.
  */
-static fn_instance_t *specialize(checker_t *k, node_id_t at, node_id_t fn, const type_id_t *args,
+fn_instance_t *ck_specialize(checker_t *k, node_id_t at, node_id_t fn, const type_id_t *args,
                                  uint32_t nargs) {
     str_t key = {0};
     if (!build_key(k, fn, args, nargs, &key)) {
-        set_oom(k);
+        ck_set_oom(k);
         return nullptr;
     }
     void *found = nullptr;
@@ -1797,35 +1569,66 @@ static fn_instance_t *specialize(checker_t *k, node_id_t at, node_id_t fn, const
         inst->called_at = at;
         inst->caller = caller->id;
         inst->chain = caller->chain + 1;
-        inst->outer = is_main(caller) ? inst->id : caller->outer;
+        inst->outer = ck_is_main(caller) ? inst->id : caller->outer;
+
+        const ast_t *saved_ast = k->c->ast;
+        symbol_id_t *saved_sym = k->c->names.symbol_of;
+        shape_id_t *saved_shape = k->c->names.shape_of;
+        uint32_t *saved_mem = k->c->names.member_of;
+        uint32_t *saved_scope = k->c->names.scope_of;
+        interp_info_t **saved_interp = k->c->names.interp_of;
+        uint8_t *saved_flags = k->c->names.flags;
+        bool saved_in_hole = k->in_hole;
+        if (saved_in_hole) {
+            k->c->ast = k->main_ast;
+            k->c->names.symbol_of = k->main_symbol_of;
+            k->c->names.shape_of = k->main_shape_of;
+            k->c->names.member_of = k->main_member_of;
+            k->c->names.scope_of = k->main_scope_of;
+            k->c->names.interp_of = k->main_interp_of;
+            k->c->names.flags = k->main_flags;
+            k->in_hole = false;
+        }
+
         check_new_instance(k, inst, at);
+
+        if (saved_in_hole) {
+            k->c->ast = saved_ast;
+            k->c->names.symbol_of = saved_sym;
+            k->c->names.shape_of = saved_shape;
+            k->c->names.member_of = saved_mem;
+            k->c->names.scope_of = saved_scope;
+            k->c->names.interp_of = saved_interp;
+            k->c->names.flags = saved_flags;
+            k->in_hole = true;
+        }
     }
     return inst;
 }
 
 /* Ensures k->scratch is allocated (used for constant and field-default checks). */
-static bool ensure_scratch(checker_t *k) {
+bool ck_ensure_scratch(checker_t *k) {
     check_t *c = k->c;
     if (k->scratch != nullptr) {
         return true;
     }
     fn_instance_t *scratch = arena_new(c->arena, fn_instance_t);
     if (scratch == nullptr) {
-        set_oom(k);
+        ck_set_oom(k);
         return false;
     }
     *scratch = *k->main;
-    scratch->types = alloc_u32(c->arena, scratch->count);
-    scratch->targets = alloc_u32(c->arena, scratch->count);
-    scratch->slot_types = alloc_u32(c->arena, scratch->nslots);
+    scratch->types = ck_alloc_u32(c->arena, scratch->count);
+    scratch->targets = ck_alloc_u32(c->arena, scratch->count);
+    scratch->slot_types = ck_alloc_u32(c->arena, scratch->nslots);
     scratch->diags = (diag_array_t){0};
     scratch->kept = (diag_array_t){0};
     if (scratch->types == nullptr || scratch->targets == nullptr ||
         scratch->slot_types == nullptr) {
-        set_oom(k);
+        ck_set_oom(k);
         return false;
     }
-    fill_u32(scratch->slot_types, scratch->nslots, TYPE_NONE);
+    ck_fill_u32(scratch->slot_types, scratch->nslots, TYPE_NONE);
     k->scratch = scratch;
     return true;
 }
@@ -1840,7 +1643,7 @@ static bool init_shape_fields(checker_t *k) {
     c->shape_field_types = arena_alloc_zeroed(c->arena, nshapes * sizeof *c->shape_field_types);
     k->field_saw_literal = arena_alloc_zeroed(c->arena, nshapes * sizeof *k->field_saw_literal);
     if (c->shape_field_types == nullptr || k->field_saw_literal == nullptr) {
-        set_oom(k);
+        ck_set_oom(k);
         return false;
     }
     for (size_t s = 0; s < nshapes; s++) {
@@ -1848,15 +1651,15 @@ static bool init_shape_fields(checker_t *k) {
         if (shape->nfields == 0) {
             continue;
         }
-        c->shape_field_types[s] = alloc_u32(c->arena, shape->nfields);
+        c->shape_field_types[s] = ck_alloc_u32(c->arena, shape->nfields);
         k->field_saw_literal[s] = arena_alloc_zeroed(c->arena, shape->nfields * sizeof(bool));
         if (c->shape_field_types[s] == nullptr || k->field_saw_literal[s] == nullptr) {
-            set_oom(k);
+            ck_set_oom(k);
             return false;
         }
-        fill_u32(c->shape_field_types[s], shape->nfields, TYPE_UNKNOWN);
+        ck_fill_u32(c->shape_field_types[s], shape->nfields, TYPE_UNKNOWN);
     }
-    if (!ensure_scratch(k)) {
+    if (!ck_ensure_scratch(k)) {
         return false;
     }
     for (size_t s = 0; s < nshapes && !c->oom; s++) {
@@ -1870,11 +1673,11 @@ static bool init_shape_fields(checker_t *k) {
             fn_instance_t *outer = k->inst;
             k->inst = k->scratch;
             k->scratch->diags.len = 0;
-            type_id_t ty = check_expr(k, mem->default_expr);
+            type_id_t ty = ck_check_expr(k, mem->default_expr);
             for (size_t d = 0; d < k->scratch->diags.len && !c->oom; d++) {
                 if (!array_push(c->arena, &k->persist, k->scratch->diags.items[d]) ||
                     !array_push(c->arena, &k->persist_from, INSTANCE_NONE)) {
-                    set_oom(k);
+                    ck_set_oom(k);
                 }
             }
             k->scratch->diags.len = 0;
@@ -1938,7 +1741,7 @@ static void check_shape_cycles(checker_t *k) {
     }
     uint8_t *color = arena_alloc_zeroed(k->c->arena, nshapes);
     if (color == nullptr) {
-        set_oom(k);
+        ck_set_oom(k);
         return;
     }
     for (size_t s = 0; s < nshapes && !k->c->oom; s++) {
@@ -2038,8 +1841,8 @@ static void resolve_unknown_returns(checker_t *k) {
             if (inst->return_type != TYPE_UNKNOWN) {
                 continue;
             }
-            const char *who = fn_label(k, inst);
-            REPORT_PERSIST(k, inst, inst_info(k, inst)->node,
+            const char *who = ck_fn_label(k, inst);
+            REPORT_PERSIST(k, inst, ck_inst_info(k, inst)->node,
                            "cannot infer the return type of %s: every '^' depends on its own result",
                            who);
             fail_return(k, inst);
@@ -2063,7 +1866,7 @@ static void resolve_unknown_returns(checker_t *k) {
  * OOM.
  */
 static char *inst_signature(checker_t *k, const fn_instance_t *inst) {
-    const fn_info_t *info = inst_info(k, inst);
+    const fn_info_t *info = ck_inst_info(k, inst);
     char unnamed[32];
     const char *name = info->name.ptr;
     size_t name_len = info->name.len;
@@ -2075,7 +1878,7 @@ static char *inst_signature(checker_t *k, const fn_instance_t *inst) {
     char buf[32];
     size_t len = name_len + 2;
     for (uint32_t i = 0; i < inst->key.nargs; i++) {
-        len += strlen(tname(k, inst->key.args[i], buf)) + (i > 0 ? 2 : 0);
+        len += strlen(ck_tname(k, inst->key.args[i], buf)) + (i > 0 ? 2 : 0);
     }
     char *out = arena_alloc(k->c->arena, len + 1);
     if (out == nullptr) {
@@ -2089,7 +1892,7 @@ static char *inst_signature(checker_t *k, const fn_instance_t *inst) {
             out[at++] = ',';
             out[at++] = ' ';
         }
-        const char *type = tname(k, inst->key.args[i], buf);
+        const char *type = ck_tname(k, inst->key.args[i], buf);
         size_t type_len = strlen(type);
         memcpy(out + at, type, type_len);
         at += type_len;
@@ -2122,7 +1925,7 @@ static void add_note(checker_t *k, const fn_instance_t *at, size_t diag, uint32_
                                   skipped == 1 ? "is" : "are"));
     if (!ok || !array_push(k->c->arena, &k->c->notes,
                            ((check_note_t){.diag = diag, .note = one.items[0]}))) {
-        set_oom(k);
+        ck_set_oom(k);
     }
 }
 
@@ -2134,7 +1937,7 @@ static void add_note(checker_t *k, const fn_instance_t *at, size_t diag, uint32_
  * its outermost call is found through fn_instance_t.outer.
  */
 static void add_notes(checker_t *k, const fn_instance_t *inst, size_t diag) {
-    if (inst == nullptr || is_main(inst)) {
+    if (inst == nullptr || ck_is_main(inst)) {
         return;
     }
     uint32_t shown = inst->chain <= CHECK_MAX_NOTES ? inst->chain : CHECK_MAX_NOTES - 1;
@@ -2166,7 +1969,7 @@ static void merge_diags(checker_t *k, map_t *seen, const diag_array_t *list,
         char small[256];
         char *key = key_len <= sizeof small ? small : arena_alloc(k->c->arena, key_len);
         if (key == nullptr) {
-            set_oom(k);
+            ck_set_oom(k);
             return;
         }
         memcpy(key, &diag->offset, sizeof diag->offset);
@@ -2176,7 +1979,7 @@ static void merge_diags(checker_t *k, map_t *seen, const diag_array_t *list,
             continue;
         }
         if (!map_put(seen, slice, nullptr) || !array_push(k->c->arena, out, *diag)) {
-            set_oom(k);
+            ck_set_oom(k);
             return;
         }
         const fn_instance_t *origin = from;
@@ -2314,6 +2117,24 @@ type_id_t check_field_type(const check_t *check, shape_id_t sid, uint32_t field_
     return check->shape_field_types[sid][field_index];
 }
 
+const interp_info_t *check_interp_of(const check_t *check, node_id_t node) {
+    if (check == nullptr || check->oom || check->names.interp_of == nullptr ||
+        node >= check->ast->nodes.len) {
+        return nullptr;
+    }
+    return check->names.interp_of[node];
+}
+
+const interp_instance_t *check_interp_instance(const check_t *check, instance_id_t id,
+                                               node_id_t node) {
+    const fn_instance_t *inst = check_instance(check, id);
+    if (inst == nullptr || inst->interp_types == nullptr || node < inst->lo ||
+        node - inst->lo >= inst->count) {
+        return nullptr;
+    }
+    return inst->interp_types[node - inst->lo];
+}
+
 local_slot_t check_slot_of(const check_t *check, instance_id_t id, node_id_t node) {
     symbol_id_t symbol = check_symbol_of(check, id, node);
     if (symbol == SYMBOL_NONE) {
@@ -2328,85 +2149,3 @@ local_slot_t check_slot_of(const check_t *check, instance_id_t id, node_id_t nod
     return sym->slot;
 }
 
-/* Prints ` sym <id> <name>` and, when `slot`, ` slot <scope>:<index>`. */
-static void print_symbol(FILE *out, const check_t *check, symbol_id_t symbol, bool slot) {
-    const symbol_t *sym = &check->names.symbols.items[symbol];
-    fprintf(out, " sym %" PRIu32 " %.*s", symbol, STR_ARG(sym->name));
-    if (slot) {
-        fprintf(out, " slot %" PRIu32 ":%" PRIu32, sym->slot.scope, sym->slot.index);
-    }
-}
-
-/* Prints the header line of `inst`. */
-static void print_header(FILE *out, const check_t *check, const fn_instance_t *inst) {
-    const fn_info_t *info = &check->names.fns.items[inst->fn_info];
-    char buf[32];
-    fprintf(out, "instance %" PRIu32 " ", inst->id);
-    if (inst->key.fn.node == 0) {
-        fputs("<main>", out);
-    } else if (info->name.len > 0) {
-        fprintf(out, "%.*s", STR_ARG(info->name));
-    } else {
-        fprintf(out, "<fn#%" PRIu32 ">", info->node);
-    }
-    fputc('(', out);
-    for (uint32_t i = 0; i < inst->key.nargs; i++) {
-        fprintf(out, "%s%s", i > 0 ? ", " : "",
-                type_name(&check->types, inst->key.args[i], buf, sizeof buf));
-    }
-    fprintf(out, ") -> %s\n", type_name(&check->types, inst->return_type, buf, sizeof buf));
-}
-
-bool check_print(const check_t *check, FILE *out) {
-    if (check == nullptr || out == nullptr || check->oom) {
-        return false;
-    }
-    char buf[32];
-    for (size_t s = 0; s < check->names.shapes.len; s++) {
-        const shape_info_t *shape = &check->names.shapes.items[s];
-        fprintf(out, "shape %.*s\n", STR_ARG(shape->name));
-        for (size_t m = 0; m < shape->members.len; m++) {
-            const shape_member_t *mem = &shape->members.items[m];
-            if (mem->kind == MEMBER_FIELD) {
-                type_id_t ft = check_field_type(check, (shape_id_t)s, mem->field_index);
-                fprintf(out, "  %s field %.*s: %s%s\n", bind_kind_name(mem->bind_kind),
-                        STR_ARG(mem->name), type_name(&check->types, ft, buf, sizeof buf),
-                        mem->has_default ? " (default)" : "");
-            } else {
-                fprintf(out, "  %s method %.*s\n", bind_kind_name(mem->bind_kind),
-                        STR_ARG(mem->name));
-            }
-        }
-    }
-    for (size_t i = 0; i < check->instances.len; i++) {
-        const fn_instance_t *inst = check->instances.items[i];
-        print_header(out, check, inst);
-        for (uint32_t j = 0; j < inst->count; j++) {
-            if (inst->types[j] == TYPE_NONE) {
-                continue;
-            }
-            node_id_t id = inst->lo + j;
-            const ast_node_t *node = ast_get(check->ast, id);
-            fprintf(out, "  #%" PRIu32 " %s: %s", id, ast_kind_name(node->kind),
-                    type_name(&check->types, inst->types[j], buf, sizeof buf));
-            symbol_id_t symbol = check->names.symbol_of[id];
-            if (node->kind == AST_CALL && inst->targets[j] != INSTANCE_NONE) {
-                fprintf(out, " -> instance %" PRIu32, inst->targets[j]);
-            } else if (node->kind == AST_BIND_ITEM && symbol != SYMBOL_NONE) {
-                const symbol_t *sym = &check->names.symbols.items[symbol];
-                bool assign = (check->names.flags[id] & RESOLVE_F_ASSIGN) != 0;
-                fprintf(out, " %s", assign ? "assign" : bind_kind_name(sym->kind));
-                print_symbol(out, check, symbol, true);
-            } else if (node->kind == AST_IDENT && symbol != SYMBOL_NONE) {
-                const symbol_t *sym = &check->names.symbols.items[symbol];
-                bool param = sym->decl == id;
-                if (param) {
-                    fputs(" param", out);
-                }
-                print_symbol(out, check, symbol, param);
-            }
-            fputc('\n', out);
-        }
-    }
-    return !ferror(out);
-}

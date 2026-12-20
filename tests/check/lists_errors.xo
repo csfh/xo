@@ -1,0 +1,28 @@
+; List and index errors.
+% pt {
+  ~ x = 0
+}
+
+% holder {
+  $ imm
+  ~ mut
+}
+
+$ ok_h = holder{ imm: [1, 2], mut: [1, 2] }
+$ bad_empty = []
+$ bad_mix = [1, 'a']
+$ xs = [1, 2, 3]
+$ bad_idx = xs['a']
+$ bad_str_idx = 'hi'[0]
+$ bad_non_list = 42[0]
+~ xs[0] = 9
+~ h = holder{ imm: [1, 2], mut: [1, 2] }
+~ h.imm[0] = 1
+~ pts = [pt{ x: 1 }]
+~ pts[0].x = 2
+$ bad_pt_eq = pts == [pt{ x: 1 }]
+$ bad_pt_lt = xs < [1]
+$ bad_list_add = xs + [1]
+$ bad_unit = () {
+}
+$ bad_elem_unit = [bad_unit()]

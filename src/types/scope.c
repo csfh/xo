@@ -67,6 +67,7 @@
 #include <string.h>
 
 #include "base/map.h"
+#include "syntax/parser.h"
 #include "types/types.h"
 
 /* Recursion depth at which the walk stops. See "Depth" above. */
@@ -94,154 +95,7 @@ enum : uint8_t {
  * current one (see "Use before definition"). Scopes are allocated one by
  * one from the arena, so a pointer to one stays valid after it is popped.
  */
-typedef struct scope_t {
-    /* Enclosing scope, or NULL for the file scope. */
-    struct scope_t *parent;
-
-    /* Name -> symbol id declared directly in this scope. */
-    map_t names;
-
-    /* The AST_FUNCTION whose frame this scope's bindings live in; 0 for <main>. */
-    node_id_t fn;
-
-    /* The block (or file) whose statements this scope holds, or NODE_NONE. */
-    node_id_t block;
-
-    /* Index in `block`'s kids of the statement being resolved. */
-    uint32_t cur;
-
-    /* Scope id, as stored in local_slot_t.scope. */
-    uint32_t id;
-
-    /* True for the file scope, whose bindings are globals. */
-    bool file;
-
-    /*
-     * Name -> later_name_t, for every binding of `block`'s statements:
-     * built by declared_later() the first time a lookup fails in this
-     * scope (`indexed` tells), so a block with many failed lookups is
-     * still scanned once.
-     */
-    map_t later;
-    bool indexed;
-} scope_t;
-
-/*
- * One binding item of a block, as declared_later() indexes it: the item,
- * its statement and that statement's index in the block, and the next item
- * of the block that binds the same name.
- */
-typedef struct later_bind_t {
-    struct later_bind_t *next;
-    node_id_t item;
-    node_id_t stmt;
-    uint32_t index;
-} later_bind_t;
-
-/*
- * The bindings of one name in a block, in statement order, and `at`, the
- * first of them at or after statement `from`, where the last search began.
- */
-typedef struct later_name_t {
-    later_bind_t *first;
-    later_bind_t *at;
-    uint32_t from;
-} later_name_t;
-
-/* Per-function state of the walk. */
-typedef struct fn_ctx_t {
-    /* The AST_FUNCTION being resolved, or 0 for <main>. */
-    node_id_t fn;
-
-    /* Slots handed out so far in this function's frame. */
-    uint32_t nslots;
-
-    /* Loops around the current statement, within this function. */
-    uint32_t loops;
-
-    /* The innermost of them, the one a `<` leaves, or NODE_NONE. */
-    node_id_t loop;
-
-    /* The first bare `^` of the function, or NODE_NONE. */
-    node_id_t bare_return;
-
-    /* True once the function has a `^ value`. */
-    bool value_return;
-
-    /* True once the function has a `^ value` in unreachable code. */
-    bool dead_value_return;
-
-    /* True once the function has a `!` error return. */
-    bool error_return;
-
-    /*
-     * True when the walk stopped at the depth limit somewhere in the body's
-     * code that can run (see enter()).
-     */
-    bool cut;
-
-    /* Owning shape while resolving a method body; SHAPE_NONE otherwise. */
-    shape_id_t shape;
-} fn_ctx_t;
-
-/* Walk state. */
-typedef struct resolver_t {
-    /* Arena for every table, scope, and message. */
-    arena_t *arena;
-
-    /* The tree being resolved. */
-    const ast_t *ast;
-
-    /* Where diagnostics go, or NULL. */
-    diag_array_t *diags;
-
-    /* The result being filled in. */
-    resolve_t *out;
-
-    /* Innermost scope. */
-    scope_t *scope;
-
-    /* Innermost function. */
-    fn_ctx_t *fn;
-
-    /*
-     * Per node, for a bind item: PREDECLARED when predeclare_functions()
-     * declared it, then BOUND once the walk reaches its statement.
-     */
-    uint8_t *predeclared;
-
-    /* Scratch stack for subtree_range(). */
-    array_t(node_id_t) stack;
-
-    /* Current recursion depth. */
-    uint32_t depth;
-
-    /* True once "nesting too deep to check" has been reported. */
-    bool depth_reported;
-
-    /*
-     * Above 0 while the walk is in code that can never run (see
-     * "Reachability" in types/scope.h): it is resolved, but REPORT is
-     * silent and the function's returns are not counted. The body of a
-     * function literal starts again at 0.
-     */
-    uint32_t dead;
-
-    /* Per node, the REACH_* facts resolve_stmts() found. */
-    uint8_t *reach;
-} resolver_t;
-
-/* Bits in `resolver_t.reach`. */
-enum : uint8_t {
-    /* Block (or the file): resolve_stmts() walked its statements. */
-    REACH_WALKED = 1u << 0,
-
-    /* Block (or the file): control can reach its end. */
-    REACH_COMPLETES = 1u << 1,
-
-    /* Loop: a `<` that can run leaves it. */
-    REACH_BREAKS = 1u << 2,
-};
+#include "types/scope_internal.h"
 
 const char *bind_kind_name(bind_kind_t kind) {
     switch (kind) {
@@ -285,14 +139,12 @@ const shape_member_t *resolve_find_member(const resolve_t *names, shape_id_t sid
 }
 
 /* Message for an unsupported target of a call or assignment, or NULL. */
-static const char *unsupported_target(const ast_t *ast, node_id_t id) {
+const char *sc_unsupported_target(const ast_t *ast, node_id_t id) {
     const ast_node_t *node = ast_get(ast, id);
     if (node == nullptr) {
         return nullptr;
     }
     switch (node->kind) {
-    case AST_INDEX:
-        return "indexing is not supported yet in check v0";
     case AST_PATH:
         return "multi-segment paths are not supported yet in check v0";
     default:
@@ -312,14 +164,11 @@ const char *resolve_unsupported(const ast_t *ast, node_id_t id) {
         return "locators are not supported yet in check v0";
     case AST_DURATION:
         return "durations are not supported yet in check v0";
-    case AST_LIST:
-        return "lists are not supported yet in check v0";
     case AST_OBJECT:
     case AST_OBJ_FIELD:
         return "objects are not supported yet in check v0";
-    case AST_INDEX:
     case AST_PATH:
-        return unsupported_target(ast, id);
+        return sc_unsupported_target(ast, id);
     case AST_DOT:
     case AST_DOT_DOT:
         return "import paths are not supported yet in check v0";
@@ -341,10 +190,9 @@ const char *resolve_unsupported(const ast_t *ast, node_id_t id) {
     case AST_ARM_BANG:
     case AST_ARM_PERCENT:
         return "typed match arms ('$', '!', '%') are not supported yet in check v0";
-    case AST_LOOP:
-        return node->a != NODE_NONE ? "for-in loops are not supported yet in check v0" : nullptr;
     case AST_BINARY:
-        return node->op == TOK_DOT_DOT ? "'..' ranges are not supported yet in check v0" : nullptr;
+        return node->op == TOK_DOT_DOT ? "'..' ranges are only supported as a for-in iterable"
+                                       : nullptr;
     case AST_CALL: {
         const ast_node_t *callee = ast_get(ast, node->a);
         if (callee == nullptr || callee->kind == AST_IDENT || callee->kind == AST_ERROR ||
@@ -354,7 +202,7 @@ const char *resolve_unsupported(const ast_t *ast, node_id_t id) {
         if (callee->kind == AST_RECEIVER && callee->a != NODE_NONE) {
             return nullptr;
         }
-        const char *target = unsupported_target(ast, node->a);
+        const char *target = sc_unsupported_target(ast, node->a);
         return target != nullptr
                    ? target
                    : "calls through an expression are not supported yet in check v0 "
@@ -363,10 +211,11 @@ const char *resolve_unsupported(const ast_t *ast, node_id_t id) {
     case AST_ASSIGN: {
         const ast_node_t *target = ast_get(ast, node->a);
         if (target == nullptr || target->kind == AST_IDENT || target->kind == AST_ERROR ||
-            target->kind == AST_FIELD || target->kind == AST_RECEIVER) {
+            target->kind == AST_FIELD || target->kind == AST_RECEIVER ||
+            target->kind == AST_INDEX) {
             return nullptr;
         }
-        const char *message = unsupported_target(ast, node->a);
+        const char *message = sc_unsupported_target(ast, node->a);
         return message != nullptr ? message
                                   : "assignment to this target is not supported yet in check v0";
     }
@@ -375,34 +224,19 @@ const char *resolve_unsupported(const ast_t *ast, node_id_t id) {
     }
 }
 
+
 /* Marks the result unusable after an allocation failure. */
-static void set_oom(resolver_t *r) {
+void sc_set_oom(resolver_t *r) {
     r->out->oom = true;
 }
-
-/*
- * Reports at node `id`, unless the walk is in unreachable code, which
- * reports nothing beyond "unreachable code". A failed allocation sets
- * `oom`.
- */
-#define REPORT(r, id, ...)                                                       \
-    do {                                                                         \
-        if ((r)->dead == 0) {                                                    \
-            (r)->out->has_errors = true;                                         \
-            if (!types_report((r)->arena, (r)->diags, (r)->ast, (id),            \
-                              __VA_ARGS__)) {                                    \
-                set_oom(r);                                                      \
-            }                                                                    \
-        }                                                                        \
-    } while (0)
 
 /*
  * Enters one level of recursion at node `id`. Returns false, reporting the
  * first time, when RESOLVE_MAX_DEPTH is reached; the node is then flagged
  * RESOLVE_F_TOO_DEEP for the checker and must not be entered. Pair a true
- * return with leave().
+ * return with sc_leave().
  */
-static bool enter(resolver_t *r, node_id_t id) {
+bool sc_enter(resolver_t *r, node_id_t id) {
     if (r->depth >= RESOLVE_MAX_DEPTH) {
         /* In unreachable code the report is silent, so it waits for live code. */
         if (!r->depth_reported && r->dead == 0) {
@@ -419,15 +253,15 @@ static bool enter(resolver_t *r, node_id_t id) {
     return true;
 }
 
-static void leave(resolver_t *r) {
+void sc_leave(resolver_t *r) {
     r->depth--;
 }
 
 /* Pushes a scope over `block` in the current function. NULL on OOM. */
-static scope_t *push_scope(resolver_t *r, node_id_t block, bool file) {
+scope_t *sc_push_scope(resolver_t *r, node_id_t block, bool file) {
     scope_t *scope = arena_new(r->arena, scope_t);
     if (scope == nullptr) {
-        set_oom(r);
+        sc_set_oom(r);
         return nullptr;
     }
     map_init(&scope->names, r->arena);
@@ -443,12 +277,12 @@ static scope_t *push_scope(resolver_t *r, node_id_t block, bool file) {
     return scope;
 }
 
-static void pop_scope(resolver_t *r, scope_t *scope) {
+void sc_pop_scope(resolver_t *r, scope_t *scope) {
     r->scope = scope->parent;
 }
 
 /* The name of identifier node `id`, or an empty slice for any other node. */
-static str_t ident_name(const ast_t *ast, node_id_t id) {
+str_t sc_ident_name(const ast_t *ast, node_id_t id) {
     const ast_node_t *node = ast_get(ast, id);
     if (node == nullptr || node->kind != AST_IDENT) {
         return (str_t){0};
@@ -486,14 +320,6 @@ static bool in_namespace(const resolver_t *r, str_t name, symbol_id_t *out) {
     return false;
 }
 
-/* Outcome of lookup(). */
-typedef enum : uint8_t {
-    LOOKUP_FOUND,   /* in the current function's namespace */
-    LOOKUP_OUTER,   /* bound outside it, and usable: a function or a constant */
-    LOOKUP_CAPTURE, /* bound outside it, and not usable: a capture */
-    LOOKUP_MISSING, /* not visible */
-} lookup_t;
-
 /*
  * Finds `name` in the scope chain; stores the symbol in `*out` unless
  * missing. Of the names bound outside the current function, a pre-declared
@@ -501,7 +327,7 @@ typedef enum : uint8_t {
  * values are known statically, so nothing has to be carried into the inner
  * function. Every other outer name is a capture; see "Walk".
  */
-static lookup_t lookup(const resolver_t *r, str_t name, symbol_id_t *out) {
+lookup_t sc_lookup(const resolver_t *r, str_t name, symbol_id_t *out) {
     for (const scope_t *scope = r->scope; scope != nullptr; scope = scope->parent) {
         void *value = nullptr;
         if (map_lookup(&scope->names, name, &value)) {
@@ -531,9 +357,9 @@ static lookup_t lookup(const resolver_t *r, str_t name, symbol_id_t *out) {
  */
 static symbol_id_t declare_sym(resolver_t *r, node_id_t name_node, node_id_t decl,
                                bind_kind_t kind, node_id_t fn_value, bool *outer_shadow) {
-    str_t name = ident_name(r->ast, name_node);
+    str_t name = sc_ident_name(r->ast, name_node);
     symbol_id_t old = SYMBOL_NONE;
-    lookup_t found = lookup(r, name, &old);
+    lookup_t found = sc_lookup(r, name, &old);
     if (r->scope->file && str_eq_cstr(name, "print")) {
         REPORT(r, name_node, "'print' is a builtin");
     } else if (r->scope->file && map_has(&r->out->shape_map, name)) {
@@ -551,7 +377,7 @@ static symbol_id_t declare_sym(resolver_t *r, node_id_t name_node, node_id_t dec
         }
     }
     if (r->out->symbols.len >= (size_t)SYMBOL_NONE) {
-        set_oom(r);
+        sc_set_oom(r);
         return SYMBOL_NONE;
     }
     symbol_id_t id = (symbol_id_t)r->out->symbols.len;
@@ -566,7 +392,7 @@ static symbol_id_t declare_sym(resolver_t *r, node_id_t name_node, node_id_t dec
     };
     if (!array_push(r->arena, &r->out->symbols, symbol) ||
         !map_put(&r->scope->names, name, (void *)(uintptr_t)id)) {
-        set_oom(r);
+        sc_set_oom(r);
         return SYMBOL_NONE;
     }
     r->out->symbol_of[decl] = id;
@@ -604,7 +430,7 @@ static bool index_later(resolver_t *r, scope_t *scope) {
         for (uint32_t j = items.len; j-- > 0;) {
             const ast_node_t *item = ast_get(r->ast, items.items[j]);
             str_t name = item != nullptr && item->kind == AST_BIND_ITEM
-                             ? ident_name(r->ast, item->a)
+                             ? sc_ident_name(r->ast, item->a)
                              : (str_t){0};
             if (name.ptr == nullptr) {
                 continue;
@@ -635,7 +461,7 @@ static bool index_later(resolver_t *r, scope_t *scope) {
 static later_t declared_later(resolver_t *r, str_t name) {
     for (scope_t *scope = r->scope; scope != nullptr; scope = scope->parent) {
         if (!scope->indexed && !index_later(r, scope)) {
-            set_oom(r);
+            sc_set_oom(r);
             return LATER_NONE;
         }
         later_name_t *entry = map_get(&scope->later, name);
@@ -653,7 +479,7 @@ static later_t declared_later(resolver_t *r, str_t name) {
         if (entry->at == nullptr) {
             continue;
         }
-        /* The rules of lookup(), for a binding not declared yet. */
+        /* The rules of sc_lookup(), for a binding not declared yet. */
         const ast_node_t *stmt = ast_get(r->ast, entry->at->stmt);
         const ast_node_t *init = ast_get(r->ast, ast_get(r->ast, entry->at->item)->b);
         bool function =
@@ -665,7 +491,7 @@ static later_t declared_later(resolver_t *r, str_t name) {
 }
 
 /* Reports the capture of `name` at `at`: a read, or a write when `assign`. */
-static void report_capture(resolver_t *r, node_id_t at, str_t name, bool assign) {
+void sc_report_capture(resolver_t *r, node_id_t at, str_t name, bool assign) {
     if (assign) {
         REPORT(r, at,
                "cannot assign to '%.*s' here: it is bound outside this function, and functions "
@@ -679,14 +505,14 @@ static void report_capture(resolver_t *r, node_id_t at, str_t name, bool assign)
     }
 }
 
-/* Reports a name that lookup() did not find, at `at`: a read, or a write when `assign`. */
-static void report_missing(resolver_t *r, node_id_t at, str_t name, bool assign) {
+/* Reports a name that sc_lookup() did not find, at `at`: a read, or a write when `assign`. */
+void sc_report_missing(resolver_t *r, node_id_t at, str_t name, bool assign) {
     switch (declared_later(r, name)) {
     case LATER_USABLE:
         REPORT(r, at, "'%.*s' is used before its definition", STR_ARG(name));
         break;
     case LATER_CAPTURE:
-        report_capture(r, at, name, assign);
+        sc_report_capture(r, at, name, assign);
         break;
     case LATER_NONE:
         REPORT(r, at, "undefined name '%.*s'", STR_ARG(name));
@@ -695,22 +521,22 @@ static void report_missing(resolver_t *r, node_id_t at, str_t name, bool assign)
 }
 
 /* Resolves the identifier use `id`. */
-static void resolve_use(resolver_t *r, node_id_t id) {
-    str_t name = ident_name(r->ast, id);
+void sc_resolve_use(resolver_t *r, node_id_t id) {
+    str_t name = sc_ident_name(r->ast, id);
     symbol_id_t symbol = SYMBOL_NONE;
-    switch (lookup(r, name, &symbol)) {
+    switch (sc_lookup(r, name, &symbol)) {
     case LOOKUP_FOUND:
     case LOOKUP_OUTER:
         r->out->symbol_of[id] = symbol;
         break;
     case LOOKUP_CAPTURE:
-        report_capture(r, id, name, false);
+        sc_report_capture(r, id, name, false);
         break;
     case LOOKUP_MISSING:
         if (str_eq_cstr(name, "print")) {
             REPORT(r, id, "'print' is a builtin, not a value");
         } else {
-            report_missing(r, id, name, false);
+            sc_report_missing(r, id, name, false);
         }
         break;
     }
@@ -720,7 +546,7 @@ static void resolve_use(resolver_t *r, node_id_t id) {
  * Records that `record` (a `~` bind item or an AST_ASSIGN target ident)
  * assigns `symbol`, or reports at `at` that the symbol cannot be assigned.
  */
-static void resolve_assign_to(resolver_t *r, node_id_t at, node_id_t record, symbol_id_t symbol) {
+void sc_resolve_assign_to(resolver_t *r, node_id_t at, node_id_t record, symbol_id_t symbol) {
     const symbol_t *sym = &r->out->symbols.items[symbol];
     /* Parameters are mutable, like `~` bindings. */
     if (sym->kind != BIND_TILDE && sym->kind != BIND_PARAM) {
@@ -733,232 +559,12 @@ static void resolve_assign_to(resolver_t *r, node_id_t at, node_id_t record, sym
     r->out->flags[record] |= RESOLVE_F_ASSIGN;
 }
 
-static void resolve_expr(resolver_t *r, node_id_t id);
-static void resolve_stmts(resolver_t *r, node_id_t block);
-static void predeclare_functions(resolver_t *r, node_id_t block);
-static void *alloc_filled(arena_t *arena, size_t count, size_t size, int fill);
-static const char *fn_label(resolver_t *r, const fn_info_t *info);
+void sc_resolve_expr(resolver_t *r, node_id_t id);
+void sc_resolve_stmts(resolver_t *r, node_id_t block);
+void sc_predeclare_functions(resolver_t *r, node_id_t block);
+void *sc_alloc_filled(arena_t *arena, size_t count, size_t size, int fill);
+const char *sc_fn_label(resolver_t *r, const fn_info_t *info);
 
-/*
- * Stores in `*lo` / `*hi` the smallest and largest node id in the subtree
- * of `root`, walking a, b, c, and kids with an explicit stack so a deep
- * chain cannot overflow the C stack.
- */
-static void subtree_range(resolver_t *r, node_id_t root, node_id_t *lo, node_id_t *hi) {
-    *lo = root;
-    *hi = root;
-    r->stack.len = 0;
-    if (!array_push(r->arena, &r->stack, root)) {
-        set_oom(r);
-        return;
-    }
-    while (r->stack.len > 0) {
-        node_id_t id = array_pop(&r->stack);
-        const ast_node_t *node = ast_get(r->ast, id);
-        if (node == nullptr) {
-            continue;
-        }
-        *lo = id < *lo ? id : *lo;
-        *hi = id > *hi ? id : *hi;
-        node_id_t slots[3] = {node->a, node->b, node->c};
-        for (int i = 0; i < 3; i++) {
-            if (slots[i] != NODE_NONE && !array_push(r->arena, &r->stack, slots[i])) {
-                set_oom(r);
-                return;
-            }
-        }
-        node_list_t kids = ast_kids(r->ast, id);
-        for (uint32_t i = 0; i < kids.len; i++) {
-            if (!array_push(r->arena, &r->stack, kids.items[i])) {
-                set_oom(r);
-                return;
-            }
-        }
-    }
-}
-
-/* The block of match arm `arm`, or NODE_NONE. */
-static node_id_t arm_block(const ast_node_t *arm) {
-    switch (arm->kind) {
-    case AST_ARM_DOLLAR:
-    case AST_ARM_BANG:
-    case AST_ARM_PERCENT:
-        return arm->b;
-    default:
-        return arm->a;
-    }
-}
-
-/*
- * True when control can reach the end of `block`, a block or the file,
- * as resolve_stmts() found. One the walk did not enter (past the depth
- * limit, or not a block) counts as able to: nothing is reported
- * unreachable on a guess.
- */
-static bool walked_completes(const resolver_t *r, node_id_t block) {
-    if (block == NODE_NONE || block >= r->ast->nodes.len) {
-        return true;
-    }
-    uint8_t reach = r->reach[block];
-    return (reach & REACH_WALKED) == 0 || (reach & REACH_COMPLETES) != 0;
-}
-
-/* True when match `id` is exhaustive: a `:` arm, or both `|` and `_` arms. */
-static bool match_exhaustive(const ast_t *ast, node_id_t id) {
-    node_list_t arms = ast_kids(ast, id);
-    bool has_true = false;
-    bool has_false = false;
-    for (uint32_t i = 0; i < arms.len; i++) {
-        const ast_node_t *arm = ast_get(ast, arms.items[i]);
-        if (arm == nullptr) {
-            continue;
-        }
-        if (arm->kind == AST_ARM_COLON) {
-            return true;
-        }
-        has_true = has_true || arm->kind == AST_ARM_PIPE;
-        has_false = has_false || arm->kind == AST_ARM_FALSE;
-    }
-    return has_true && has_false;
-}
-
-/*
- * True when match `id`, already resolved, can complete: it is not
- * exhaustive, or one of its arms can reach its end. A typed arm, which the
- * walk rejects without entering, counts as one that can.
- */
-static bool match_completes(const resolver_t *r, node_id_t id) {
-    if (!match_exhaustive(r->ast, id)) {
-        return true;
-    }
-    node_list_t arms = ast_kids(r->ast, id);
-    for (uint32_t i = 0; i < arms.len; i++) {
-        const ast_node_t *arm = ast_get(r->ast, arms.items[i]);
-        if (arm == nullptr) {
-            return true;
-        }
-        if ((r->out->flags[arms.items[i]] & RESOLVE_F_UNREACHABLE) != 0) {
-            continue;
-        }
-        if (walked_completes(r, arm_block(arm))) {
-            return true;
-        }
-        if (arm->kind == AST_ARM_COLON) {
-            break;
-        }
-    }
-    return false;
-}
-
-/*
- * True when loop `id`, already resolved, can complete: it has a condition
- * (a `* cond` or a for-in loop may stop), or a `<` that can run leaves it.
- * A loop whose body the walk did not enter counts as one that can.
- */
-static bool loop_completes(const resolver_t *r, const ast_node_t *node, node_id_t id) {
-    if (node->a != NODE_NONE || node->b != NODE_NONE) {
-        return true;
-    }
-    if (node->c == NODE_NONE || node->c >= r->ast->nodes.len ||
-        (r->reach[node->c] & REACH_WALKED) == 0) {
-        return true;
-    }
-    return (r->reach[id] & REACH_BREAKS) != 0;
-}
-
-/* The 1-based line of node `id`'s first token, or 0. */
-static uint32_t node_line(const ast_t *ast, node_id_t id) {
-    const ast_node_t *node = ast_get(ast, id);
-    const token_t *tok = node != nullptr ? ast_token(ast, node->first_token) : nullptr;
-    return tok != nullptr ? tok->line : 0;
-}
-
-/*
- * Reports statement `at` as unreachable: `stop`, earlier in the block,
- * cannot complete.
- */
-static void report_unreachable(resolver_t *r, node_id_t at, node_id_t stop) {
-    const ast_node_t *node = ast_get(r->ast, stop);
-    uint32_t line = node_line(r->ast, stop);
-    if (node == nullptr) {
-        return;
-    }
-    switch (node->kind) {
-    case AST_RETURN:
-        REPORT(r, at, "unreachable code: nothing after the '^' on line %" PRIu32 " can run", line);
-        break;
-    case AST_ERR_RETURN:
-        REPORT(r, at, "unreachable code: nothing after the '!' on line %" PRIu32 " can run", line);
-        break;
-    case AST_BREAK:
-        REPORT(r, at, "unreachable code: nothing after the '<' on line %" PRIu32 " can run", line);
-        break;
-    case AST_CONTINUE:
-        REPORT(r, at, "unreachable code: nothing after the '>' on line %" PRIu32 " can run", line);
-        break;
-    case AST_IF:
-        REPORT(r, at,
-               "unreachable code: nothing after the '?' on line %" PRIu32
-               " can run, since none of its branches can reach its end",
-               line);
-        break;
-    case AST_MATCH:
-        REPORT(r, at,
-               "unreachable code: nothing after the '|' on line %" PRIu32
-               " can run, since none of its arms can reach its end",
-               line);
-        break;
-    case AST_LOOP:
-        REPORT(r, at,
-               "unreachable code: nothing after the '*' on line %" PRIu32
-               " can run, since the loop never ends",
-               line);
-        break;
-    default:
-        break;
-    }
-}
-
-/*
- * Reports an option-shaped function: it has a `^ value` and also a bare
- * `^` or an end that control can reach (`falls_off`), each of which
- * returns "none". Returns true when the function is option-shaped.
- */
-static bool report_option_shape(resolver_t *r, const fn_ctx_t *ctx, uint32_t index,
-                                bool falls_off) {
-    if (!ctx->value_return) {
-        return false;
-    }
-    bool bare = ctx->bare_return != NODE_NONE;
-    bool off = !bare && falls_off && !ctx->error_return && !ctx->cut;
-    if (!bare && !off) {
-        return false;
-    }
-    uint32_t here_dead = r->dead;
-    r->dead = 0;
-    const fn_info_t *info = &r->out->fns.items[index];
-    if (bare) {
-        REPORT(r, ctx->bare_return,
-               "'^' without a value in a %s that returns values: option-shaped functions "
-               "are not supported yet in check v0",
-               index == 0 ? "script" : "function");
-    } else {
-        const char *who = index == 0 ? "the script" : fn_label(r, info);
-        REPORT(r, info->node,
-               "%s returns values but can also reach its end, which returns none: "
-               "option-shaped functions are not supported yet in check v0",
-               who);
-    }
-    r->dead = here_dead;
-    return true;
-}
-
-/* True when the function's return type cannot be determined or is unsupported. */
-static bool fn_return_unsupported(const fn_ctx_t *ctx, bool falls_off, bool option) {
-    return ctx->error_return || ctx->cut || option ||
-           (ctx->dead_value_return && !ctx->value_return && ctx->bare_return == NODE_NONE &&
-            !falls_off);
-}
 
 /*
  * Resolves the function literal `id` as a function of its own, bound to
@@ -966,10 +572,10 @@ static bool fn_return_unsupported(const fn_ctx_t *ctx, bool falls_off, bool opti
  * is not SHAPE_NONE, reserves slot 0 for the implicit receiver `.` and
  * enables receiver expressions inside the method body.
  */
-static void resolve_function_or_method(resolver_t *r, node_id_t id, str_t name,
+void sc_resolve_function_or_method(resolver_t *r, node_id_t id, str_t name,
                                        shape_id_t method_shape) {
     const ast_node_t *node = ast_get(r->ast, id);
-    if (!enter(r, id)) {
+    if (!sc_enter(r, id)) {
         return;
     }
     bool is_method = method_shape != SHAPE_NONE;
@@ -979,8 +585,8 @@ static void resolve_function_or_method(resolver_t *r, node_id_t id, str_t name,
         size_t len = sname.len + 1 + name.len;
         char *buf = arena_alloc(r->arena, len + 1);
         if (buf == nullptr) {
-            set_oom(r);
-            leave(r);
+            sc_set_oom(r);
+            sc_leave(r);
             return;
         }
         memcpy(buf, sname.ptr, sname.len);
@@ -998,11 +604,11 @@ static void resolve_function_or_method(resolver_t *r, node_id_t id, str_t name,
         .shape = method_shape,
         .recv_sym = SYMBOL_NONE,
     };
-    subtree_range(r, id, &info.lo, &info.hi);
+    sc_subtree_range(r, id, &info.lo, &info.hi);
     uint32_t index = (uint32_t)r->out->fns.len;
     if (r->out->oom || !array_push(r->arena, &r->out->fns, info)) {
-        set_oom(r);
-        leave(r);
+        sc_set_oom(r);
+        sc_leave(r);
         return;
     }
     r->out->fn_index[id] = index;
@@ -1013,13 +619,13 @@ static void resolve_function_or_method(resolver_t *r, node_id_t id, str_t name,
     /* A function bound in unreachable code can still be called. */
     uint32_t outer_dead = r->dead;
     r->dead = 0;
-    scope_t *scope = push_scope(r, node->a, false);
+    scope_t *scope = sc_push_scope(r, node->a, false);
     uint32_t nparams = 0;
     symbol_id_t recv_sym = SYMBOL_NONE;
     if (scope != nullptr) {
         if (is_method) {
             if (r->out->symbols.len >= (size_t)SYMBOL_NONE) {
-                set_oom(r);
+                sc_set_oom(r);
             } else {
                 recv_sym = (symbol_id_t)r->out->symbols.len;
                 symbol_t rsym = {
@@ -1032,7 +638,7 @@ static void resolve_function_or_method(resolver_t *r, node_id_t id, str_t name,
                     .global = false,
                 };
                 if (!array_push(r->arena, &r->out->symbols, rsym)) {
-                    set_oom(r);
+                    sc_set_oom(r);
                     recv_sym = SYMBOL_NONE;
                 }
             }
@@ -1049,11 +655,11 @@ static void resolve_function_or_method(resolver_t *r, node_id_t id, str_t name,
         }
         const ast_node_t *body = ast_get(r->ast, node->a);
         if (body != nullptr && body->kind == AST_BLOCK) {
-            resolve_stmts(r, node->a);
+            sc_resolve_stmts(r, node->a);
         } else {
             ctx.cut = true;
         }
-        pop_scope(r, scope);
+        sc_pop_scope(r, scope);
     }
     r->fn = outer_fn;
     r->dead = outer_dead;
@@ -1062,21 +668,21 @@ static void resolve_function_or_method(resolver_t *r, node_id_t id, str_t name,
      * A bare `^`, or reaching the end, is "none" in a function that also
      * returns values, which makes it option-shaped, as a `!` makes it
      * result-shaped. A plain method with no `^` at all falls off and returns
-     * its receiver `.`, which report_option_shape() leaves alone.
+     * its receiver `.`, which sc_report_option_shape() leaves alone.
      */
-    bool falls_off = walked_completes(r, node->a);
-    bool option = report_option_shape(r, &ctx, index, falls_off);
+    bool falls_off = sc_walked_completes(r, node->a);
+    bool option = sc_report_option_shape(r, &ctx, index, falls_off);
     fn_info_t *done = &r->out->fns.items[index];
     done->nslots = ctx.nslots;
     done->nparams = nparams;
     done->recv_sym = recv_sym;
     done->falls_off = falls_off;
-    done->return_unsupported = fn_return_unsupported(&ctx, falls_off, option);
-    leave(r);
+    done->return_unsupported = sc_fn_return_unsupported(&ctx, falls_off, option);
+    sc_leave(r);
 }
 
-static void resolve_function(resolver_t *r, node_id_t id, str_t name) {
-    resolve_function_or_method(r, id, name, SHAPE_NONE);
+void sc_resolve_function(resolver_t *r, node_id_t id, str_t name) {
+    sc_resolve_function_or_method(r, id, name, SHAPE_NONE);
 }
 
 /*
@@ -1165,74 +771,8 @@ static void report_unary_tag(resolver_t *r, node_id_t id, const ast_node_t *node
     REPORT(r, id, "a width tag cannot follow a unary '-'");
 }
 
-static void resolve_named_struct(resolver_t *r, node_id_t id, const ast_node_t *node) {
-    node_list_t segments = ast_kids(r->ast, node->a);
-    if (segments.len != 1) {
-        REPORT(r, node->a, "multi-segment paths are not supported yet in check v0");
-        return;
-    }
-    str_t sname = ident_name(r->ast, segments.items[0]);
-    shape_id_t sid = resolve_find_shape(r->out, sname);
-    if (sid == SHAPE_NONE) {
-        REPORT(r, segments.items[0], "unknown shape '%.*s'", STR_ARG(sname));
-        const ast_node_t *obj = ast_get(r->ast, node->b);
-        if (obj != nullptr && obj->kind == AST_OBJECT) {
-            node_list_t fields = ast_kids(r->ast, node->b);
-            for (uint32_t i = 0; i < fields.len; i++) {
-                const ast_node_t *f = ast_get(r->ast, fields.items[i]);
-                if (f != nullptr && f->kind == AST_OBJ_FIELD) {
-                    resolve_expr(r, f->b);
-                }
-            }
-        }
-        return;
-    }
-    r->out->shape_of[id] = sid;
-    const shape_info_t *shape = &r->out->shapes.items[sid];
-    bool *seen = shape->nfields > 0 ? alloc_filled(r->arena, shape->nfields, 1, 0) : nullptr;
-    if (shape->nfields > 0 && seen == nullptr) {
-        set_oom(r);
-        return;
-    }
-    const ast_node_t *obj = ast_get(r->ast, node->b);
-    if (obj != nullptr && obj->kind == AST_OBJECT) {
-        node_list_t fields = ast_kids(r->ast, node->b);
-        for (uint32_t i = 0; i < fields.len; i++) {
-            const ast_node_t *f = ast_get(r->ast, fields.items[i]);
-            if (f == nullptr || f->kind != AST_OBJ_FIELD) {
-                continue;
-            }
-            resolve_expr(r, f->b);
-            str_t key = ident_name(r->ast, f->a);
-            if (key.ptr == nullptr) {
-                continue;
-            }
-            const shape_member_t *mem = resolve_find_member(r->out, sid, key);
-            if (mem == nullptr) {
-                REPORT(r, f->a, "shape '%.*s' has no field '%.*s'", STR_ARG(shape->name),
-                       STR_ARG(key));
-            } else if (mem->kind == MEMBER_METHOD) {
-                REPORT(r, f->a, "'%.*s' of shape '%.*s' is a method, not a field",
-                       STR_ARG(key), STR_ARG(shape->name));
-            } else if (seen[mem->field_index]) {
-                REPORT(r, f->a, "duplicate field '%.*s' in '%.*s' literal",
-                       STR_ARG(key), STR_ARG(shape->name));
-            } else {
-                seen[mem->field_index] = true;
-            }
-        }
-    }
-    for (size_t i = 0; i < shape->members.len; i++) {
-        const shape_member_t *mem = &shape->members.items[i];
-        if (mem->kind == MEMBER_FIELD && mem->default_expr == NODE_NONE &&
-            !seen[mem->field_index]) {
-            REPORT(r, id, "missing required field '%.*s' in '%.*s' literal",
-                   STR_ARG(mem->name), STR_ARG(shape->name));
-        }
-    }
-}
 
-static void resolve_expr(resolver_t *r, node_id_t id) {
+void sc_resolve_expr(resolver_t *r, node_id_t id) {
     const ast_node_t *node = ast_get(r->ast, id);
     if (node == nullptr || r->out->oom) {
         return;
@@ -1243,15 +783,15 @@ static void resolve_expr(resolver_t *r, node_id_t id) {
         return;
     }
     if (node->kind == AST_FUNCTION) {
-        resolve_function(r, id, (str_t){0});
+        sc_resolve_function(r, id, (str_t){0});
         return;
     }
-    if (!enter(r, id)) {
+    if (!sc_enter(r, id)) {
         return;
     }
     switch (node->kind) {
     case AST_IDENT:
-        resolve_use(r, id);
+        sc_resolve_use(r, id);
         break;
     case AST_NUMBER:
     case AST_TAGGED:
@@ -1260,17 +800,31 @@ static void resolve_expr(resolver_t *r, node_id_t id) {
     case AST_STRING: {
         string_status_t st = type_decode_string(r->arena, r->ast, id, nullptr);
         if (st == STRING_INTERPOLATION) {
-            r->out->flags[id] |= RESOLVE_F_REJECTED;
-            REPORT(r, id, "string interpolation is not supported yet");
+            sc_resolve_interp_string(r, id);
         }
         break;
     }
+    case AST_LIST: {
+        node_list_t elems = ast_kids(r->ast, id);
+        for (uint32_t i = 0; i < elems.len; i++) {
+            sc_resolve_expr(r, elems.items[i]);
+        }
+        break;
+    }
+    case AST_INDEX:
+        sc_resolve_expr(r, node->a);
+        if (node->b != NODE_NONE) {
+            sc_resolve_expr(r, node->b);
+        } else if ((node->flags & AST_F_APPEND) != 0) {
+            REPORT(r, id, "empty '[]' index is only allowed as an append assignment target");
+        }
+        break;
     case AST_CAST:
         if ((node->flags & AST_F_KNOWN_WIDTH) == 0) {
             str_t tag = ast_node_text(r->ast, node->a);
             REPORT(r, id, "unknown width tag '%.*s'", STR_ARG(tag));
         }
-        resolve_expr(r, node->b);
+        sc_resolve_expr(r, node->b);
         break;
     case AST_UNARY: {
         const ast_node_t *operand = ast_get(r->ast, node->a);
@@ -1281,19 +835,19 @@ static void resolve_expr(resolver_t *r, node_id_t id) {
             /* `-` on a literal is part of the literal's range: -9223372036854775808. */
             resolve_literal(r, node->a, true);
         } else {
-            resolve_expr(r, node->a);
+            sc_resolve_expr(r, node->a);
         }
         break;
     }
     case AST_GROUP:
-        resolve_expr(r, node->a);
+        sc_resolve_expr(r, node->a);
         break;
     case AST_BINARY:
-        resolve_expr(r, node->a);
-        resolve_expr(r, node->b);
+        sc_resolve_expr(r, node->a);
+        sc_resolve_expr(r, node->b);
         break;
     case AST_FIELD:
-        resolve_expr(r, node->a);
+        sc_resolve_expr(r, node->a);
         break;
     case AST_RECEIVER:
         if (r->fn->shape == SHAPE_NONE) {
@@ -1303,29 +857,29 @@ static void resolve_expr(resolver_t *r, node_id_t id) {
         }
         break;
     case AST_NAMED_STRUCT:
-        resolve_named_struct(r, id, node);
+        sc_resolve_named_struct(r, id, node);
         break;
     case AST_CALL: {
         const ast_node_t *callee = ast_get(r->ast, node->a);
         node_list_t args = ast_kids(r->ast, id);
         if (callee != nullptr && callee->kind == AST_IDENT &&
-            str_eq_cstr(ident_name(r->ast, node->a), "print")) {
+            str_eq_cstr(sc_ident_name(r->ast, node->a), "print")) {
             symbol_id_t sym = SYMBOL_NONE;
-            if (lookup(r, ident_name(r->ast, node->a), &sym) == LOOKUP_MISSING) {
+            if (sc_lookup(r, sc_ident_name(r->ast, node->a), &sym) == LOOKUP_MISSING) {
                 r->out->flags[id] |= RESOLVE_F_BUILTIN_PRINT;
                 if (args.len != 1) {
                     REPORT(r, id, "'print' takes 1 argument, but %" PRIu32 " %s given",
                            args.len, args.len == 1 ? "was" : "were");
                 }
                 for (uint32_t i = 0; i < args.len; i++) {
-                    resolve_expr(r, args.items[i]);
+                    sc_resolve_expr(r, args.items[i]);
                 }
                 break;
             }
         }
-        resolve_expr(r, node->a);
+        sc_resolve_expr(r, node->a);
         for (uint32_t i = 0; i < args.len; i++) {
-            resolve_expr(r, args.items[i]);
+            sc_resolve_expr(r, args.items[i]);
         }
         break;
     }
@@ -1335,11 +889,11 @@ static void resolve_expr(resolver_t *r, node_id_t id) {
         }
         break;
     }
-    leave(r);
+    sc_leave(r);
 }
 
 /* True when `name` is SCREAMING_SNAKE_CASE: A-Z first, then A-Z, 0-9, or `_`. */
-static bool screaming_snake(str_t name) {
+bool sc_screaming_snake(str_t name) {
     if (name.len == 0 || name.ptr[0] < 'A' || name.ptr[0] > 'Z') {
         return false;
     }
@@ -1359,10 +913,10 @@ static bool screaming_snake(str_t name) {
  * them. Nodes already diagnosed (unsupported, too deep, unresolved names,
  * error nodes) count as constant so they are not reported twice. A `#`
  * constant that was itself rejected is returned too: one built on it is
- * rejected as well (and reads like it), but check_constant() reports only
+ * rejected as well (and reads like it), but sc_check_constant() reports only
  * the first.
  */
-static node_id_t non_constant(const resolver_t *r, node_id_t id) {
+node_id_t sc_non_constant(const resolver_t *r, node_id_t id) {
     const ast_node_t *node = ast_get(r->ast, id);
     if (node == nullptr || (r->out->flags[id] & RESOLVE_F_TOO_DEEP) != 0 ||
         resolve_unsupported(r->ast, id) != nullptr) {
@@ -1371,20 +925,21 @@ static node_id_t non_constant(const resolver_t *r, node_id_t id) {
     switch (node->kind) {
     case AST_NUMBER:
     case AST_TAGGED:
-    case AST_STRING:
     case AST_TRUE:
     case AST_FALSE:
     case AST_FUNCTION:
     case AST_ERROR:
         return NODE_NONE;
+    case AST_STRING:
+        return (r->out->interp_of != nullptr && r->out->interp_of[id] != nullptr) ? id : NODE_NONE;
     case AST_GROUP:
     case AST_UNARY:
-        return non_constant(r, node->a);
+        return sc_non_constant(r, node->a);
     case AST_CAST:
-        return non_constant(r, node->b);
+        return sc_non_constant(r, node->b);
     case AST_BINARY: {
-        node_id_t left = non_constant(r, node->a);
-        return left != NODE_NONE ? left : non_constant(r, node->b);
+        node_id_t left = sc_non_constant(r, node->a);
+        return left != NODE_NONE ? left : sc_non_constant(r, node->b);
     }
     case AST_IDENT: {
         symbol_id_t symbol = r->out->symbol_of[id];
@@ -1415,16 +970,16 @@ static node_id_t non_constant(const resolver_t *r, node_id_t id) {
  * rules, and flags it RESOLVE_F_CONSTANT when its value is known at compile
  * time.
  */
-static void check_constant(resolver_t *r, node_id_t item) {
+void sc_check_constant(resolver_t *r, node_id_t item) {
     const ast_node_t *node = ast_get(r->ast, item);
     node_id_t name_node = node->a;
     node_id_t init = node->b;
-    str_t name = ident_name(r->ast, name_node);
-    if (!screaming_snake(name)) {
+    str_t name = sc_ident_name(r->ast, name_node);
+    if (!sc_screaming_snake(name)) {
         REPORT(r, name_node, "'#' constant name '%.*s' must be SCREAMING_SNAKE_CASE",
                STR_ARG(name));
     }
-    node_id_t bad = non_constant(r, init);
+    node_id_t bad = sc_non_constant(r, init);
     if (bad == NODE_NONE) {
         r->out->flags[item] |= RESOLVE_F_CONSTANT;
         return;
@@ -1435,7 +990,7 @@ static void check_constant(resolver_t *r, node_id_t item) {
         return;
     }
     if (ast_get(r->ast, bad)->kind == AST_IDENT) {
-        str_t other = ident_name(r->ast, bad);
+        str_t other = sc_ident_name(r->ast, bad);
         REPORT(r, bad,
                "'%.*s' is not a '#' constant: the value of '%.*s' must be known at compile "
                "time",
@@ -1457,10 +1012,10 @@ static void resolve_bind_item(resolver_t *r, ast_kind_t stmt_kind, node_id_t id)
     const ast_node_t *init = ast_get(r->ast, item->b);
     const ast_node_t *name_node = ast_get(r->ast, item->a);
     if (name_node == nullptr || name_node->kind != AST_IDENT) {
-        resolve_expr(r, item->b);
+        sc_resolve_expr(r, item->b);
         return;
     }
-    str_t name = ident_name(r->ast, item->a);
+    str_t name = sc_ident_name(r->ast, item->a);
 
     if ((r->predeclared[id] & ~PREDECLARED_SHADOW) == PREDECLARED) {
         if ((r->predeclared[id] & PREDECLARED_SHADOW) != 0) {
@@ -1471,7 +1026,7 @@ static void resolve_bind_item(resolver_t *r, ast_kind_t stmt_kind, node_id_t id)
         r->predeclared[id] = BOUND;
     }
     symbol_id_t target = SYMBOL_NONE;
-    lookup_t found = stmt_kind == AST_TILDE_BIND ? lookup(r, name, &target) : LOOKUP_MISSING;
+    lookup_t found = stmt_kind == AST_TILDE_BIND ? sc_lookup(r, name, &target) : LOOKUP_MISSING;
     if (found == LOOKUP_FOUND || found == LOOKUP_OUTER) {
         /*
          * `~ name = value` on a name this namespace binds reassigns it; on
@@ -1482,11 +1037,11 @@ static void resolve_bind_item(resolver_t *r, ast_kind_t stmt_kind, node_id_t id)
             REPORT(r, id, "binding requires an initializer");
             return;
         }
-        resolve_expr(r, item->b);
+        sc_resolve_expr(r, item->b);
         /* Keep RESOLVE_F_ASSIGN even on rejection so check_bind_item() does
          * not fall through into new-binding checks and emit cascades. */
         r->out->flags[id] |= RESOLVE_F_ASSIGN;
-        resolve_assign_to(r, item->a, id, target);
+        sc_resolve_assign_to(r, item->a, id, target);
         return;
     }
     if (found == LOOKUP_CAPTURE) {
@@ -1495,19 +1050,19 @@ static void resolve_bind_item(resolver_t *r, ast_kind_t stmt_kind, node_id_t id)
          * which closed functions cannot do. The name is still declared as a
          * local below, so its later uses here do not report again.
          */
-        report_capture(r, item->a, name, true);
+        sc_report_capture(r, item->a, name, true);
     }
 
     if (init == nullptr) {
         REPORT(r, id, "binding requires an initializer");
     } else if (init->kind == AST_FUNCTION) {
-        resolve_function(r, item->b, name);
+        sc_resolve_function(r, item->b, name);
     } else {
-        resolve_expr(r, item->b);
+        sc_resolve_expr(r, item->b);
     }
     if (stmt_kind == AST_HASH_BIND && init != nullptr) {
-        check_constant(r, id);
-    } else if (stmt_kind == AST_HASH_BIND && !screaming_snake(name)) {
+        sc_check_constant(r, id);
+    } else if (stmt_kind == AST_HASH_BIND && !sc_screaming_snake(name)) {
         REPORT(r, item->a, "'#' constant name '%.*s' must be SCREAMING_SNAKE_CASE",
                STR_ARG(name));
     }
@@ -1535,280 +1090,15 @@ static void resolve_block(resolver_t *r, node_id_t id) {
         }
         return;
     }
-    scope_t *scope = push_scope(r, id, false);
+    scope_t *scope = sc_push_scope(r, id, false);
     if (scope == nullptr) {
         return;
     }
-    resolve_stmts(r, id);
-    pop_scope(r, scope);
+    sc_resolve_stmts(r, id);
+    sc_pop_scope(r, scope);
 }
 
-/*
- * Collects all top-level `%` shape declarations and `@` extension blocks
- * before file-scope statements are walked, so shapes and their members are
- * visible in any order.
- */
-static void collect_shapes(resolver_t *r, node_id_t file_block) {
-    node_list_t stmts = ast_kids(r->ast, file_block);
 
-    /* Pass 1: primary `% name { ... }` declarations. */
-    for (uint32_t i = 0; i < stmts.len && !r->out->oom; i++) {
-        node_id_t sid_node = stmts.items[i];
-        const ast_node_t *stmt = ast_get(r->ast, sid_node);
-        if (stmt == nullptr || stmt->kind != AST_PERCENT_SHAPE) {
-            continue;
-        }
-        str_t name = ident_name(r->ast, stmt->a);
-        if (name.ptr == nullptr) {
-            continue;
-        }
-        if (map_has(&r->out->shape_map, name)) {
-            REPORT(r, stmt->a, "shape '%.*s' is already declared", STR_ARG(name));
-            continue;
-        }
-        if (r->out->shapes.len >= (size_t)SHAPE_NONE) {
-            set_oom(r);
-            return;
-        }
-        shape_id_t sid = (shape_id_t)r->out->shapes.len;
-        shape_info_t info = {.name = name, .decl = sid_node};
-        map_init(&info.member_map, r->arena);
-        if (!array_push(r->arena, &r->out->shapes, info) ||
-            !map_put(&r->out->shape_map, name, (void *)(uintptr_t)sid)) {
-            set_oom(r);
-            return;
-        }
-        r->out->shape_of[sid_node] = sid;
-    }
-
-    /* Pass 2: match `@ name { ... }` blocks to their `%` declaration. */
-    for (uint32_t i = 0; i < stmts.len && !r->out->oom; i++) {
-        node_id_t aid_node = stmts.items[i];
-        const ast_node_t *stmt = ast_get(r->ast, aid_node);
-        if (stmt == nullptr || stmt->kind != AST_AT_SHAPE) {
-            continue;
-        }
-        str_t name = ident_name(r->ast, stmt->a);
-        if (name.ptr == nullptr) {
-            continue;
-        }
-        shape_id_t sid = resolve_find_shape(r->out, name);
-        if (sid == SHAPE_NONE) {
-            REPORT(r, stmt->a, "shape '%.*s' is not declared (missing '%% %.*s')",
-                   STR_ARG(name), STR_ARG(name));
-            continue;
-        }
-        r->out->shape_of[aid_node] = sid;
-    }
-
-    /* Pass 3: collect members from `%` blocks first, then `@` blocks. */
-    for (int pass = 0; pass < 2 && !r->out->oom; pass++) {
-        ast_kind_t want = pass == 0 ? AST_PERCENT_SHAPE : AST_AT_SHAPE;
-        for (uint32_t i = 0; i < stmts.len && !r->out->oom; i++) {
-            node_id_t decl_node = stmts.items[i];
-            const ast_node_t *stmt = ast_get(r->ast, decl_node);
-            if (stmt == nullptr || stmt->kind != want) {
-                continue;
-            }
-            shape_id_t sid = r->out->shape_of[decl_node];
-            if (sid == SHAPE_NONE) {
-                continue;
-            }
-            shape_info_t *shape = &r->out->shapes.items[sid];
-            const ast_node_t *block = ast_get(r->ast, stmt->b);
-            if (block == nullptr || block->kind != AST_BLOCK) {
-                continue;
-            }
-            node_list_t body = ast_kids(r->ast, stmt->b);
-            for (uint32_t j = 0; j < body.len && !r->out->oom; j++) {
-                node_id_t mstmt_id = body.items[j];
-                const ast_node_t *mstmt = ast_get(r->ast, mstmt_id);
-                if (mstmt == nullptr || mstmt->kind == AST_ERROR) {
-                    if (mstmt != nullptr) {
-                        r->out->has_errors = true;
-                    }
-                    continue;
-                }
-                if (mstmt->kind != AST_DOLLAR_BIND && mstmt->kind != AST_TILDE_BIND &&
-                    mstmt->kind != AST_HASH_BIND) {
-                    REPORT(r, mstmt_id,
-                           "shape body may only contain '$', '~', or '#' bindings");
-                    continue;
-                }
-                node_list_t items = ast_kids(r->ast, mstmt_id);
-                if (items.len != 1) {
-                    REPORT(r, mstmt_id, "shape member binding must have a single item");
-                    continue;
-                }
-                node_id_t item_id = items.items[0];
-                const ast_node_t *item = ast_get(r->ast, item_id);
-                if (item == nullptr || item->kind != AST_BIND_ITEM) {
-                    continue;
-                }
-                str_t mname = ident_name(r->ast, item->a);
-                if (mname.ptr == nullptr) {
-                    continue;
-                }
-                if (map_has(&shape->member_map, mname)) {
-                    REPORT(r, item->a, "duplicate member '%.*s' in shape '%.*s'",
-                           STR_ARG(mname), STR_ARG(shape->name));
-                    continue;
-                }
-                bind_kind_t bkind = mstmt->kind == AST_TILDE_BIND ? BIND_TILDE
-                                    : mstmt->kind == AST_HASH_BIND ? BIND_HASH
-                                                                   : BIND_DOLLAR;
-                if (bkind == BIND_HASH && !screaming_snake(mname)) {
-                    REPORT(r, item->a, "'#' constant name '%.*s' must be SCREAMING_SNAKE_CASE",
-                           STR_ARG(mname));
-                }
-                const ast_node_t *init = ast_get(r->ast, item->b);
-                bool is_method = init != nullptr && init->kind == AST_FUNCTION;
-                shape_member_t mem = {
-                    .name = mname,
-                    .decl = item_id,
-                    .fn_node = is_method ? item->b : NODE_NONE,
-                    .default_expr = is_method ? NODE_NONE : item->b,
-                    .field_index = is_method ? UINT32_MAX : shape->nfields++,
-                    .kind = is_method ? MEMBER_METHOD : MEMBER_FIELD,
-                    .bind_kind = bkind,
-                };
-                uint32_t midx = (uint32_t)shape->members.len;
-                if (!array_push(r->arena, &shape->members, mem) ||
-                    !map_put(&shape->member_map, mname, (void *)(uintptr_t)midx)) {
-                    set_oom(r);
-                    return;
-                }
-                r->out->shape_of[item_id] = sid;
-                r->out->member_of[item_id] = midx;
-            }
-        }
-    }
-
-    if (r->out->shapes.len > 0) {
-        r->out->shape_names = arena_alloc(r->arena, r->out->shapes.len * sizeof *r->out->shape_names);
-        if (r->out->shape_names == nullptr) {
-            set_oom(r);
-            return;
-        }
-        for (size_t i = 0; i < r->out->shapes.len; i++) {
-            r->out->shape_names[i] = r->out->shapes.items[i].name;
-        }
-    }
-}
-
-/* Resolves field defaults and method bodies inside a `%` or `@` shape block. */
-static void resolve_shape_block(resolver_t *r, node_id_t stmt_id, const ast_node_t *stmt) {
-    if (!r->scope->file) {
-        REPORT(r, stmt_id, "shapes can only be declared at the file scope");
-        return;
-    }
-    shape_id_t sid = r->out->shape_of[stmt_id];
-    if (sid == SHAPE_NONE) {
-        return;
-    }
-    shape_info_t *shape = &r->out->shapes.items[sid];
-    const ast_node_t *block = ast_get(r->ast, stmt->b);
-    if (block == nullptr || block->kind != AST_BLOCK) {
-        return;
-    }
-    node_list_t body = ast_kids(r->ast, stmt->b);
-    for (uint32_t i = 0; i < body.len && !r->out->oom; i++) {
-        const ast_node_t *mstmt = ast_get(r->ast, body.items[i]);
-        if (mstmt == nullptr || (mstmt->kind != AST_DOLLAR_BIND && mstmt->kind != AST_TILDE_BIND &&
-                                 mstmt->kind != AST_HASH_BIND)) {
-            continue;
-        }
-        node_list_t items = ast_kids(r->ast, body.items[i]);
-        if (items.len != 1) {
-            continue;
-        }
-        node_id_t item_id = items.items[0];
-        uint32_t midx = r->out->member_of[item_id];
-        if (midx == UINT32_MAX || r->out->shape_of[item_id] != sid) {
-            continue;
-        }
-        shape_member_t *mem = &shape->members.items[midx];
-        if (mem->kind == MEMBER_METHOD) {
-            resolve_function_or_method(r, mem->fn_node, mem->name, sid);
-        } else if (mem->default_expr != NODE_NONE) {
-            resolve_expr(r, mem->default_expr);
-            node_id_t bad = non_constant(r, mem->default_expr);
-            if (bad != NODE_NONE) {
-                if (ast_get(r->ast, bad)->kind == AST_IDENT &&
-                    r->out->symbol_of[bad] != SYMBOL_NONE &&
-                    r->out->symbols.items[r->out->symbol_of[bad]].kind == BIND_HASH) {
-                    /* Built on a rejected `#`: already reported. */
-                } else {
-                    REPORT(r, bad,
-                           "default value for field '%.*s' of shape '%.*s' must be known at "
-                           "compile time",
-                           STR_ARG(mem->name), STR_ARG(shape->name));
-                }
-            } else {
-                r->out->flags[item_id] |= RESOLVE_F_CONSTANT;
-                mem->has_default = true;
-            }
-        }
-    }
-}
-
-/* Resolves an assignment to a field chain (`~ x.f = v`, `~ .f = v`, etc.). */
-static void resolve_field_assign(resolver_t *r, const ast_node_t *node) {
-    resolve_expr(r, node->b);
-    node_id_t root_id = node->a;
-    const ast_node_t *root = ast_get(r->ast, root_id);
-    while (root != nullptr && root->kind == AST_FIELD) {
-        root_id = root->a;
-        root = ast_get(r->ast, root_id);
-    }
-    if (root == nullptr || root->kind == AST_ERROR) {
-        return;
-    }
-    if (root->kind == AST_RECEIVER) {
-        if (r->fn->shape == SHAPE_NONE) {
-            REPORT(r, root_id, "'.' can only be used inside a method");
-        } else if (root->a == NODE_NONE) {
-            REPORT(r, root_id, "cannot assign to the receiver '.'");
-        } else {
-            r->out->shape_of[root_id] = r->fn->shape;
-        }
-        return;
-    }
-    if (root->kind == AST_IDENT) {
-        str_t name = ident_name(r->ast, root_id);
-        symbol_id_t symbol = SYMBOL_NONE;
-        switch (lookup(r, name, &symbol)) {
-        case LOOKUP_FOUND: {
-            const symbol_t *sym = &r->out->symbols.items[symbol];
-            r->out->symbol_of[root_id] = symbol;
-            if (sym->kind != BIND_TILDE && sym->kind != BIND_PARAM) {
-                const char *why = sym->kind == BIND_HASH ? "it is a constant bound with '#'"
-                                                         : "it is immutable, bound with '$'";
-                REPORT(r, root_id, "cannot assign to field of '%.*s': %s", STR_ARG(sym->name),
-                       why);
-            }
-            break;
-        }
-        case LOOKUP_OUTER: {
-            const symbol_t *sym = &r->out->symbols.items[symbol];
-            const char *why = sym->kind == BIND_HASH ? "it is a constant bound with '#'"
-                                                     : "it is immutable, bound with '$'";
-            REPORT(r, root_id, "cannot assign to field of '%.*s': %s", STR_ARG(sym->name), why);
-            break;
-        }
-        case LOOKUP_CAPTURE:
-            report_capture(r, root_id, name, true);
-            break;
-        case LOOKUP_MISSING:
-            report_missing(r, root_id, name, true);
-            break;
-        }
-        return;
-    }
-    /* Temporary receiver (call result, literal, parenthesized expr, etc.). */
-    resolve_expr(r, root_id);
-    REPORT(r, node->a, "cannot assign to a field of a temporary value");
-}
 /* Resolves statement `id`. */
 static void resolve_stmt(resolver_t *r, node_id_t id) {
     const ast_node_t *node = ast_get(r->ast, id);
@@ -1834,19 +1124,19 @@ static void resolve_stmt(resolver_t *r, node_id_t id) {
         }
         return;
     }
-    if (!enter(r, id)) {
+    if (!sc_enter(r, id)) {
         return;
     }
     switch (node->kind) {
     case AST_PERCENT_SHAPE:
     case AST_AT_SHAPE:
-        resolve_shape_block(r, id, node);
+        sc_resolve_shape_block(r, id, node);
         break;
     case AST_RETURN:
         /*
          * `^ value` returns; a bare `^` (a == NODE_NONE) returns unit, or
          * "none" in a function that also has a `^ value` (see
-         * report_option_shape()).
+         * sc_report_option_shape()).
          */
         if (!live) {
             /* Unreachable: not one of the function's returns. */
@@ -1856,10 +1146,10 @@ static void resolve_stmt(resolver_t *r, node_id_t id) {
         } else {
             r->fn->value_return = true;
         }
-        resolve_expr(r, node->a);
+        sc_resolve_expr(r, node->a);
         break;
     case AST_EXPR_STMT:
-        resolve_expr(r, node->a);
+        sc_resolve_expr(r, node->a);
         break;
     case AST_TILDE_BIND:
     case AST_DOLLAR_BIND:
@@ -1872,27 +1162,28 @@ static void resolve_stmt(resolver_t *r, node_id_t id) {
     }
     case AST_ASSIGN: {
         const ast_node_t *target = ast_get(r->ast, node->a);
-        if (target != nullptr && (target->kind == AST_FIELD || target->kind == AST_RECEIVER)) {
-            resolve_field_assign(r, node);
+        if (target != nullptr && (target->kind == AST_FIELD || target->kind == AST_RECEIVER ||
+                                  target->kind == AST_INDEX)) {
+            sc_resolve_field_assign(r, node);
             break;
         }
-        resolve_expr(r, node->b);
+        sc_resolve_expr(r, node->b);
         if (target != nullptr && target->kind == AST_IDENT) {
-            str_t name = ident_name(r->ast, node->a);
+            str_t name = sc_ident_name(r->ast, node->a);
             symbol_id_t symbol = SYMBOL_NONE;
-            switch (lookup(r, name, &symbol)) {
+            switch (sc_lookup(r, name, &symbol)) {
             case LOOKUP_FOUND:
-                resolve_assign_to(r, node->a, node->a, symbol);
+                sc_resolve_assign_to(r, node->a, node->a, symbol);
                 break;
             case LOOKUP_OUTER:
                 /* An outer function or constant: `$` or `#`, so this reports. */
-                resolve_assign_to(r, node->a, node->a, symbol);
+                sc_resolve_assign_to(r, node->a, node->a, symbol);
                 break;
             case LOOKUP_CAPTURE:
-                report_capture(r, node->a, name, true);
+                sc_report_capture(r, node->a, name, true);
                 break;
             case LOOKUP_MISSING:
-                report_missing(r, node->a, name, true);
+                sc_report_missing(r, node->a, name, true);
                 break;
             }
         }
@@ -1900,7 +1191,7 @@ static void resolve_stmt(resolver_t *r, node_id_t id) {
     }
     case AST_IF:
     case AST_ELSE:
-        resolve_expr(r, node->a);
+        sc_resolve_expr(r, node->a);
         resolve_block(r, node->b);
         break;
     case AST_BREAK:
@@ -1916,7 +1207,32 @@ static void resolve_stmt(resolver_t *r, node_id_t id) {
         }
         break;
     case AST_LOOP: {
-        resolve_expr(r, node->b);
+        if (node->a != NODE_NONE) {
+            /* For-in loop: allow `a..b` directly in `node->b` (nowhere else). */
+            const ast_node_t *iter = ast_get(r->ast, node->b);
+            if (iter != nullptr && iter->kind == AST_BINARY && iter->op == TOK_DOT_DOT) {
+                sc_resolve_expr(r, iter->a);
+                sc_resolve_expr(r, iter->b);
+            } else {
+                sc_resolve_expr(r, node->b);
+            }
+            node_id_t outer_loop = r->fn->loop;
+            r->fn->loops++;
+            r->fn->loop = id;
+            scope_t *body_scope = sc_push_scope(r, node->c, false);
+            if (body_scope != nullptr) {
+                const ast_node_t *var_node = ast_get(r->ast, node->a);
+                if (var_node != nullptr && var_node->kind == AST_IDENT) {
+                    (void)declare(r, node->a, node->a, BIND_DOLLAR, NODE_NONE);
+                }
+                sc_resolve_stmts(r, node->c);
+                sc_pop_scope(r, body_scope);
+            }
+            r->fn->loop = outer_loop;
+            r->fn->loops--;
+            break;
+        }
+        sc_resolve_expr(r, node->b);
         node_id_t outer_loop = r->fn->loop;
         r->fn->loops++;
         r->fn->loop = id;
@@ -1926,7 +1242,7 @@ static void resolve_stmt(resolver_t *r, node_id_t id) {
         break;
     }
     case AST_MATCH: {
-        resolve_expr(r, node->a);
+        sc_resolve_expr(r, node->a);
         node_list_t arms = ast_kids(r->ast, id);
         if (arms.len == 0) {
             REPORT(r, id, "a match needs at least one arm");
@@ -1944,7 +1260,7 @@ static void resolve_stmt(resolver_t *r, node_id_t id) {
                     REPORT(r, arms.items[i],
                            "unreachable code: nothing after the ':' arm on line %" PRIu32
                            " can run",
-                           node_line(r->ast, arms.items[default_arm]));
+                           sc_node_line(r->ast, arms.items[default_arm]));
                 }
                 r->out->flags[arms.items[i]] |= RESOLVE_F_UNREACHABLE;
                 r->dead++;
@@ -1953,7 +1269,7 @@ static void resolve_stmt(resolver_t *r, node_id_t id) {
                     if (arm->kind == AST_ARM_COND) {
                         node_list_t conds = ast_kids(r->ast, arms.items[i]);
                         for (uint32_t j = 0; j < conds.len; j++) {
-                            resolve_expr(r, conds.items[j]);
+                            sc_resolve_expr(r, conds.items[j]);
                         }
                     }
                     resolve_block(r, arm->a);
@@ -1997,7 +1313,7 @@ static void resolve_stmt(resolver_t *r, node_id_t id) {
             if (arm->kind == AST_ARM_COND) {
                 node_list_t conds = ast_kids(r->ast, arms.items[i]);
                 for (uint32_t j = 0; j < conds.len; j++) {
-                    resolve_expr(r, conds.items[j]);
+                    sc_resolve_expr(r, conds.items[j]);
                 }
             }
             resolve_block(r, arm->a);
@@ -2013,7 +1329,7 @@ static void resolve_stmt(resolver_t *r, node_id_t id) {
         }
         break;
     }
-    leave(r);
+    sc_leave(r);
 }
 
 /* True when `stmt` may follow `prev` as an else: `prev` is `?` or `: cond`. */
@@ -2034,8 +1350,8 @@ static bool else_may_follow(const ast_node_t *prev) {
  * all its links. Each block's own walk recorded that already, so nothing
  * is walked twice.
  */
-static void resolve_stmts(resolver_t *r, node_id_t block) {
-    predeclare_functions(r, block);
+void sc_resolve_stmts(resolver_t *r, node_id_t block) {
+    sc_predeclare_functions(r, block);
     node_list_t stmts = ast_kids(r->ast, block);
     /* The statement after which nothing runs, once found. */
     node_id_t stop = NODE_NONE;
@@ -2050,7 +1366,7 @@ static void resolve_stmts(resolver_t *r, node_id_t block) {
         const ast_node_t *stmt = ast_get(r->ast, id);
         if (stop != NODE_NONE && !quiet) {
             /* The first unreachable statement: report it, then go quiet. */
-            report_unreachable(r, id, stop);
+            sc_report_unreachable(r, id, stop);
             r->out->flags[id] |= RESOLVE_F_UNREACHABLE;
             quiet = true;
             r->dead++;
@@ -2083,7 +1399,7 @@ static void resolve_stmts(resolver_t *r, node_id_t block) {
                 chain = stmt->kind == AST_IF ? id : NODE_NONE;
                 chain_completes = false;
             }
-            chain_completes = chain_completes || walked_completes(r, stmt->b);
+            chain_completes = chain_completes || sc_walked_completes(r, stmt->b);
             const ast_node_t *next = i + 1 < stmts.len ? ast_get(r->ast, stmts.items[i + 1]) : nullptr;
             bool continues = next != nullptr && next->kind == AST_ELSE && else_may_follow(stmt);
             if (!continues && chain != NODE_NONE && stmt->kind == AST_ELSE &&
@@ -2093,12 +1409,12 @@ static void resolve_stmts(resolver_t *r, node_id_t block) {
             break;
         }
         case AST_MATCH:
-            if (!match_completes(r, id)) {
+            if (!sc_match_completes(r, id)) {
                 stop = id;
             }
             break;
         case AST_LOOP:
-            if (!loop_completes(r, stmt, id)) {
+            if (!sc_loop_completes(r, stmt, id)) {
                 stop = id;
             }
             break;
@@ -2119,7 +1435,7 @@ static void resolve_stmts(resolver_t *r, node_id_t block) {
  * already binds, or that an earlier statement of the block binds, is left
  * for the normal path, which reports the redeclaration where it is written.
  */
-static void predeclare_functions(resolver_t *r, node_id_t block) {
+void sc_predeclare_functions(resolver_t *r, node_id_t block) {
     map_t earlier;
     map_init(&earlier, r->arena);
     node_list_t stmts = ast_kids(r->ast, block);
@@ -2136,7 +1452,7 @@ static void predeclare_functions(resolver_t *r, node_id_t block) {
             node_id_t id = items.items[j];
             const ast_node_t *item = ast_get(r->ast, id);
             str_t name = item != nullptr && item->kind == AST_BIND_ITEM
-                             ? ident_name(r->ast, item->a)
+                             ? sc_ident_name(r->ast, item->a)
                              : (str_t){0};
             if (name.ptr == nullptr) {
                 continue;
@@ -2151,7 +1467,7 @@ static void predeclare_functions(resolver_t *r, node_id_t block) {
                 }
             }
             if (!map_put(&earlier, name, nullptr)) {
-                set_oom(r);
+                sc_set_oom(r);
             }
         }
     }
@@ -2159,13 +1475,13 @@ static void predeclare_functions(resolver_t *r, node_id_t block) {
 }
 
 /* A function's name for messages, `'f'`, or `this function`; in the arena, so it is never cut. */
-static const char *fn_label(resolver_t *r, const fn_info_t *info) {
+const char *sc_fn_label(resolver_t *r, const fn_info_t *info) {
     if (info->name.len == 0) {
         return "this function";
     }
     char *label = arena_alloc(r->arena, info->name.len + 3);
     if (label == nullptr) {
-        set_oom(r);
+        sc_set_oom(r);
         return "this function";
     }
     label[0] = '\'';
@@ -2176,7 +1492,7 @@ static const char *fn_label(resolver_t *r, const fn_info_t *info) {
 }
 
 /* Allocates `count` elements of `size` bytes, each byte set to `fill`. */
-static void *alloc_filled(arena_t *arena, size_t count, size_t size, int fill) {
+void *sc_alloc_filled(arena_t *arena, size_t count, size_t size, int fill) {
     if (count == 0 || count > SIZE_MAX / size) {
         return nullptr;
     }
@@ -2196,17 +1512,18 @@ resolve_t resolve_file(arena_t *arena, const ast_t *ast, diag_array_t *diags) {
     }
     size_t n = ast->nodes.len;
     /* 0xFF bytes make every entry SYMBOL_NONE / SHAPE_NONE / UINT32_MAX. */
-    out.symbol_of = alloc_filled(arena, n, sizeof *out.symbol_of, 0xFF);
-    out.fn_index = alloc_filled(arena, n, sizeof *out.fn_index, 0xFF);
-    out.shape_of = alloc_filled(arena, n, sizeof *out.shape_of, 0xFF);
-    out.member_of = alloc_filled(arena, n, sizeof *out.member_of, 0xFF);
-    out.scope_of = alloc_filled(arena, n, sizeof *out.scope_of, 0xFF);
-    out.flags = alloc_filled(arena, n, sizeof *out.flags, 0);
-    uint8_t *predeclared = alloc_filled(arena, n, 1, 0);
-    uint8_t *reach = alloc_filled(arena, n, 1, 0);
+    out.symbol_of = sc_alloc_filled(arena, n, sizeof *out.symbol_of, 0xFF);
+    out.fn_index = sc_alloc_filled(arena, n, sizeof *out.fn_index, 0xFF);
+    out.shape_of = sc_alloc_filled(arena, n, sizeof *out.shape_of, 0xFF);
+    out.member_of = sc_alloc_filled(arena, n, sizeof *out.member_of, 0xFF);
+    out.scope_of = sc_alloc_filled(arena, n, sizeof *out.scope_of, 0xFF);
+    out.interp_of = arena_alloc_zeroed(arena, n * sizeof *out.interp_of);
+    out.flags = sc_alloc_filled(arena, n, sizeof *out.flags, 0);
+    uint8_t *predeclared = sc_alloc_filled(arena, n, 1, 0);
+    uint8_t *reach = sc_alloc_filled(arena, n, 1, 0);
     if (out.symbol_of == nullptr || out.fn_index == nullptr || out.shape_of == nullptr ||
-        out.member_of == nullptr || out.scope_of == nullptr || out.flags == nullptr ||
-        predeclared == nullptr || reach == nullptr) {
+        out.member_of == nullptr || out.scope_of == nullptr || out.interp_of == nullptr ||
+        out.flags == nullptr || predeclared == nullptr || reach == nullptr) {
         out.oom = true;
         return out;
     }
@@ -2229,16 +1546,16 @@ resolve_t resolve_file(arena_t *arena, const ast_t *ast, diag_array_t *diags) {
         .predeclared = predeclared,
         .reach = reach,
     };
-    scope_t *file = push_scope(&r, 0, true);
+    scope_t *file = sc_push_scope(&r, 0, true);
     if (file != nullptr) {
-        collect_shapes(&r, 0);
-        resolve_stmts(&r, 0);
-        pop_scope(&r, file);
+        sc_collect_shapes(&r, 0);
+        sc_resolve_stmts(&r, 0);
+        sc_pop_scope(&r, file);
     }
     out.fns.items[0].nslots = main_fn.nslots;
-    out.fns.items[0].falls_off = walked_completes(&r, 0);
-    bool main_option = report_option_shape(&r, &main_fn, 0, out.fns.items[0].falls_off);
+    out.fns.items[0].falls_off = sc_walked_completes(&r, 0);
+    bool main_option = sc_report_option_shape(&r, &main_fn, 0, out.fns.items[0].falls_off);
     out.fns.items[0].return_unsupported =
-        fn_return_unsupported(&main_fn, out.fns.items[0].falls_off, main_option);
+        sc_fn_return_unsupported(&main_fn, out.fns.items[0].falls_off, main_option);
     return out;
 }

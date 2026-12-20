@@ -122,8 +122,73 @@ for name in \
     str_return \
     print_builtin \
     print_and_return \
-    print_and_return_bool; do
+    print_and_return_bool \
+    lists \
+    lists_shapes \
+    lists_region_rc \
+    lists_rc_edges \
+    rc_borrow_edges \
+    for_in \
+    interp; do
     build_and_compare "$name" "tests/run/${name}.xo" "tests/run/${name}.stdout"
+done
+
+# Bounds checks on list.get / list.set must trap in both `xo run` and `xo build`.
+# Run expected-trap processes under ptrace so SIGILL is intercepted cleanly
+# without invoking systemd-coredump (which fires desktop crash notifications).
+run_trap() {
+    python3 -c '
+import ctypes, os, signal, sys
+libc = ctypes.CDLL("libc.so.6")
+PTRACE_TRACEME, PTRACE_CONT, PTRACE_KILL = 0, 7, 8
+pid = os.fork()
+if pid == 0:
+    libc.ptrace(PTRACE_TRACEME, 0, 0, 0)
+    os.execv(sys.argv[1], sys.argv[1:])
+_, st = os.waitpid(pid, 0)
+while os.WIFSTOPPED(st):
+    sig = os.WSTOPSIG(st)
+    if sig == signal.SIGTRAP:
+        libc.ptrace(PTRACE_CONT, pid, 0, 0)
+        _, st = os.waitpid(pid, 0)
+        continue
+    libc.ptrace(PTRACE_KILL, pid, 0, 0)
+    os.waitpid(pid, 0)
+    sys.exit(128 + sig)
+sys.exit(os.waitstatus_to_exitcode(st))
+' "$@"
+}
+
+for case in \
+    "trap_oob_read|\$ xs = [1, 2, 3]
+^ xs[3]" \
+    "trap_oob_write|~ xs = [1, 2, 3]
+~ xs[3] = 9
+^ 0" \
+    "trap_neg_read|\$ xs = [1, 2, 3]
+^ xs[-1]" \
+    "trap_neg_write|~ xs = [1, 2, 3]
+~ xs[-1] = 9
+^ 0"; do
+    label=${case%%|*}
+    src=${case#*|}
+    trap_xo="$tmp_dir/${label}.xo"
+    trap_bin="$tmp_dir/${label}"
+    printf '%s\n' "$src" >"$trap_xo"
+    run_trap "$BIN" run "$trap_xo" >"$tmp_out" 2>"$tmp_err"
+    run_rc=$?
+    "$BIN" build "$trap_xo" -o "$trap_bin" >"$tmp_out" 2>"$tmp_err"
+    build_rc=$?
+    bin_rc=0
+    if [ "$build_rc" -eq 0 ] && [ -x "$trap_bin" ]; then
+        run_trap "$trap_bin" >"$tmp_out" 2>"$tmp_err"
+        bin_rc=$?
+    fi
+    if [ "$run_rc" -gt 128 ] && [ "$build_rc" -eq 0 ] && [ "$bin_rc" -gt 128 ]; then
+        pass "build/$label"
+    else
+        fail "build/$label: run_rc=$run_rc build_rc=$build_rc bin_rc=$bin_rc"
+    fi
 done
 
 # Check error: prints diagnostics with notes, exits 1, creates no output binary.

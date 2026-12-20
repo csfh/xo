@@ -1,0 +1,128 @@
+shape box
+  ~ field items: [i64]
+  ~ field tag: str (default)
+shape pt
+  ~ field x: i64 (default)
+  ~ field y: i64 (default)
+instance 0 <main>() -> i64
+  #23 bind_item: [i64] $ sym 2 xs slot 0:2
+  #25 list: [i64]
+  #26 number: i64
+  #27 number: i64
+  #28 number: i64
+  #30 bind_item: i64 $ sym 3 first slot 0:3
+  #32 ident: [i64] sym 2 xs
+  #33 index: i64
+  #34 number: i64
+  #36 bind_item: i64 $ sym 4 n slot 0:4
+  #38 ident: [i64] sym 2 xs
+  #39 field: i64
+  #42 bind_item: [[i64]] $ sym 5 nested slot 0:5
+  #44 list: [[i64]]
+  #45 list: [i64]
+  #46 number: i64
+  #47 number: i64
+  #48 list: [i64]
+  #49 list: [i64]
+  #50 number: i64
+  #52 bind_item: fn#54 $ sym 0 take_list slot 0:0
+  #54 function: fn#54
+  #62 bind_item: i64 $ sym 7 r1 slot 0:6
+  #64 ident: fn#54 sym 0 take_list
+  #65 call: i64 -> instance 1
+  #66 list: [i64]
+  #67 number: i64
+  #68 number: i64
+  #70 bind_item: fn#72 $ sym 1 ret_empty slot 0:1
+  #72 function: fn#72
+  #85 bind_item: [i64] $ sym 9 re slot 0:7
+  #87 ident: fn#72 sym 1 ret_empty
+  #88 call: [i64] -> instance 2
+  #89 true: bool
+  #91 bind_item: box $ sym 10 b1 slot 0:8
+  #98 list: [i64]
+  #99 number: i64
+  #100 number: i64
+  #103 string: str
+  #104 named_struct: box
+  #106 bind_item: box $ sym 11 b2 slot 0:9
+  #113 list: [i64]
+  #114 named_struct: box
+  #116 bind_item: [pt] $ sym 12 pts slot 0:10
+  #118 list: [pt]
+  #124 number: i64
+  #127 number: i64
+  #128 named_struct: pt
+  #134 number: i64
+  #137 number: i64
+  #138 named_struct: pt
+  #140 bind_item: bool $ sym 13 eq1 slot 0:11
+  #142 ident: [i64] sym 2 xs
+  #143 list: [i64]
+  #144 number: i64
+  #145 number: i64
+  #146 number: i64
+  #147 binary: bool
+  #149 bind_item: bool $ sym 14 eq2 slot 0:12
+  #151 ident: [[i64]] sym 5 nested
+  #152 list: [[i64]]
+  #153 list: [i64]
+  #154 number: i64
+  #155 binary: bool
+  #157 bind_item: bool $ sym 15 eq3 slot 0:13
+  #159 ident: [i64] sym 2 xs
+  #160 list: [i64]
+  #161 number: i64
+  #162 number: i64
+  #163 number: i64
+  #164 binary: bool
+  #166 bind_item: bool $ sym 16 eq4 slot 0:14
+  #168 ident: [i64] sym 2 xs
+  #169 list: [i64]
+  #170 number: i64
+  #171 number: i64
+  #172 binary: bool
+  #174 bind_item: bool $ sym 17 empty_cmp slot 0:15
+  #176 list: [i64]
+  #177 list: [i64]
+  #178 number: i64
+  #179 number: i64
+  #180 binary: bool
+  #182 bind_item: [i64] ~ sym 18 ys slot 0:16
+  #184 list: [i64]
+  #185 number: i64
+  #186 number: i64
+  #188 bind_item: [i64] assign sym 18 ys slot 0:16
+  #190 list: [i64]
+  #192 ident: box sym 10 b1
+  #193 field: [i64]
+  #195 index: i64
+  #196 number: i64
+  #197 ident: [pt] sym 12 pts
+  #198 index: pt
+  #199 number: i64
+  #200 field: i64
+  #202 binary: i64
+  #203 ident: i64 sym 7 r1
+  #204 binary: i64
+  #205 ident: [i64] sym 9 re
+  #206 field: i64
+  #208 binary: i64
+  #209 ident: box sym 11 b2
+  #210 field: [i64]
+  #212 field: i64
+  #214 binary: i64
+  #215 ident: [i64] sym 18 ys
+  #216 field: i64
+  #218 binary: i64
+instance 1 take_list([i64]) -> i64
+  #55 ident: [i64] param sym 6 ys slot 1:0
+  #58 ident: [i64] sym 6 ys
+  #59 field: i64
+instance 2 ret_empty(bool) -> [i64]
+  #73 ident: bool param sym 8 flag slot 2:0
+  #76 ident: bool sym 8 flag
+  #79 list: [i64]
+  #80 number: i64
+  #81 number: i64
+  #83 list: [i64]

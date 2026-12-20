@@ -1,14 +1,11 @@
 tests/check/unsupported.xo:5:8: error: byte strings are not supported yet in check v0
 tests/check/unsupported.xo:6:9: error: locators are not supported yet in check v0
 tests/check/unsupported.xo:7:9: error: durations are not supported yet in check v0
-tests/check/unsupported.xo:8:7: error: lists are not supported yet in check v0
 tests/check/unsupported.xo:9:7: error: objects are not supported yet in check v0
 tests/check/unsupported.xo:10:8: error: unknown shape 'point'
-tests/check/unsupported.xo:11:8: error: indexing is not supported yet in check v0
-tests/check/unsupported.xo:13:8: error: '..' ranges are not supported yet in check v0
+tests/check/unsupported.xo:13:8: error: '..' ranges are only supported as a for-in iterable
 tests/check/unsupported.xo:14:10: error: operator '+' on str is not supported yet
 tests/check/unsupported.xo:18:3: error: shape 'Other' is not declared (missing '% Other')
-tests/check/unsupported.xo:21:1: error: for-in loops are not supported yet in check v0
 tests/check/unsupported.xo:24:1: error: spawn is not supported yet in check v0
 tests/check/unsupported.xo:25:1: error: join is not supported yet in check v0
 tests/check/unsupported.xo:26:1: error: effects are not supported yet in check v0
@@ -19,5 +16,7 @@ tests/check/unsupported.xo:32:3: error: cannot assign to field of 'o': it is imm
 tests/check/unsupported.xo:33:3: error: '.' can only be used inside a method
 tests/check/unsupported.xo:34:7: error: calls through an expression are not supported yet in check v0 (only direct calls to a named function)
 tests/check/unsupported.xo:36:3: error: typed match arms ('$', '!', '%') are not supported yet in check v0
-tests/check/unsupported.xo:45:3: error: for-in loops are not supported yet in check v0
+tests/check/unsupported.xo:44:17: error: 'hidden_loop' returns values but can also reach its end, which returns none: option-shaped functions are not supported yet in check v0
+tests/check/unsupported.xo:45:11: error: cannot iterate over a value of type i64
+tests/check/unsupported.xo:49:8: note: in hidden_loop(i64), called here
 tests/check/unsupported.xo:52:5: error: typed match arms ('$', '!', '%') are not supported yet in check v0

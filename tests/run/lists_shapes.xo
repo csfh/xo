@@ -1,0 +1,32 @@
+; Lists in shapes (copying shape shares list ref), shapes in lists,
+; field-index and field-append writes including through receiver `.`.
+% pt {
+  ~ x = 0
+  ~ y = 0
+}
+
+% bag {
+  ~ items
+  ~ label = 'bag'
+}
+
+@ bag {
+  $ push_and_bump = (v) {
+    ~ .items[] = v
+    ~ .items[0] = .items[0] + 10
+    ^ .
+  }
+}
+
+~ b = bag{ items: [1, 2], label: 'a' }
+$ b2 = b
+~ b.items[] = 3
+print(b)
+print(b2.items)
+$ b3 = b.push_and_bump(4)
+print(b3)
+
+$ pts = [pt{ x: 1, y: 2 }, pt{ x: 3, y: 4 }]
+print(pts)
+print(pts[1].x)
+^ pts

@@ -54,7 +54,9 @@
 #include <llvm-c/Core.h>
 
 #include "base/arena.h"
+#include "base/time.h"
 #include "ir/ir.h"
+#include "xo_rt.h"
 
 /* Arena-owned field descriptor for shape result printing (decoupled from check_t). */
 typedef struct llvmgen_shape_field_t {
@@ -91,6 +93,14 @@ typedef struct llvmgen_result_t {
 
     /* Index of `<main>`'s return shape in `shapes`, or UINT32_MAX. */
     uint32_t main_shape_id;
+
+    /* True when `<main>` returns a list (`[T]`). */
+    bool main_is_list;
+
+    /* Arena-owned read-only type/shape metadata for main wrapper printers & RC release. */
+    const type_table_t *types;
+    const shape_info_array_t *shapes_ir;
+    type_id_t *const *shape_field_types;
 
     /* Arena-owned shape print metadata (populated for all shapes, for print() and result printing). */
     llvmgen_shape_t *shapes;
@@ -154,8 +164,41 @@ typedef struct llvmgen_result_t {
  * Returns true on success. On failure writes an arena-allocated error
  * message to `*err` (when non-NULL) and returns false.
  */
+/* Options controlling profiling and benchmarking in llvmgen_jit_run_ex(). */
+typedef struct llvmgen_run_opts_t {
+    bool profile;           /* populate *prof and capture single-run rt_stats */
+    bool bench;             /* run repeated timed iterations */
+    bool mute_program_out;  /* true for `xo bench --json` so stdout is pure JSON */
+    uint64_t bench_iters;   /* 0 = auto-calibrate (~200 ms target) */
+    uint64_t bench_warmup;  /* 0 = auto warmup */
+    xo_profile_t *prof;     /* optional timing output */
+    xo_rt_stats_t *rt_out;  /* optional single-run runtime allocation stats */
+} llvmgen_run_opts_t;
+
+/* Summary statistics populated by llvmgen_jit_run_ex() when opts->bench is true. */
+typedef struct llvmgen_bench_t {
+    uint64_t iters;
+    uint64_t batch;
+    uint64_t warmup;
+    uint64_t min_ns;
+    uint64_t p50_ns;
+    uint64_t mean_ns;
+    uint64_t p95_ns;
+    uint64_t max_ns;
+    uint64_t total_ns;
+    xo_rt_stats_t rt_stats; /* captured from one clean unbatched run */
+} llvmgen_bench_t;
+
 [[nodiscard]] bool llvmgen_jit_run(arena_t *arena, llvmgen_result_t *res, FILE *out,
                                    const char **err);
+
+/*
+ * Extended variant of llvmgen_jit_run() supporting compile/exec timing,
+ * runtime allocation counters, and repeated microbenchmarking.
+ */
+[[nodiscard]] bool llvmgen_jit_run_ex(arena_t *arena, llvmgen_result_t *res, FILE *out,
+                                      const llvmgen_run_opts_t *opts,
+                                      llvmgen_bench_t *bench_out, const char **err);
 
 /*
  * Configures the host target machine (PIC), sets the module triple and data
@@ -170,6 +213,10 @@ typedef struct llvmgen_result_t {
  */
 [[nodiscard]] bool llvmgen_emit_object(arena_t *arena, llvmgen_result_t *res,
                                        const char *obj_path);
+
+/* Extended variant of llvmgen_emit_object() recording opt and codegen times. */
+[[nodiscard]] bool llvmgen_emit_object_ex(arena_t *arena, llvmgen_result_t *res,
+                                          const char *obj_path, xo_profile_t *prof);
 
 /* Disposes `res->mod` and `res->ctx` if still owned, and nulls both fields. */
 void llvmgen_dispose(llvmgen_result_t *res);

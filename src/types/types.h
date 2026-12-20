@@ -81,14 +81,16 @@ typedef enum : uint8_t {
     TYPE_KIND_BOOL,    /* `|` and `_` */
     TYPE_KIND_INT,     /* signed or unsigned integer; see `is_signed`, `bits` */
     TYPE_KIND_FLOAT,   /* f32 or f64; see `bits` */
-    TYPE_KIND_STR,     /* immutable UTF-8 slice `{ ptr, i64 }` */
+    TYPE_KIND_STR,     /* immutable UTF-8 slice `{ ptr, i64, ptr }` */
     TYPE_KIND_FN,      /* a function value; see `fn_node` */
     TYPE_KIND_SHAPE,   /* a named shape value type; see `shape_id` */
+    TYPE_KIND_LIST,    /* heap list reference `[T]`; see `elem_type` */
 } type_kind_t;
 
 /*
  * One interned type, 8 bytes. Fields that do not apply to `kind` are zero
- * (or NODE_NONE for `fn_node`/`shape_id`), which keeps the interning key canonical.
+ * (or NODE_NONE for `fn_node`/`shape_id`/`elem_type`), which keeps the
+ * interning key canonical.
  */
 typedef struct type_t {
     /* Discriminator. */
@@ -100,10 +102,11 @@ typedef struct type_t {
     /* TYPE_KIND_INT and TYPE_KIND_FLOAT: width in bits (8, 16, 32, 64). */
     uint8_t bits;
 
-    /* TYPE_KIND_FN: AST_FUNCTION node id. TYPE_KIND_SHAPE: shape index. */
+    /* TYPE_KIND_FN: fn node. TYPE_KIND_SHAPE: shape id. TYPE_KIND_LIST: elem type id. */
     union {
         node_id_t fn_node;
         uint32_t shape_id;
+        type_id_t elem_type;
     };
 } type_t;
 
@@ -163,6 +166,12 @@ typedef struct type_table_t {
 [[nodiscard]] type_id_t type_shape(type_table_t *table, uint32_t shape_id);
 
 /*
+ * Returns the list type `[elem]`, interning it on first use.
+ * TYPE_NONE when an allocation fails or `elem` is invalid.
+ */
+[[nodiscard]] type_id_t type_list(type_table_t *table, type_id_t elem);
+
+/*
  * Registers `names[0..count-1]` so type_name() can print shape names.
  * The slice array must outlive `table`.
  */
@@ -176,6 +185,12 @@ bool type_is_shape(const type_table_t *table, type_id_t id);
 
 /* The shape index of shape type `id`, or UINT32_MAX when not a shape. */
 uint32_t type_shape_id(const type_table_t *table, type_id_t id);
+
+/* True when `id` is a list type `[T]`. */
+bool type_is_list(const type_table_t *table, type_id_t id);
+
+/* The element type of list type `id`, or TYPE_NONE when not a list. */
+type_id_t type_list_elem(const type_table_t *table, type_id_t id);
 
 /* True for i8..i64 and ui8..ui64. */
 bool type_is_int(type_id_t id);
@@ -321,6 +336,39 @@ typedef enum : uint8_t {
  * decoded into `arena`.
  */
 string_status_t type_decode_string(arena_t *arena, const ast_t *ast, node_id_t id, str_t *out);
+
+/* One scanned piece of an interpolated rich string (`"..."`). */
+typedef struct str_interp_piece_t {
+    /* Decoded literal bytes when !is_hole, or raw expression slice when is_hole. */
+    str_t text;
+    /* Source position of the hole's `{` (or first byte inside). */
+    size_t offset;
+    uint32_t line;
+    uint32_t col;
+    bool is_hole;
+} str_interp_piece_t;
+
+typedef array_t(str_interp_piece_t) str_interp_piece_array_t;
+
+typedef enum : uint8_t {
+    INTERP_OK,
+    INTERP_NOT_STRING,
+    INTERP_UNTERMINATED,
+    INTERP_EMPTY,
+    INTERP_DOUBLE_QUOTE,
+    INTERP_OOM,
+} interp_status_t;
+
+/*
+ * Splits an interpolated rich string AST_STRING node `id` into alternating
+ * decoded literal pieces and raw `{expr}` hole slices. Tracks nested `{}` and
+ * pure `'...'` quotes inside holes; rejects `"` inside a hole, empty holes
+ * `{}`, and unterminated holes. On error writes the offending byte position
+ * to `*err_offset` / `*err_line` / `*err_col` (when non-NULL).
+ */
+interp_status_t type_scan_interp(arena_t *arena, const ast_t *ast, node_id_t id,
+                                 str_interp_piece_array_t *out,
+                                 size_t *err_offset, uint32_t *err_line, uint32_t *err_col);
 
 /*
  * Appends a diagnostic positioned at the first token of node `id`, with a

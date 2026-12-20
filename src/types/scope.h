@@ -323,6 +323,35 @@ enum : uint8_t {
 };
 
 /*
+ * One decoded piece of an interpolated rich string (`"..."`).
+ * Stored in `resolve_t.interp_of[node]` without mutating `ast_t`.
+ */
+typedef struct interp_piece_t {
+    /* Decoded literal bytes when !is_hole; raw hole expression slice when is_hole. */
+    str_t text;
+
+    /* When is_hole: parsed hole AST, its expression node, and resolve side tables. */
+    ast_t hole_ast;
+    node_id_t hole_expr;
+    symbol_id_t *symbol_of;
+    shape_id_t *shape_of;
+    uint32_t *member_of;
+    uint32_t *scope_of;
+    uint8_t *flags;
+
+    /* Source offset/line/col of the hole expression for diagnostic adjustment. */
+    size_t offset;
+    uint32_t line;
+    uint32_t col;
+    bool is_hole;
+} interp_piece_t;
+
+typedef struct interp_info_t {
+    interp_piece_t *pieces;
+    uint32_t npieces;
+} interp_info_t;
+
+/*
  * Result of the resolve pass. Every per-node array has `ast->nodes.len`
  * entries and lives in the arena passed to resolve_file().
  */
@@ -364,6 +393,9 @@ typedef struct resolve_t {
 
     /* Per node. Lexical scope id for AST_BLOCK and file node 0; else UINT32_MAX. */
     uint32_t *scope_of;
+
+    /* Per node. Decoded interpolated string pieces for AST_STRING with holes; else NULL. */
+    interp_info_t **interp_of;
 
     /* Per node. RESOLVE_F_* bits. */
     uint8_t *flags;

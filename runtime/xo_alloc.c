@@ -1,121 +1,10 @@
 /*
- * runtime/xo_rt.c - Standalone C23 runtime support for xo.
+ * runtime/xo_alloc.c - Per-scope bump regions, RC fallback heap, and stats.
  */
 
-#include "xo_rt.h"
+#include "xo_internal.h"
 
-#include <float.h>
-#include <inttypes.h>
 #include <stdlib.h>
-#include <string.h>
-
-void xo_fprint_i64(FILE *out, int64_t val) {
-    fprintf(out, "%" PRId64 "\n", val);
-}
-
-void xo_fprint_ui64(FILE *out, uint64_t val) {
-    fprintf(out, "%" PRIu64 "\n", val);
-}
-
-void xo_fprint_f32(FILE *out, float val) {
-    fprintf(out, "%.*g\n", FLT_DECIMAL_DIG, (double)val);
-}
-
-void xo_fprint_f64(FILE *out, double val) {
-    fprintf(out, "%.*g\n", DBL_DECIMAL_DIG, val);
-}
-
-void xo_fprint_bool(FILE *out, uint8_t val) {
-    fprintf(out, "%s\n", (val & 1u) != 0 ? "|" : "_");
-}
-
-void xo_write_str(const char *s) {
-    if (s != nullptr) {
-        fputs(s, stdout);
-    }
-}
-
-void xo_write_bytes(const char *ptr, int64_t len) {
-    if (ptr != nullptr && len > 0) {
-        fwrite(ptr, 1, (size_t)len, stdout);
-    }
-}
-
-void xo_write_str_quoted(const char *ptr, int64_t len) {
-    fputc('"', stdout);
-    if (ptr != nullptr && len > 0) {
-        for (int64_t i = 0; i < len; i++) {
-            unsigned char c = (unsigned char)ptr[i];
-            if (c == '"' || c == '\\') {
-                fputc('\\', stdout);
-            }
-            fputc((int)c, stdout);
-        }
-    }
-    fputc('"', stdout);
-}
-
-void xo_write_i64(int64_t val) {
-    printf("%" PRId64, val);
-}
-
-void xo_write_ui64(uint64_t val) {
-    printf("%" PRIu64, val);
-}
-
-void xo_write_f32(float val) {
-    printf("%.*g", FLT_DECIMAL_DIG, (double)val);
-}
-
-void xo_write_f64(double val) {
-    printf("%.*g", DBL_DECIMAL_DIG, val);
-}
-
-void xo_write_bool(uint8_t val) {
-    fputs((val & 1u) != 0 ? "|" : "_", stdout);
-}
-
-void xo_write_nl(void) {
-    fputc('\n', stdout);
-}
-
-void xo_print_i64(int64_t val) {
-    xo_fprint_i64(stdout, val);
-}
-
-void xo_print_ui64(uint64_t val) {
-    xo_fprint_ui64(stdout, val);
-}
-
-void xo_print_f32(float val) {
-    xo_fprint_f32(stdout, val);
-}
-
-void xo_print_f64(double val) {
-    xo_fprint_f64(stdout, val);
-}
-
-void xo_print_bool(uint8_t val) {
-    xo_fprint_bool(stdout, val);
-}
-
-void xo_print_bytes(const char *ptr, int64_t len) {
-    xo_write_bytes(ptr, len);
-    xo_write_nl();
-}
-
-bool xo_str_eq(const char *a, int64_t alen, const char *b, int64_t blen) {
-    if (alen != blen) {
-        return false;
-    }
-    if (alen <= 0) {
-        return true;
-    }
-    if (a == nullptr || b == nullptr) {
-        return false;
-    }
-    return memcmp(a, b, (size_t)alen) == 0;
-}
 
 /* First default region chunk size (including chunk header): 4 KiB. */
 static constexpr size_t XO_REGION_INITIAL_CHUNK = 4096;
@@ -126,20 +15,13 @@ struct xo_region_chunk_t {
     xo_region_chunk_t *next;
 };
 
-/* Header stored immediately before every refcounted payload. */
-typedef struct xo_rc_header_t {
-    size_t count;
-    void (*drop_fn)(void *payload);
-    void *raw_alloc;
-} xo_rc_header_t;
-
 [[noreturn]]
-static void xo_rt_fatal(const char *msg) {
+void xo_rt_fatal(const char *msg) {
     fprintf(stderr, "xo runtime: %s\n", msg);
     exit(1);
 }
 
-static size_t xo_normalize_align(uint64_t align) {
+size_t xo_normalize_align(uint64_t align) {
     if (align == 0) {
         return 1;
     }
@@ -149,12 +31,19 @@ static size_t xo_normalize_align(uint64_t align) {
     return (size_t)align;
 }
 
-static uintptr_t xo_align_up(uintptr_t val, size_t align) {
+uintptr_t xo_align_up(uintptr_t val, size_t align) {
     size_t mask = align - 1;
     if (val > UINTPTR_MAX - mask) {
         xo_rt_fatal("allocation address overflow");
     }
     return (val + mask) & ~mask;
+}
+
+size_t xo_mul_size(size_t a, size_t b) {
+    if (a != 0 && b > SIZE_MAX / a) {
+        xo_rt_fatal("allocation size overflow");
+    }
+    return a * b;
 }
 
 static size_t xo_next_chunk_size(size_t current) {
@@ -167,13 +56,28 @@ static size_t xo_next_chunk_size(size_t current) {
     return current * 2;
 }
 
+uint8_t xo_rt_stats_enabled = 0;
+static xo_rt_stats_t xo_rt_stats = {0};
+
+void xo_rt_stats_reset(bool enable) {
+    xo_rt_stats = (xo_rt_stats_t){0};
+    xo_rt_stats_enabled = enable ? 1u : 0u;
+}
+
+xo_rt_stats_t xo_rt_stats_get(void) {
+    return xo_rt_stats;
+}
+
 void xo_region_init(xo_region_t *r) {
     if (r == nullptr) {
         xo_rt_fatal("xo_region_init called with NULL region");
     }
+    if (xo_rt_stats_enabled) {
+        xo_rt_stats.region_inits++;
+    }
     r->head = nullptr;
-    r->cur = nullptr;
-    r->end = nullptr;
+    r->cur = r->inline_buf;
+    r->end = r->inline_buf + sizeof r->inline_buf;
     r->next_size = XO_REGION_INITIAL_CHUNK;
 }
 
@@ -189,6 +93,10 @@ void *xo_region_alloc(xo_region_t *r, uint64_t size, uint64_t align) {
         xo_rt_fatal("region allocation size overflow");
     }
     size_t sz = (size_t)size;
+    if (xo_rt_stats_enabled) {
+        xo_rt_stats.region_allocs++;
+        xo_rt_stats.region_bytes += size;
+    }
 
     /* Fast path: bump inside the active chunk. */
     if (r->cur != nullptr) {
@@ -220,6 +128,9 @@ void *xo_region_alloc(xo_region_t *r, uint64_t size, uint64_t align) {
         if (chunk == nullptr) {
             xo_rt_fatal("out of memory in region allocation");
         }
+        if (xo_rt_stats_enabled) {
+            xo_rt_stats.region_chunks++;
+        }
         /*
          * Insert dedicated chunks behind the active chunk so bumping keeps
          * using any free space remaining in `r->head`.
@@ -239,6 +150,9 @@ void *xo_region_alloc(xo_region_t *r, uint64_t size, uint64_t align) {
     xo_region_chunk_t *chunk = malloc(next_sz);
     if (chunk == nullptr) {
         xo_rt_fatal("out of memory in region allocation");
+    }
+    if (xo_rt_stats_enabled) {
+        xo_rt_stats.region_chunks++;
     }
     chunk->next = r->head;
     r->head = chunk;
@@ -285,6 +199,10 @@ void *xo_rc_alloc(uint64_t size, uint64_t align, void (*drop_fn)(void *payload))
     if (raw == nullptr) {
         xo_rt_fatal("out of memory in refcount allocation");
     }
+    if (xo_rt_stats_enabled) {
+        xo_rt_stats.rc_allocs++;
+        xo_rt_stats.rc_bytes += size;
+    }
     uintptr_t base = (uintptr_t)raw + hdr_size;
     uintptr_t payload = xo_align_up(base, eff_align);
     xo_rc_header_t *hdr = ((xo_rc_header_t *)payload) - 1;
@@ -305,6 +223,9 @@ void xo_rc_retain(void *payload) {
     if (hdr->count == SIZE_MAX) {
         xo_rt_fatal("refcount overflow");
     }
+    if (xo_rt_stats_enabled) {
+        xo_rt_stats.rc_retains++;
+    }
     hdr->count++;
 }
 
@@ -316,8 +237,14 @@ void xo_rc_release(void *payload) {
     if (hdr->count == 0) {
         xo_rt_fatal("xo_rc_release on already-released object");
     }
+    if (xo_rt_stats_enabled) {
+        xo_rt_stats.rc_releases++;
+    }
     hdr->count--;
     if (hdr->count == 0) {
+        if (xo_rt_stats_enabled) {
+            xo_rt_stats.rc_frees++;
+        }
         void (*drop_fn)(void *) = hdr->drop_fn;
         void *raw = hdr->raw_alloc;
         if (drop_fn != nullptr) {
@@ -326,3 +253,4 @@ void xo_rc_release(void *payload) {
         free(raw);
     }
 }
+

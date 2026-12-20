@@ -1,8 +1,11 @@
 /*
  * ir/region.c - Scope-tree derivation, natural loop detection, call-graph
- * parameter escape summaries, points-to fixpoint, and region marker insertion.
+ * parameter escape summaries, points-to fixpoint, region marker insertion,
+ * and explicit RC retain/release insertion.
  */
 
+#include "ir/borrow.h"
+#include "ir/rc.h"
 #include "ir/region.h"
 
 #include <inttypes.h>
@@ -81,7 +84,6 @@ typedef struct tarjan_t {
     uint32_t *scc_id;
     uint32_t *scc_size;
     bool *self_edge;
-    bool oom;
 } tarjan_t;
 
 static void tarjan_visit(tarjan_t *t, uint32_t f) {
@@ -103,9 +105,6 @@ static void tarjan_visit(tarjan_t *t, uint32_t f) {
         }
         if (t->index[g] == UINT32_MAX) {
             tarjan_visit(t, g);
-            if (t->oom) {
-                return;
-            }
             if (t->lowlink[g] < t->lowlink[f]) {
                 t->lowlink[f] = t->lowlink[g];
             }
@@ -130,14 +129,29 @@ static void tarjan_visit(tarjan_t *t, uint32_t f) {
     }
 }
 
+static bool mark_taint_escaping(const ir_fn_t *fn, const uint64_t *vt, size_t nw,
+                                ir_val_t v, bool *escapes) {
+    if (v >= fn->nvalues) {
+        return false;
+    }
+    bool changed = false;
+    for (uint32_t p = 0; p < fn->nparams; p++) {
+        if (bitset_test(&vt[v * nw], p) && !escapes[p]) {
+            escapes[p] = true;
+            changed = true;
+        }
+    }
+    return changed;
+}
+
 /*
  * Computes parameter-escape summaries for every function instance in `mod`.
  *
  * A parameter `p` is proven non-escaping only when values derived from it are
  * never returned, never stored into another object (`IR_STRUCT_INIT`,
- * `IR_FIELD_SET`, `IR_PTR_STORE`), and never passed to a callee parameter that
- * escapes (or to a function in the same recursive call-graph SCC, which starts
- * from "escapes" for soundness).
+ * `IR_FIELD_SET`, `IR_PTR_STORE`, `IR_LIST_NEW`, `IR_LIST_SET`, `IR_LIST_PUSH`),
+ * and never passed to a callee parameter that escapes (or to a function in the
+ * same recursive call-graph SCC, which starts from "escapes" for soundness).
  */
 static bool compute_call_summaries(arena_t *arena, const ir_module_t *mod,
                                    call_summary_t *out) {
@@ -184,7 +198,6 @@ static bool compute_call_summaries(arena_t *arena, const ir_module_t *mod,
         out->in_cycle[f] = tj.scc_size[sid] > 1 || tj.self_edge[f];
     }
 
-    /* Per-function parameter-taint bitsets reused across fixpoint iterations. */
     uint64_t **val_taint = arena_alloc_zeroed(arena, nfns * sizeof *val_taint);
     uint64_t **slot_taint = arena_alloc_zeroed(arena, nfns * sizeof *slot_taint);
     size_t *nwords = arena_alloc_zeroed(arena, nfns * sizeof *nwords);
@@ -251,43 +264,49 @@ static bool compute_call_summaries(arena_t *arena, const ir_module_t *mod,
                                                            &vt[in->field_get.base * nw], nw);
                             }
                             break;
+                        case IR_LIST_GET:
+                            if (in->result < fn->nvalues && in->binop.lhs < fn->nvalues) {
+                                local_changed |= bitset_or(&vt[in->result * nw],
+                                                           &vt[in->binop.lhs * nw], nw);
+                            }
+                            break;
                         case IR_STRUCT_INIT:
                             for (uint32_t k = 0; k < in->struct_init.arg_count; k++) {
                                 ir_val_t av = fn->args.items[in->struct_init.arg_start + k];
-                                if (av >= fn->nvalues) {
-                                    continue;
-                                }
-                                /* Storing a param-derived value into a container escapes it. */
-                                for (uint32_t p = 0; p < fn->nparams; p++) {
-                                    if (bitset_test(&vt[av * nw], p) &&
-                                        !out->param_escapes[f][p]) {
-                                        out->param_escapes[f][p] = true;
-                                        changed = true;
-                                    }
-                                }
+                                changed |= mark_taint_escaping(fn, vt, nw, av,
+                                                               out->param_escapes[f]);
+                            }
+                            break;
+                        case IR_LIST_NEW:
+                            for (uint32_t k = 0; k < in->list_new.arg_count; k++) {
+                                ir_val_t av = fn->args.items[in->list_new.arg_start + k];
+                                changed |= mark_taint_escaping(fn, vt, nw, av,
+                                                               out->param_escapes[f]);
+                            }
+                            break;
+                        case IR_LIST_SET:
+                            changed |= mark_taint_escaping(fn, vt, nw, in->list_set.val,
+                                                           out->param_escapes[f]);
+                            if (ir_type_is_rc_capable(mod, in->aux_type)) {
+                                changed |= mark_taint_escaping(fn, vt, nw, in->list_set.list,
+                                                               out->param_escapes[f]);
+                            }
+                            break;
+                        case IR_LIST_PUSH:
+                            changed |= mark_taint_escaping(fn, vt, nw, in->binop.rhs,
+                                                           out->param_escapes[f]);
+                            if (ir_type_is_rc_capable(mod, in->aux_type)) {
+                                changed |= mark_taint_escaping(fn, vt, nw, in->binop.lhs,
+                                                               out->param_escapes[f]);
                             }
                             break;
                         case IR_FIELD_SET:
-                            if (in->field_set.val < fn->nvalues) {
-                                for (uint32_t p = 0; p < fn->nparams; p++) {
-                                    if (bitset_test(&vt[in->field_set.val * nw], p) &&
-                                        !out->param_escapes[f][p]) {
-                                        out->param_escapes[f][p] = true;
-                                        changed = true;
-                                    }
-                                }
-                            }
+                            changed |= mark_taint_escaping(fn, vt, nw, in->field_set.val,
+                                                           out->param_escapes[f]);
                             break;
                         case IR_PTR_STORE:
-                            if (in->binop.rhs < fn->nvalues) {
-                                for (uint32_t p = 0; p < fn->nparams; p++) {
-                                    if (bitset_test(&vt[in->binop.rhs * nw], p) &&
-                                        !out->param_escapes[f][p]) {
-                                        out->param_escapes[f][p] = true;
-                                        changed = true;
-                                    }
-                                }
-                            }
+                            changed |= mark_taint_escaping(fn, vt, nw, in->binop.rhs,
+                                                           out->param_escapes[f]);
                             break;
                         case IR_CALL: {
                             instance_id_t g = in->call.target;
@@ -297,21 +316,12 @@ static bool compute_call_summaries(arena_t *arena, const ir_module_t *mod,
                             bool same_rec = out->in_cycle[f] && out->scc_id[f] == out->scc_id[g];
                             for (uint32_t k = 0; k < in->call.arg_count; k++) {
                                 ir_val_t av = fn->args.items[in->call.arg_start + k];
-                                if (av >= fn->nvalues) {
-                                    continue;
-                                }
                                 bool callee_esc = same_rec ||
                                                   (k < mod->fns.items[g].nparams &&
                                                    out->param_escapes[g][k]);
-                                if (!callee_esc) {
-                                    continue;
-                                }
-                                for (uint32_t p = 0; p < fn->nparams; p++) {
-                                    if (bitset_test(&vt[av * nw], p) &&
-                                        !out->param_escapes[f][p]) {
-                                        out->param_escapes[f][p] = true;
-                                        changed = true;
-                                    }
+                                if (callee_esc) {
+                                    changed |= mark_taint_escaping(fn, vt, nw, av,
+                                                                   out->param_escapes[f]);
                                 }
                             }
                             break;
@@ -320,15 +330,9 @@ static bool compute_call_summaries(arena_t *arena, const ir_module_t *mod,
                             break;
                         }
                     }
-                    if (blk->term.kind == IR_TERM_RET && blk->term.ret_val != IR_VAL_NONE &&
-                        blk->term.ret_val < fn->nvalues) {
-                        for (uint32_t p = 0; p < fn->nparams; p++) {
-                            if (bitset_test(&vt[blk->term.ret_val * nw], p) &&
-                                !out->param_escapes[f][p]) {
-                                out->param_escapes[f][p] = true;
-                                changed = true;
-                            }
-                        }
+                    if (blk->term.kind == IR_TERM_RET && blk->term.ret_val != IR_VAL_NONE) {
+                        changed |= mark_taint_escaping(fn, vt, nw, blk->term.ret_val,
+                                                       out->param_escapes[f]);
                     }
                 }
             }
@@ -356,12 +360,9 @@ typedef struct fn_ctx_t {
     ir_module_t *mod;
     ir_fn_t *fn;
 
-    /* Dense local mapping for scope_ids used in this function. */
     array_t(uint32_t) scope_ids;
-    array_t(uint32_t) scope_parent; /* local idx -> parent local idx or UINT32_MAX */
-    array_t(uint32_t) scope_depth;  /* local idx -> depth (root 0) */
-
-    /* Natural loops derived from dominators/back edges. */
+    array_t(uint32_t) scope_parent;
+    array_t(uint32_t) scope_depth;
     array_t(loop_info_t) loops;
 } fn_ctx_t;
 
@@ -388,7 +389,6 @@ static uint32_t intern_local_scope(fn_ctx_t *ctx, uint32_t scope_id) {
     return id;
 }
 
-/* Lowest common ancestor of two local scope indices (UINT32_MAX if disjoint). */
 static uint32_t lca_local_scope(const fn_ctx_t *ctx, uint32_t a, uint32_t b) {
     if (a == UINT32_MAX || b == UINT32_MAX) {
         return UINT32_MAX;
@@ -423,7 +423,6 @@ static bool derive_scope_tree_and_loops(fn_ctx_t *ctx, uint32_t *alloc_create_ls
         return true;
     }
 
-    /* 1. BFS from block 0 to derive scope parents, depths, and alloc creating scopes. */
     scope_entry_t *entry = arena_alloc_zeroed(ctx->arena, nb * sizeof *entry);
     ir_block_id_t *queue = arena_alloc(ctx->arena, nb * sizeof *queue);
     bool *reach = arena_alloc_zeroed(ctx->arena, nb * sizeof *reach);
@@ -467,7 +466,7 @@ static bool derive_scope_tree_and_loops(fn_ctx_t *ctx, uint32_t *alloc_create_ls
                 if (stk.len > 0) {
                     stk.len--;
                 }
-            } else if (in->op == IR_ALLOC) {
+            } else if (ir_inst_allocates(in)) {
                 uint32_t ai = inst_alloc_idx[idx];
                 alloc_create_ls[ai] = stk.len > 0 ? stk.items[stk.len - 1] : UINT32_MAX;
             }
@@ -502,7 +501,6 @@ static bool derive_scope_tree_and_loops(fn_ctx_t *ctx, uint32_t *alloc_create_ls
         }
     }
 
-    /* 2. Build predecessor lists and compute dominators over reachable blocks. */
     typedef array_t(ir_block_id_t) pred_list_t;
     pred_list_t *preds = arena_alloc_zeroed(ctx->arena, nb * sizeof *preds);
     if (preds == nullptr) {
@@ -566,7 +564,6 @@ static bool derive_scope_tree_and_loops(fn_ctx_t *ctx, uint32_t *alloc_create_ls
         }
     }
 
-    /* 3. Extract natural loops for back edges u -> h where h dominates u. */
     size_t nls = ctx->scope_ids.len;
     size_t scope_words = bitset_words(nls);
     for (uint32_t u = 0; u < nb; u++) {
@@ -612,11 +609,6 @@ static bool derive_scope_tree_and_loops(fn_ctx_t *ctx, uint32_t *alloc_create_ls
                     }
                 }
             }
-            /*
-             * Any scope entered inside a loop body block that is NOT active on
-             * entry to the loop header is destroyed at the end of every
-             * iteration, so it is a loop-body scope of this loop.
-             */
             for (uint32_t b = 0; b < nb; b++) {
                 if (!bitset_test(body_blocks, b)) {
                     continue;
@@ -684,12 +676,6 @@ static bool promote_alloc_to_scope(const fn_ctx_t *ctx, uint32_t a, uint32_t tar
     return false;
 }
 
-/*
- * Promotes allocation `a` so it outlives a slot in `slot_ls`, enforcing the
- * loop rule: if `a` was created inside a loop body and `slot_ls` lives outside
- * that loop, `a` must not remain in any scope exited at the end of each
- * iteration.
- */
 static bool promote_alloc_for_slot(const fn_ctx_t *ctx, uint32_t a, const uint32_t *create_ls,
                                    uint32_t slot_ls, ir_alloc_kind_t *place_kind,
                                    uint32_t *place_ls) {
@@ -721,7 +707,6 @@ static bool promote_alloc_for_slot(const fn_ctx_t *ctx, uint32_t a, const uint32
 
 static bool infer_fn(arena_t *arena, ir_module_t *mod, ir_fn_t *fn,
                      const call_summary_t *summaries) {
-    /* Count IR_ALLOC sites first; skip marker insertion when there are none. */
     uint32_t ninst = (uint32_t)fn->insts.len;
     uint32_t *inst_alloc_idx = ninst > 0 ? arena_alloc(arena, ninst * sizeof *inst_alloc_idx)
                                          : nullptr;
@@ -730,7 +715,7 @@ static bool infer_fn(arena_t *arena, ir_module_t *mod, ir_fn_t *fn,
     }
     uint32_t nalloc = 0;
     for (uint32_t i = 0; i < ninst; i++) {
-        if (fn->insts.items[i].op == IR_ALLOC) {
+        if (ir_inst_allocates(&fn->insts.items[i])) {
             inst_alloc_idx[i] = nalloc++;
         } else {
             inst_alloc_idx[i] = UINT32_MAX;
@@ -770,7 +755,6 @@ static bool infer_fn(arena_t *arena, ir_module_t *mod, ir_fn_t *fn,
         }
     }
 
-    /* Map each slot's owning scope_id to its local scope index. */
     size_t ns = fn->slots.len;
     uint32_t *slot_ls = ns > 0 ? arena_alloc(arena, ns * sizeof *slot_ls) : nullptr;
     if (ns > 0 && slot_ls == nullptr) {
@@ -795,32 +779,54 @@ static bool infer_fn(arena_t *arena, ir_module_t *mod, ir_fn_t *fn,
         return false;
     }
 
-    /* Seed each IR_ALLOC result value with its own allocation bit. */
+    /* Seed every allocating instruction's result with its own allocation bit. */
     for (uint32_t a = 0; a < nalloc; a++) {
         const ir_inst_t *in = &fn->insts.items[alloc_inst[a]];
         if (in->result < fn->nvalues) {
             bitset_set(&pts_val[in->result * nw], a);
         }
     }
+    /* Parameters of RC-capable types may carry external RC-owned values. */
+    for (uint32_t p = 0; p < fn->nparams; p++) {
+        ir_slot_id_t ps = fn->params[p];
+        if (ps < ns && ir_type_is_rc_capable(mod, fn->slots.items[ps].type)) {
+            is_rc_slot[ps] = true;
+        }
+    }
 
-    /* Monotone fixpoint over points-to sets and placement promotions. */
     bool changed = true;
     while (changed) {
         changed = false;
         for (size_t b = 0; b < fn->blocks.len; b++) {
             const ir_block_t *blk = &fn->blocks.items[b];
             for (uint32_t i = 0; i < blk->inst_count; i++) {
-                const ir_inst_t *in = &fn->insts.items[blk->first_inst + i];
-                switch (in->op) {
-                case IR_ALLOC: {
-                    uint32_t a = inst_alloc_idx[blk->first_inst + i];
+                uint32_t idx = blk->first_inst + i;
+                const ir_inst_t *in = &fn->insts.items[idx];
+                if (ir_inst_allocates(in)) {
+                    uint32_t a = inst_alloc_idx[idx];
                     if (in->result < fn->nvalues && place_kind[a] == IR_ALLOC_RC &&
                         !is_rc_val[in->result]) {
                         is_rc_val[in->result] = true;
                         changed = true;
                     }
-                    break;
+                    if (in->op == IR_LIST_NEW) {
+                        for (uint32_t k = 0; k < in->list_new.arg_count; k++) {
+                            ir_val_t av = fn->args.items[in->list_new.arg_start + k];
+                            if (av >= fn->nvalues) {
+                                continue;
+                            }
+                            changed |= bitset_or(&stored_pts[a * nw], &pts_val[av * nw], nw);
+                            /*
+                             * Region lists never run a drop_fn on destroy, so any
+                             * list that may hold an RC-owned element is promoted to RC.
+                             */
+                            if (is_rc_val[av]) {
+                                changed |= promote_alloc_to_rc(a, place_kind, place_ls);
+                            }
+                        }
+                    }
                 }
+                switch (in->op) {
                 case IR_LOAD_SLOT:
                     if (in->result < fn->nvalues && in->slot_op.slot < ns) {
                         changed |= bitset_or(&pts_val[in->result * nw],
@@ -867,12 +873,8 @@ static bool infer_fn(arena_t *arena, ir_module_t *mod, ir_fn_t *fn,
                                 changed = true;
                             }
                         }
-                        /* Keep every allocation stored in the same struct alive together. */
                         for (uint32_t a = 0; a < nalloc; a++) {
-                            if (!bitset_test(dst, a)) {
-                                continue;
-                            }
-                            if (is_rc_val[in->result]) {
+                            if (bitset_test(dst, a) && is_rc_val[in->result]) {
                                 changed |= promote_alloc_to_rc(a, place_kind, place_ls);
                             }
                         }
@@ -897,10 +899,6 @@ static bool infer_fn(arena_t *arena, ir_module_t *mod, ir_fn_t *fn,
                             is_rc_slot[s] = true;
                             changed = true;
                         }
-                        /*
-                         * Compute the container slot's current joined placement
-                         * so stored values live at least as long as the container.
-                         */
                         bool container_rc = is_rc_slot[s];
                         uint32_t container_ls = slot_ls[s];
                         for (uint32_t c = 0; c < nalloc; c++) {
@@ -928,6 +926,59 @@ static bool infer_fn(arena_t *arena, ir_module_t *mod, ir_fn_t *fn,
                         }
                     }
                     break;
+                case IR_LIST_GET:
+                    if (in->result < fn->nvalues && in->binop.lhs < fn->nvalues) {
+                        uint32_t lv = in->binop.lhs;
+                        for (uint32_t c = 0; c < nalloc; c++) {
+                            if (bitset_test(&pts_val[lv * nw], c)) {
+                                changed |= bitset_or(&pts_val[in->result * nw],
+                                                     &stored_pts[c * nw], nw);
+                            }
+                        }
+                        if (is_rc_val[lv] && ir_type_is_rc_capable(mod, in->type) &&
+                            !is_rc_val[in->result]) {
+                            is_rc_val[in->result] = true;
+                            changed = true;
+                        }
+                    }
+                    break;
+                case IR_LIST_SET:
+                case IR_LIST_PUSH: {
+                    ir_val_t lv = in->op == IR_LIST_SET ? in->list_set.list : in->binop.lhs;
+                    ir_val_t vv = in->op == IR_LIST_SET ? in->list_set.val : in->binop.rhs;
+                    if (lv < fn->nvalues && vv < fn->nvalues) {
+                        /* Storing a local allocation into an external container
+                         * (parameter or call result) escapes the callee's frame. */
+                        if (is_rc_val[lv]) {
+                            for (uint32_t a = 0; a < nalloc; a++) {
+                                if (bitset_test(&pts_val[vv * nw], a)) {
+                                    changed |= promote_alloc_to_rc(a, place_kind, place_ls);
+                                }
+                            }
+                        }
+                        for (uint32_t c = 0; c < nalloc; c++) {
+                            if (!bitset_test(&pts_val[lv * nw], c)) {
+                                continue;
+                            }
+                            changed |= bitset_or(&stored_pts[c * nw], &pts_val[vv * nw], nw);
+                            if (is_rc_val[vv]) {
+                                changed |= promote_alloc_to_rc(c, place_kind, place_ls);
+                            }
+                            for (uint32_t a = 0; a < nalloc; a++) {
+                                if (!bitset_test(&pts_val[vv * nw], a)) {
+                                    continue;
+                                }
+                                if (is_rc_val[lv] || place_kind[c] == IR_ALLOC_RC) {
+                                    changed |= promote_alloc_to_rc(a, place_kind, place_ls);
+                                } else {
+                                    changed |= promote_alloc_to_scope(&ctx, a, place_ls[c],
+                                                                      place_kind, place_ls);
+                                }
+                            }
+                        }
+                    }
+                    break;
+                }
                 case IR_PTR_STORE:
                     if (in->binop.lhs < fn->nvalues && in->binop.rhs < fn->nvalues) {
                         uint32_t pv = in->binop.lhs;
@@ -955,11 +1006,10 @@ static bool infer_fn(arena_t *arena, ir_module_t *mod, ir_fn_t *fn,
                     if (in->result < fn->nvalues && in->unop.operand < fn->nvalues) {
                         uint32_t pv = in->unop.operand;
                         for (uint32_t c = 0; c < nalloc; c++) {
-                            if (!bitset_test(&pts_val[pv * nw], c)) {
-                                continue;
+                            if (bitset_test(&pts_val[pv * nw], c)) {
+                                changed |= bitset_or(&pts_val[in->result * nw],
+                                                     &stored_pts[c * nw], nw);
                             }
-                            changed |= bitset_or(&pts_val[in->result * nw],
-                                                 &stored_pts[c * nw], nw);
                         }
                     }
                     break;
@@ -983,7 +1033,7 @@ static bool infer_fn(arena_t *arena, ir_module_t *mod, ir_fn_t *fn,
                             }
                         }
                     }
-                    if (in->result < fn->nvalues && ir_type_needs_heap(mod, in->type) &&
+                    if (in->result < fn->nvalues && ir_type_is_rc_capable(mod, in->type) &&
                         !is_rc_val[in->result]) {
                         is_rc_val[in->result] = true;
                         changed = true;
@@ -1005,7 +1055,7 @@ static bool infer_fn(arena_t *arena, ir_module_t *mod, ir_fn_t *fn,
             }
         }
 
-        /* Propagate container promotions into allocations stored via IR_PTR_STORE. */
+        /* Propagate container promotions into allocations stored inside containers. */
         for (uint32_t c = 0; c < nalloc; c++) {
             for (uint32_t a = 0; a < nalloc; a++) {
                 if (!bitset_test(&stored_pts[c * nw], a)) {
@@ -1021,7 +1071,6 @@ static bool infer_fn(arena_t *arena, ir_module_t *mod, ir_fn_t *fn,
         }
     }
 
-    /* Record final placements on IR_ALLOC instructions and collect needed regions. */
     size_t nls = ctx.scope_ids.len;
     bool *needs_region = nls > 0 ? arena_alloc_zeroed(arena, nls * sizeof *needs_region) : nullptr;
     if (nls > 0 && needs_region == nullptr) {
@@ -1030,22 +1079,19 @@ static bool infer_fn(arena_t *arena, ir_module_t *mod, ir_fn_t *fn,
     bool any_region = false;
     for (uint32_t a = 0; a < nalloc; a++) {
         ir_inst_t *in = &fn->insts.items[alloc_inst[a]];
-        in->alloc.kind = place_kind[a];
         if (place_kind[a] == IR_ALLOC_REGION && place_ls[a] < nls) {
-            in->alloc.scope_id = ctx.scope_ids.items[place_ls[a]];
+            ir_inst_set_alloc(in, IR_ALLOC_REGION, ctx.scope_ids.items[place_ls[a]]);
             needs_region[place_ls[a]] = true;
             any_region = true;
         } else {
-            in->alloc.kind = IR_ALLOC_RC;
-            in->alloc.scope_id = UINT32_MAX;
+            ir_inst_set_alloc(in, IR_ALLOC_RC, UINT32_MAX);
         }
     }
 
-    /* Join final placement of every allocation reachable from each slot. */
     for (size_t s = 0; s < ns; s++) {
         ir_slot_t *sl = &fn->slots.items[s];
-        bool any = is_rc_slot[s];
-        bool rc = is_rc_slot[s];
+        bool any = false;
+        bool rc = false;
         uint32_t joined_ls = UINT32_MAX;
         for (uint32_t a = 0; a < nalloc; a++) {
             if (!bitset_test(&pts_slot[s * nw], a)) {
@@ -1075,7 +1121,6 @@ static bool infer_fn(arena_t *arena, ir_module_t *mod, ir_fn_t *fn,
         return true;
     }
 
-    /* Insert IR_REGION_ENTER after IR_SCOPE_ENTER and IR_REGION_EXIT before IR_SCOPE_EXIT. */
     ir_inst_array_t rebuilt = {0};
     if (!array_reserve(arena, &rebuilt, fn->insts.len + 2 * nls)) {
         return false;
@@ -1148,6 +1193,14 @@ bool ir_infer_regions(ir_module_t *mod) {
             mod->oom = true;
             return false;
         }
+    }
+    bool **param_borrowed = nullptr;
+    if (!ir_compute_borrowed_params(mod->arena, mod, &param_borrowed)) {
+        mod->oom = true;
+        return false;
+    }
+    if (!ir_insert_rc(mod->arena, mod, (const bool *const *)param_borrowed)) {
+        return false;
     }
     return true;
 }

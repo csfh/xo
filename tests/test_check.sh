@@ -161,8 +161,10 @@ for shape in call range arm; do
     "$BIN" check "$tmp_src" >/dev/null 2>"$tmp_err"
     rc=$?
     want=1
+    pat='not supported yet'
+    [ "$shape" = range ] && pat='only supported as a for-in iterable'
     [ "$shape" = arm ] && want=2
-    if [ "$rc" -eq 1 ] && [ "$(grep -c 'not supported yet' "$tmp_err")" -eq "$want" ] &&
+    if [ "$rc" -eq 1 ] && [ "$(grep -c "$pat" "$tmp_err")" -eq "$want" ] &&
         [ "$(grep -c ': error: ' "$tmp_err")" -eq "$want" ]; then
         pass "check_deep_unsupported $shape"
     else

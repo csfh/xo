@@ -1,0 +1,69 @@
+str 0 "step="
+str 1 "hi "
+fn 0 <main>() -> i64
+  slot 0 scope 0 fn#4 $ greet
+  slot 1 scope 0 i64 ~ acc
+  slot 2 scope 2 i64 $ i
+  slot 3 scope 2 str $ msg region 2
+  slot 4 scope 0 str $ out
+  slot 5 scope 0 i64 ~
+  slot 6 scope 0 i64 ~
+  block 0 (entry):
+    scope.enter 0
+    %0 = const.int i64 0
+    store slot 1, %0
+    %1 = const.int i64 0
+    %2 = const.int i64 2
+    store slot 5, %1
+    store slot 6, %2
+    %3 = load i64 slot 5
+    %4 = load i64 slot 6
+    %5 = binop <= i64 %3, %4
+    cond_br %5, block 1, block 4
+  block 1 (for.body):
+    scope.enter 2
+    region.enter 2
+    %6 = load i64 slot 5
+    store slot 2, %6
+    %7 = load i64 slot 2
+    %8 = str.build(str 0, i64 %7) region 2
+    store slot 3, %8
+    %9 = load str slot 3
+    print str %9
+    %10 = load i64 slot 1
+    %11 = load i64 slot 2
+    %12 = binop + i64 %10, %11
+    store slot 1, %12
+    region.exit 2
+    scope.exit 2
+    br block 2
+  block 2 (for.latch):
+    %13 = load i64 slot 5
+    %14 = load i64 slot 6
+    %15 = binop < i64 %13, %14
+    cond_br %15, block 3, block 4
+  block 3 (for.inc):
+    %16 = load i64 slot 5
+    %17 = const.int i64 1
+    %18 = binop + i64 %16, %17
+    store slot 5, %18
+    br block 1
+  block 4 (for.end):
+    %19 = const.int i64 42
+    %20 = call fn 1(%19)
+    release.slot str slot 4
+    store slot 4, %20
+    %21 = load str slot 4
+    print str %21
+    %22 = load i64 slot 1
+    release.slot str slot 4
+    scope.exit 0
+    ret %22
+fn 1 greet(i64) -> str
+  slot 0 scope 1 i64 param n
+  block 0 (entry):
+    scope.enter 1
+    %0 = load i64 slot 0
+    %1 = str.build(str 1, i64 %0) rc
+    scope.exit 1
+    ret %1

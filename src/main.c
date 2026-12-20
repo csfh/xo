@@ -1,9 +1,10 @@
 /*
  * main.c - Command-line driver for the `xo` executable.
  *
- *   xo run <file>              compile and run a program via ORC LLJIT
- *   xo emit-ir <file>          compile a program and print its verified LLVM IR
- *   xo build <file> [-o <out>] compile a program to a native executable
+ *   xo run [-p|--profile] [--json] <file>
+ *   xo bench [-n <N>|--iters <N>] [--warmup <W>] [--json] <file>
+ *   xo emit-ir <file>
+ *   xo build [-o <out>] [-p|--profile] [--json] <file>
  *   xo ir <file>               lower, verify, and dump typed xo IR
  *   xo lex <file>              print the tokens of a source file
  *   xo parse <file>            print the syntax tree of a source file
@@ -23,13 +24,16 @@
 
 #include "base/arena.h"
 #include "base/str.h"
+#include "base/time.h"
 #include "ir/ir.h"
 #include "ir/lower.h"
 #include "ir/region.h"
 #include "llvmgen/llvmgen.h"
+#include "report.h"
 #include "syntax/lexer.h"
 #include "syntax/parser.h"
 #include "types/check.h"
+#include "xo_rt.h"
 
 #ifndef XO_VERSION
 #define XO_VERSION "0.1.0"
@@ -40,17 +44,40 @@ static void print_usage(FILE *out) {
     fputs("usage: xo <command> [args]\n"
           "\n"
           "commands:\n"
-          "  run <file>              compile and run a program\n"
-          "  emit-ir <file>          print verified LLVM IR for a program\n"
-          "  build <file> [-o <out>] compile a program to a native executable\n"
-          "  ir <file>               print verified typed xo IR for a program\n"
-          "  lex <file>              print tokens for a source file\n"
-          "  parse <file>            print the syntax tree of a source file\n"
-          "  check <file>            infer types and print each function instance\n"
-          "  version                 print the xo and LLVM versions\n"
-          "  help                    show this help message\n",
+          "  run [-p|--profile] [--json] <file>                        compile and run a program\n"
+          "  bench [-n <N>|--iters <N>] [--warmup <W>] [--json] <file> benchmark a program\n"
+          "  emit-ir <file>                                            print verified LLVM IR for a program\n"
+          "  build [-o <out>] [-p|--profile] [--json] <file>           compile a program to a native executable\n"
+          "  ir <file>                                                 print verified typed xo IR for a program\n"
+          "  lex <file>                                                print tokens for a source file\n"
+          "  parse <file>                                              print the syntax tree of a source file\n"
+          "  check <file>                                              infer types and print each function instance\n"
+          "  version                                                   print the xo and LLVM versions\n"
+          "  help                                                      show this help message\n",
           out);
 }
+
+/* Parses a positive (or zero when `allow_zero`) decimal count argument. */
+static bool parse_u64_arg(const char *s, bool allow_zero, uint64_t *out) {
+    if (s == nullptr || s[0] == '\0' || s[0] == '-' || s[0] == '+') {
+        return false;
+    }
+    char *end = nullptr;
+    errno = 0;
+    unsigned long long v = strtoull(s, &end, 10);
+    if (errno != 0 || end == nullptr || *end != '\0') {
+        return false;
+    }
+    if (!allow_zero && v == 0) {
+        return false;
+    }
+    if (v > 100000000ULL) {
+        return false;
+    }
+    *out = (uint64_t)v;
+    return true;
+}
+
 
 /*
  * Derives the default AOT output path in the current directory from the stem
@@ -520,10 +547,15 @@ static int cmd_check(int argc, char **argv) {
  * diagnostics, or IR verification failure prints to stderr and returns 1.
  */
 static int compile_to_ir(arena_t *arena, const char *command, const char *path,
-                         ir_module_t *out_ir) {
+                         ir_module_t *out_ir, xo_profile_t *prof) {
+    uint64_t t0 = prof != nullptr ? xo_now_ns() : 0;
     str_t src = {0};
     if (read_source(arena, command, path, &src) != 0) {
         return 1;
+    }
+    if (prof != nullptr) {
+        prof->read_ns = xo_now_ns() - t0;
+        t0 = xo_now_ns();
     }
 
     diag_array_t diags = {};
@@ -533,12 +565,20 @@ static int compile_to_ir(arena_t *arena, const char *command, const char *path,
         print_diags(arena, path, &diags, nullptr);
         return 1;
     }
+    if (prof != nullptr) {
+        prof->lex_ns = xo_now_ns() - t0;
+        t0 = xo_now_ns();
+    }
 
     ast_t ast = parse_tokens(arena, src, &tokens, &diags);
     if (ast.oom) {
         fprintf(stderr, "xo %s: out of memory\n", command);
         print_diags(arena, path, &diags, nullptr);
         return 1;
+    }
+    if (prof != nullptr) {
+        prof->parse_ns = xo_now_ns() - t0;
+        t0 = xo_now_ns();
     }
 
     check_t check = check_file(arena, &ast, &diags);
@@ -554,6 +594,10 @@ static int compile_to_ir(arena_t *arena, const char *command, const char *path,
     if (diags.len > 0 || check.has_errors) {
         return 1;
     }
+    if (prof != nullptr) {
+        prof->check_ns = xo_now_ns() - t0;
+        t0 = xo_now_ns();
+    }
 
     *out_ir = ir_lower(arena, &check);
     if (!out_ir->ok) {
@@ -565,6 +609,10 @@ static int compile_to_ir(arena_t *arena, const char *command, const char *path,
         }
         return 1;
     }
+    if (prof != nullptr) {
+        prof->ir_lower_ns = xo_now_ns() - t0;
+        t0 = xo_now_ns();
+    }
 
     if (!ir_infer_regions(out_ir)) {
         if (out_ir->oom) {
@@ -574,6 +622,10 @@ static int compile_to_ir(arena_t *arena, const char *command, const char *path,
                     out_ir->error != nullptr ? out_ir->error : "region inference error");
         }
         return 1;
+    }
+    if (prof != nullptr) {
+        prof->ir_region_ns = xo_now_ns() - t0;
+        t0 = xo_now_ns();
     }
 
     diag_array_t ir_diags = {};
@@ -586,6 +638,9 @@ static int compile_to_ir(arena_t *arena, const char *command, const char *path,
         }
         return 1;
     }
+    if (prof != nullptr) {
+        prof->ir_verify_ns = xo_now_ns() - t0;
+    }
     return 0;
 }
 
@@ -597,12 +652,13 @@ static int compile_to_ir(arena_t *arena, const char *command, const char *path,
  * returns 1.
  */
 static int compile_to_llvm(arena_t *arena, const char *command, const char *path,
-                           llvmgen_result_t *out_gen) {
+                           llvmgen_result_t *out_gen, xo_profile_t *prof) {
     ir_module_t ir = {0};
-    if (compile_to_ir(arena, command, path, &ir) != 0) {
+    if (compile_to_ir(arena, command, path, &ir, prof) != 0) {
         return 1;
     }
 
+    uint64_t t0 = prof != nullptr ? xo_now_ns() : 0;
     *out_gen = llvmgen_emit(arena, &ir, path);
     if (!out_gen->ok) {
         if (out_gen->oom) {
@@ -612,6 +668,9 @@ static int compile_to_llvm(arena_t *arena, const char *command, const char *path
                     out_gen->error != nullptr ? out_gen->error : "LLVM error");
         }
         return 1;
+    }
+    if (prof != nullptr) {
+        prof->llvm_emit_ns = xo_now_ns() - t0;
     }
     return 0;
 }
@@ -635,7 +694,7 @@ static int cmd_ir(int argc, char **argv) {
     }
 
     ir_module_t ir = {0};
-    if (compile_to_ir(arena, "ir", argv[0], &ir) != 0) {
+    if (compile_to_ir(arena, "ir", argv[0], &ir, nullptr) != 0) {
         arena_destroy(arena);
         return 1;
     }
@@ -651,16 +710,51 @@ static int cmd_ir(int argc, char **argv) {
 }
 
 /*
- * Shared driver for `xo run <file>` and `xo emit-ir <file>`.
+ * Shared driver for `xo run [-p|--profile] [--json] <file>` and
+ * `xo emit-ir <file>`.
  *
  * Exit codes: 0 on success, 1 on read error, OOM, diagnostics, or LLVM error,
  * and 2 on wrong arguments.
  */
 static int cmd_llvm(const char *command, bool run, int argc, char **argv) {
-    if (argc != 1) {
-        fprintf(stderr, "xo %s: expected exactly one <file>\n\n", command);
-        print_usage(stderr);
-        return 2;
+    const char *src_path = nullptr;
+    bool profile = false;
+    bool json = false;
+    if (run) {
+        for (int i = 0; i < argc; i++) {
+            if (strcmp(argv[i], "-p") == 0 || strcmp(argv[i], "--profile") == 0) {
+                profile = true;
+            } else if (strcmp(argv[i], "--json") == 0) {
+                json = true;
+            } else if (argv[i][0] == '-' && argv[i][1] != '\0') {
+                fprintf(stderr, "xo run: unknown option '%s'\n\n", argv[i]);
+                print_usage(stderr);
+                return 2;
+            } else if (src_path == nullptr) {
+                src_path = argv[i];
+            } else {
+                fprintf(stderr, "xo run: expected exactly one <file>\n\n");
+                print_usage(stderr);
+                return 2;
+            }
+        }
+        if (src_path == nullptr) {
+            fprintf(stderr, "xo run: expected exactly one <file>\n\n");
+            print_usage(stderr);
+            return 2;
+        }
+        if (json && !profile) {
+            fprintf(stderr, "xo run: '--json' requires '-p' or '--profile'\n\n");
+            print_usage(stderr);
+            return 2;
+        }
+    } else {
+        if (argc != 1) {
+            fprintf(stderr, "xo %s: expected exactly one <file>\n\n", command);
+            print_usage(stderr);
+            return 2;
+        }
+        src_path = argv[0];
     }
 
     arena_t *arena = arena_create(64 * 1024);
@@ -669,18 +763,27 @@ static int cmd_llvm(const char *command, bool run, int argc, char **argv) {
         return 1;
     }
 
+    xo_profile_t prof = {0};
     llvmgen_result_t gen = {0};
-    if (compile_to_llvm(arena, command, argv[0], &gen) != 0) {
+    if (compile_to_llvm(arena, command, src_path, &gen, profile ? &prof : nullptr) != 0) {
         arena_destroy(arena);
         return 1;
     }
 
     int status = 0;
     if (run) {
+        xo_rt_stats_t rt_stats = {0};
+        llvmgen_run_opts_t opts = {
+            .profile = profile,
+            .prof = profile ? &prof : nullptr,
+            .rt_out = profile ? &rt_stats : nullptr,
+        };
         const char *err = nullptr;
-        if (!llvmgen_jit_run(arena, &gen, stdout, &err)) {
+        if (!llvmgen_jit_run_ex(arena, &gen, stdout, profile ? &opts : nullptr, nullptr, &err)) {
             fprintf(stderr, "xo %s: %s\n", command, err != nullptr ? err : "LLVM JIT error");
             status = 1;
+        } else if (profile) {
+            print_profile_report(stderr, src_path, &prof, &rt_stats, false, json);
         }
     } else {
         if (!llvmgen_print_ir(&gen, stdout)) {
@@ -695,9 +798,108 @@ static int cmd_llvm(const char *command, bool run, int argc, char **argv) {
 }
 
 /*
+ * Benchmarks one source file via ORC LLJIT:
+ *
+ *   xo bench [-n <N>|--iters <N>] [--warmup <W>] [--json] <file>
+ *
+ * Exit codes: 0 clean, 1 on read/OOM/check/LLVM error, 2 on bad args.
+ */
+static int cmd_bench(int argc, char **argv) {
+    const char *src_path = nullptr;
+    uint64_t iters = 0;
+    uint64_t warmup = 0;
+    bool json = false;
+
+    for (int i = 0; i < argc; i++) {
+        const char *arg = argv[i];
+        if (strcmp(arg, "--json") == 0) {
+            json = true;
+        } else if (strcmp(arg, "-n") == 0 || strcmp(arg, "--iters") == 0) {
+            if (i + 1 >= argc || !parse_u64_arg(argv[++i], false, &iters)) {
+                fprintf(stderr, "xo bench: '%s' requires a positive integer count\n\n", arg);
+                print_usage(stderr);
+                return 2;
+            }
+        } else if (strncmp(arg, "--iters=", 8) == 0) {
+            if (!parse_u64_arg(arg + 8, false, &iters)) {
+                fprintf(stderr, "xo bench: invalid iteration count '%s'\n\n", arg + 8);
+                print_usage(stderr);
+                return 2;
+            }
+        } else if (arg[0] == '-' && arg[1] == 'n' && arg[2] != '\0') {
+            if (!parse_u64_arg(arg + 2, false, &iters)) {
+                fprintf(stderr, "xo bench: invalid iteration count '%s'\n\n", arg + 2);
+                print_usage(stderr);
+                return 2;
+            }
+        } else if (strcmp(arg, "--warmup") == 0) {
+            if (i + 1 >= argc || !parse_u64_arg(argv[++i], true, &warmup)) {
+                fprintf(stderr, "xo bench: '--warmup' requires a non-negative integer count\n\n");
+                print_usage(stderr);
+                return 2;
+            }
+        } else if (strncmp(arg, "--warmup=", 9) == 0) {
+            if (!parse_u64_arg(arg + 9, true, &warmup)) {
+                fprintf(stderr, "xo bench: invalid warmup count '%s'\n\n", arg + 9);
+                print_usage(stderr);
+                return 2;
+            }
+        } else if (arg[0] == '-' && arg[1] != '\0') {
+            fprintf(stderr, "xo bench: unknown option '%s'\n\n", arg);
+            print_usage(stderr);
+            return 2;
+        } else if (src_path == nullptr) {
+            src_path = arg;
+        } else {
+            fprintf(stderr, "xo bench: expected exactly one <file>\n\n");
+            print_usage(stderr);
+            return 2;
+        }
+    }
+    if (src_path == nullptr) {
+        fprintf(stderr, "xo bench: expected exactly one <file>\n\n");
+        print_usage(stderr);
+        return 2;
+    }
+
+    arena_t *arena = arena_create(64 * 1024);
+    if (arena == NULL) {
+        fprintf(stderr, "xo bench: out of memory\n");
+        return 1;
+    }
+
+    xo_profile_t prof = {0};
+    llvmgen_result_t gen = {0};
+    if (compile_to_llvm(arena, "bench", src_path, &gen, &prof) != 0) {
+        arena_destroy(arena);
+        return 1;
+    }
+
+    llvmgen_run_opts_t opts = {
+        .bench = true,
+        .mute_program_out = json,
+        .bench_iters = iters,
+        .bench_warmup = warmup,
+        .prof = &prof,
+    };
+    llvmgen_bench_t bench = {0};
+    const char *err = nullptr;
+    int status = 0;
+    if (!llvmgen_jit_run_ex(arena, &gen, stdout, &opts, &bench, &err)) {
+        fprintf(stderr, "xo bench: %s\n", err != nullptr ? err : "LLVM JIT error");
+        status = 1;
+    } else {
+        print_bench_report(json ? stdout : stderr, src_path, &bench, &prof, json);
+    }
+
+    arena_destroy(arena);
+    return status;
+}
+
+/*
  * Compiles one source file to a native executable linked against `xo_rt.o`.
  *
- *   xo build <file> [-o <out>]
+ *   xo build [-o <out>] [-p|--profile] [--json] <file>
  *
  * Default output path is the stem of `<file>` in the current directory.
  * Exit codes: 0 clean, 1 on read/OOM/check/LLVM/link error, 2 on bad args.
@@ -705,6 +907,8 @@ static int cmd_llvm(const char *command, bool run, int argc, char **argv) {
 static int cmd_build(int argc, char **argv) {
     const char *src_path = nullptr;
     const char *out_path = nullptr;
+    bool profile = false;
+    bool json = false;
     for (int i = 0; i < argc; i++) {
         if (strcmp(argv[i], "-o") == 0) {
             if (out_path != nullptr) {
@@ -718,6 +922,10 @@ static int cmd_build(int argc, char **argv) {
                 return 2;
             }
             out_path = argv[++i];
+        } else if (strcmp(argv[i], "-p") == 0 || strcmp(argv[i], "--profile") == 0) {
+            profile = true;
+        } else if (strcmp(argv[i], "--json") == 0) {
+            json = true;
         } else if (argv[i][0] == '-' && argv[i][1] != '\0') {
             fprintf(stderr, "xo build: unknown option '%s'\n\n", argv[i]);
             print_usage(stderr);
@@ -732,6 +940,11 @@ static int cmd_build(int argc, char **argv) {
     }
     if (src_path == nullptr) {
         fprintf(stderr, "xo build: expected exactly one <file>\n\n");
+        print_usage(stderr);
+        return 2;
+    }
+    if (json && !profile) {
+        fprintf(stderr, "xo build: '--json' requires '-p' or '--profile'\n\n");
         print_usage(stderr);
         return 2;
     }
@@ -761,8 +974,9 @@ static int cmd_build(int argc, char **argv) {
 #endif
     }
 
+    xo_profile_t prof = {0};
     llvmgen_result_t gen = {0};
-    if (compile_to_llvm(arena, "build", src_path, &gen) != 0) {
+    if (compile_to_llvm(arena, "build", src_path, &gen, profile ? &prof : nullptr) != 0) {
         arena_destroy(arena);
         return 1;
     }
@@ -790,7 +1004,7 @@ static int cmd_build(int argc, char **argv) {
     close(fd);
 
     int status = 0;
-    if (!llvmgen_emit_object(arena, &gen, tmp_obj)) {
+    if (!llvmgen_emit_object_ex(arena, &gen, tmp_obj, profile ? &prof : nullptr)) {
         if (gen.oom) {
             fprintf(stderr, "xo build: out of memory\n");
         } else {
@@ -801,9 +1015,16 @@ static int cmd_build(int argc, char **argv) {
     llvmgen_dispose(&gen);
 
     if (status == 0) {
+        uint64_t t_link0 = profile ? xo_now_ns() : 0;
         status = link_executable(tmp_obj, rt_obj, out_path);
+        if (profile) {
+            prof.link_ns = xo_now_ns() - t_link0;
+        }
     }
     remove(tmp_obj);
+    if (status == 0 && profile) {
+        print_profile_report(stderr, src_path, &prof, nullptr, true, json);
+    }
     arena_destroy(arena);
     return status;
 }
@@ -820,6 +1041,9 @@ int main(int argc, char **argv) {
 
     if (strcmp(command, "run") == 0) {
         return cmd_llvm("run", true, rest_argc, rest_argv);
+    }
+    if (strcmp(command, "bench") == 0) {
+        return cmd_bench(rest_argc, rest_argv);
     }
     if (strcmp(command, "emit-ir") == 0) {
         return cmd_llvm("emit-ir", false, rest_argc, rest_argv);

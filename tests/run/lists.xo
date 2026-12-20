@@ -1,0 +1,50 @@
+; Lists: literals, empty list, .len, indexing, nested lists, aliasing,
+; element writes, append growth past initial capacity, printing, deep equality.
+~ xs = [1, 2, 3]
+print(xs)
+print(xs.len)
+print(xs[0])
+print(xs[2])
+
+~ empty = [0]
+~ empty = []
+print(empty)
+~ empty = [10, 20]
+print(empty)
+
+; Aliasing (reference semantics): write through alias is visible through original.
+~ ys = xs
+~ ys[1] = 99
+~ ys[] = 4
+print(xs)
+print(ys.len)
+
+; Growth past initial capacity (0 -> 4 -> 8 -> ... -> 512).
+~ big = [0]
+~ big = []
+* i: 0..299 {
+  ~ big[] = i * 3
+}
+print(big.len)
+print(big[0])
+print(big[150])
+print(big[299])
+
+; Nested lists and quoted strings in lists.
+$ nested = [[1, 2], [], [3, 4, 5]]
+print(nested)
+$ strs = ['a', "b\"c\\d", '']
+print(strs)
+
+; Structural deep equality.
+print([1, 2, 3] == [1, 2, 3])
+print([1, 2, 3] == [1, 2, 4])
+print([1, 2] == [1, 2, 3])
+print([1, 2] != [1, 3])
+print([1, 2] === [1, 2])
+print([1, 2] !== [1, 2])
+print([[1, 2], []] == [[1, 2], []])
+print([[1, 2], []] != [[1, 3], []])
+print(['hi', 'xo'] == ['hi', 'xo'])
+print(['hi', 'xo'] == ['hi', 'no'])
+^ xs

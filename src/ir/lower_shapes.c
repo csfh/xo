@@ -1,0 +1,200 @@
+/*
+ * ir/lower_shapes.c - Named shape literals, receiver loads, and field writes.
+ */
+
+#include "ir/lower_internal.h"
+
+ir_val_t lw_lower_named_struct(lower_t *l, node_id_t id, const ast_node_t *node, type_id_t ty) {
+    shape_id_t sid = l->check->names.shape_of[id];
+    if (sid == SHAPE_NONE || (size_t)sid >= l->check->names.shapes.len) {
+        lw_fail(l, "missing shape for struct literal #%" PRIu32, id);
+        return IR_VAL_NONE;
+    }
+    const shape_info_t *shape = &l->check->names.shapes.items[sid];
+    ir_val_t *field_vals = shape->nfields > 0
+                               ? arena_alloc_zeroed(l->arena, shape->nfields * sizeof *field_vals)
+                               : nullptr;
+    bool *set = shape->nfields > 0 ? arena_alloc_zeroed(l->arena, shape->nfields * sizeof *set)
+                                   : nullptr;
+    if (shape->nfields > 0 && (field_vals == nullptr || set == nullptr)) {
+        l->oom = true;
+        return IR_VAL_NONE;
+    }
+
+    const ast_node_t *obj = ast_get(l->check->ast, node->b);
+    if (obj != nullptr && obj->kind == AST_OBJECT) {
+        node_list_t fields = ast_kids(l->check->ast, node->b);
+        for (uint32_t i = 0; i < fields.len; i++) {
+            const ast_node_t *f = ast_get(l->check->ast, fields.items[i]);
+            if (f == nullptr || f->kind != AST_OBJ_FIELD) {
+                continue;
+            }
+            str_t key = ast_node_text(l->check->ast, f->a);
+            const shape_member_t *mem = resolve_find_member(&l->check->names, sid, key);
+            if (mem == nullptr || mem->kind != MEMBER_FIELD) {
+                lw_fail(l, "invalid field '%.*s' in shape '%.*s'", STR_ARG(key),
+                     STR_ARG(shape->name));
+                return IR_VAL_NONE;
+            }
+            ir_val_t v = lw_lower_expr(l, f->b);
+            if (l->oom || l->error != nullptr) {
+                return IR_VAL_NONE;
+            }
+            field_vals[mem->field_index] = v;
+            set[mem->field_index] = true;
+        }
+    }
+
+    for (size_t i = 0; i < shape->members.len; i++) {
+        const shape_member_t *mem = &shape->members.items[i];
+        if (mem->kind != MEMBER_FIELD || set[mem->field_index]) {
+            continue;
+        }
+        if (mem->default_expr == NODE_NONE) {
+            lw_fail(l, "missing required field '%.*s' in shape '%.*s'", STR_ARG(mem->name),
+                 STR_ARG(shape->name));
+            return IR_VAL_NONE;
+        }
+        type_id_t ft = check_field_type(l->check, sid, mem->field_index);
+        type_id_t dummy = TYPE_NONE;
+        ir_val_t v = lw_lower_const_expr(l, mem->default_expr, type_is_int(ft) ? ft : TYPE_NONE,
+                                      &dummy);
+        if (l->oom || l->error != nullptr) {
+            return IR_VAL_NONE;
+        }
+        field_vals[mem->field_index] = v;
+    }
+
+    uint32_t arg_start = (uint32_t)l->fn->args.len;
+    for (uint32_t f = 0; f < shape->nfields; f++) {
+        if (!array_push(l->arena, &l->fn->args, field_vals[f])) {
+            l->oom = true;
+            return IR_VAL_NONE;
+        }
+    }
+    ir_inst_t in = {
+        .op = IR_STRUCT_INIT,
+        .tok_op = TOK_EOF,
+        .type = ty,
+        .aux_type = TYPE_NONE,
+        .struct_init = {.shape = sid, .arg_start = arg_start, .arg_count = shape->nfields},
+    };
+    return lw_emit_inst(l, in, true);
+}
+
+
+ir_val_t lw_load_receiver(lower_t *l, shape_id_t sid) {
+    if (!l->info->is_method || l->info->recv_sym == SYMBOL_NONE) {
+        lw_fail(l, "receiver used outside method in instance %" PRIu32, l->inst->id);
+        return IR_VAL_NONE;
+    }
+    const symbol_t *rsym = &l->check->names.symbols.items[l->info->recv_sym];
+    if (rsym->slot.index >= l->inst->nslots) {
+        lw_fail(l, "missing receiver slot in instance %" PRIu32, l->inst->id);
+        return IR_VAL_NONE;
+    }
+    type_id_t rty = l->inst->slot_types[rsym->slot.index];
+    (void)sid;
+    return lw_emit_load_slot(l, rsym->slot.index, rty);
+}
+
+
+void lw_lower_field_assign(lower_t *l, const ast_node_t *node) {
+    const ast_t *ast = l->check->ast;
+    array_t(node_id_t) rev_nodes = {0};
+    node_id_t cur_id = node->a;
+    const ast_node_t *cur = ast_get(ast, cur_id);
+    while (cur != nullptr && cur->kind == AST_FIELD) {
+        if (!array_push(l->arena, &rev_nodes, cur_id)) {
+            l->oom = true;
+            return;
+        }
+        cur_id = cur->a;
+        cur = ast_get(ast, cur_id);
+    }
+    if (cur == nullptr) {
+        lw_fail(l, "missing field assignment target");
+        return;
+    }
+
+    ir_slot_id_t root_slot = 0;
+    shape_id_t sid = SHAPE_NONE;
+    array_t(uint32_t) path = {0};
+
+    if (cur->kind == AST_RECEIVER) {
+        if (!l->info->is_method || l->info->recv_sym == SYMBOL_NONE) {
+            lw_fail(l, "receiver assignment outside method in instance %" PRIu32, l->inst->id);
+            return;
+        }
+        const symbol_t *rsym = &l->check->names.symbols.items[l->info->recv_sym];
+        root_slot = rsym->slot.index;
+        sid = l->check->names.shape_of[cur_id];
+        str_t fname = ast_node_text(ast, cur->a);
+        const shape_member_t *mem = resolve_find_member(&l->check->names, sid, fname);
+        if (mem == nullptr || mem->kind != MEMBER_FIELD) {
+            lw_fail(l, "missing receiver field '%.*s'", STR_ARG(fname));
+            return;
+        }
+        if (!array_push(l->arena, &path, mem->field_index)) {
+            l->oom = true;
+            return;
+        }
+        sid = type_shape_id(&l->check->types, check_field_type(l->check, sid, mem->field_index));
+    } else if (cur->kind == AST_IDENT) {
+        symbol_id_t sym_id = check_symbol_of(l->check, l->inst->id, cur_id);
+        if (sym_id == SYMBOL_NONE) {
+            lw_fail(l, "missing symbol for field assignment root #%" PRIu32, cur_id);
+            return;
+        }
+        const symbol_t *sym = &l->check->names.symbols.items[sym_id];
+        root_slot = sym->slot.index;
+        sid = type_shape_id(&l->check->types, l->inst->slot_types[root_slot]);
+    } else {
+        lw_fail(l, "unsupported field assignment root %s (#%" PRIu32 ")", ast_kind_name(cur->kind),
+             cur_id);
+        return;
+    }
+
+    for (size_t i = rev_nodes.len; i-- > 0;) {
+        const ast_node_t *step = ast_get(ast, rev_nodes.items[i]);
+        str_t fname = ast_node_text(ast, step->b);
+        const shape_member_t *mem = resolve_find_member(&l->check->names, sid, fname);
+        if (mem == nullptr || mem->kind != MEMBER_FIELD) {
+            lw_fail(l, "missing field '%.*s' in assignment path", STR_ARG(fname));
+            return;
+        }
+        if (!array_push(l->arena, &path, mem->field_index)) {
+            l->oom = true;
+            return;
+        }
+        sid = type_shape_id(&l->check->types, check_field_type(l->check, sid, mem->field_index));
+    }
+
+    ir_val_t val = lw_lower_expr(l, node->b);
+    if (l->oom || l->error != nullptr) {
+        return;
+    }
+
+    uint32_t path_start = (uint32_t)l->fn->field_paths.len;
+    for (size_t i = 0; i < path.len; i++) {
+        if (!array_push(l->arena, &l->fn->field_paths, path.items[i])) {
+            l->oom = true;
+            return;
+        }
+    }
+    ir_inst_t in = {
+        .op = IR_FIELD_SET,
+        .tok_op = TOK_EOF,
+        .type = TYPE_UNIT,
+        .aux_type = TYPE_NONE,
+        .field_set = {
+            .slot = root_slot,
+            .path_start = path_start,
+            .path_len = (uint32_t)path.len,
+            .val = val,
+        },
+    };
+    (void)lw_emit_inst(l, in, false);
+}
+
+/* Lowers a `^` return statement, unwinding every active lexical scope first. */

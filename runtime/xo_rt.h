@@ -12,7 +12,14 @@
  *   - f64:               %.*g with DBL_DECIMAL_DIG (round-trips IEEE-754 binary64)
  *   - bool:              `|` for true (low bit 1), `_` for false (low bit 0)
  *   - str:               raw UTF-8 bytes (`xo_print_bytes`); double-quoted with
- *                        `\"` and `\\` escaped inside shapes (`xo_write_str_quoted`)
+ *                        `\"` and `\\` escaped inside shapes and lists
+ *                        (`xo_write_str_quoted`). Represented in IR/LLVM as
+ *                        `{ ptr, i64 len, ptr owner }` where `owner` is NULL
+ *                        for static literals and region strings, or the RC
+ *                        payload pointer (= `ptr`, no extra object or drop_fn)
+ *                        for RC strings.
+ *   - lists:             `[e1, e2, e3]` (or `[]` if empty). Heap header
+ *                        `xo_list_t` holds `{ data, len, cap, owner, region }`.
  *   - shapes:            `name{ f1: v1, f2: v2 }` (or `name{}` if empty)
  *
  * The `xo_write_*` helpers emit without a trailing newline and are called by
@@ -23,6 +30,7 @@
 #ifndef XO_RUNTIME_XO_RT_H
 #define XO_RUNTIME_XO_RT_H
 
+#include <stddef.h>
 #include <stddef.h>
 #include <stdint.h>
 #include <stdio.h>
@@ -94,14 +102,22 @@ bool xo_str_eq(const char *a, int64_t alen, const char *b, int64_t blen);
  */
 typedef struct xo_region_chunk_t xo_region_chunk_t;
 
+/* Inline stack buffer size inside each xo_region_t (avoids malloc for small regions). */
+static constexpr size_t XO_REGION_INLINE_CAP = 256;
+
 typedef struct xo_region_t {
     xo_region_chunk_t *head;
     uint8_t *cur;
     uint8_t *end;
     size_t next_size;
+    alignas(max_align_t) uint8_t inline_buf[XO_REGION_INLINE_CAP];
 } xo_region_t;
 
-static_assert(sizeof(xo_region_t) == 4 * sizeof(void *),
+static_assert(offsetof(xo_region_t, head) == 0 &&
+                  offsetof(xo_region_t, cur) == sizeof(void *) &&
+                  offsetof(xo_region_t, end) == 2 * sizeof(void *) &&
+                  offsetof(xo_region_t, next_size) == 3 * sizeof(void *) &&
+                  sizeof(xo_region_t) >= 4 * sizeof(void *) + XO_REGION_INLINE_CAP,
               "xo_region_t ABI layout changed; update llvmgen region type");
 
 void xo_region_init(xo_region_t *r);
@@ -120,8 +136,106 @@ void xo_region_destroy(xo_region_t *r);
  * - Refcount overflow, double-release, invalid alignment, or out of memory
  *   prints a short message to stderr and aborts with exit status 1.
  */
+typedef struct xo_rc_header_t {
+    size_t count;
+    void (*drop_fn)(void *payload);
+    void *raw_alloc;
+} xo_rc_header_t;
+
+static_assert(offsetof(xo_rc_header_t, count) == 0 &&
+                  sizeof(xo_rc_header_t) == 3 * sizeof(void *),
+              "xo_rc_header_t ABI layout changed; update llvmgen inline_rc");
 void *xo_rc_alloc(uint64_t size, uint64_t align, void (*drop_fn)(void *payload));
 void xo_rc_retain(void *payload);
 void xo_rc_release(void *payload);
+
+/*
+ * Heap list header (`xo_list_t`).
+ *
+ * A list value is a pointer to `xo_list_t`. Element storage (`data`) is
+ * allocated separately so growth can replace it without invalidating list
+ * aliases.
+ *   - `owner`:  NULL for region lists; `self` (the RC payload pointer) for RC
+ *               lists. Retain/release operate on `owner`.
+ *   - `region`: owning `xo_region_t *` for region lists (still alive whenever
+ *               the list grows by region placement); NULL for RC lists.
+ *
+ * Region list growth allocates the new buffer from `list->region` and leaves
+ * the old buffer to be freed with the region. RC list growth uses `realloc`
+ * (or aligned alloc/copy/free for alignments > `alignof(max_align_t)`).
+ */
+typedef struct xo_list_t {
+    void *data;
+    int64_t len;
+    int64_t cap;
+    void *owner;
+    xo_region_t *region;
+} xo_list_t;
+
+static_assert(sizeof(xo_list_t) == 5 * sizeof(void *),
+              "xo_list_t ABI layout changed; update llvmgen list type");
+
+xo_list_t *xo_list_new_region(xo_region_t *r, int64_t cap, uint64_t elem_size,
+                              uint64_t elem_align);
+xo_list_t *xo_list_new_rc(int64_t cap, uint64_t elem_size, uint64_t elem_align,
+                          void (*drop_fn)(void *payload));
+void xo_list_reserve(xo_list_t *list, int64_t need, uint64_t elem_size, uint64_t elem_align);
+void xo_list_drop_plain(void *payload);
+void xo_list_free_data(void *data);
+
+/*
+ * Caller-owned growable scratch string builder used by interpolated strings
+ * (`str.build`). Shares exact number/bool/quoted-str formatting with
+ * `xo_write_*`.
+ *
+ * `finish_region` copies the finished bytes into `r` (owner = NULL);
+ * `finish_rc` copies them into `xo_rc_alloc(len, 1, NULL)` (owner = ptr).
+ * Both free the scratch buffer and return NULL with `*out_len = 0` for empty
+ * strings.
+ */
+typedef struct xo_strbuf_t {
+    char *data;
+    size_t len;
+    size_t cap;
+} xo_strbuf_t;
+
+static_assert(sizeof(xo_strbuf_t) == 3 * sizeof(void *),
+              "xo_strbuf_t ABI layout changed; update llvmgen strbuf type");
+
+void xo_strbuf_init(xo_strbuf_t *sb);
+void xo_strbuf_str(xo_strbuf_t *sb, const char *s);
+void xo_strbuf_bytes(xo_strbuf_t *sb, const char *ptr, int64_t len);
+void xo_strbuf_str_quoted(xo_strbuf_t *sb, const char *ptr, int64_t len);
+void xo_strbuf_i64(xo_strbuf_t *sb, int64_t val);
+void xo_strbuf_ui64(xo_strbuf_t *sb, uint64_t val);
+void xo_strbuf_f32(xo_strbuf_t *sb, float val);
+void xo_strbuf_f64(xo_strbuf_t *sb, double val);
+void xo_strbuf_bool(xo_strbuf_t *sb, uint8_t val);
+char *xo_strbuf_finish_region(xo_strbuf_t *sb, xo_region_t *r, int64_t *out_len);
+char *xo_strbuf_finish_rc(xo_strbuf_t *sb, int64_t *out_len);
+void xo_strbuf_destroy(xo_strbuf_t *sb);
+
+/*
+ * Disabled-by-default runtime allocation counters for `xo run -p` and
+ * `xo bench`. Guarded by a single static flag in `xo_rt.c` so normal runs
+ * pay only one predicted-not-taken branch per runtime allocation op.
+ */
+typedef struct xo_rt_stats_t {
+    uint64_t region_inits;
+    uint64_t region_allocs;
+    uint64_t region_bytes;
+    uint64_t region_chunks;
+    uint64_t rc_allocs;
+    uint64_t rc_bytes;
+    uint64_t rc_retains;
+    uint64_t rc_releases;
+    uint64_t rc_frees;
+} xo_rt_stats_t;
+
+/* Exported so inline LLVM IR RC fast paths can keep stats exact when enabled. */
+extern uint8_t xo_rt_stats_enabled;
+
+void xo_rt_stats_reset(bool enable);
+xo_rt_stats_t xo_rt_stats_get(void);
 
 #endif

@@ -1,0 +1,27 @@
+shape box
+  ~ field v: i64 (default)
+  $ method show
+instance 0 <main>() -> str
+  #19 bind_item: fn#21 $ sym 0 add slot 0:0
+  #21 function: fn#21
+  #30 bind_item: [i64] $ sym 4 xs slot 0:1
+  #32 list: [i64]
+  #33 number: i64
+  #34 number: i64
+  #36 bind_item: box $ sym 5 b slot 0:2
+  #41 named_struct: box
+  #43 bind_item: str $ sym 6 pure slot 0:3
+  #45 string: str
+  #47 bind_item: str $ sym 7 s1 slot 0:4
+  #49 string: str
+  #51 bind_item: str $ sym 8 s2 slot 0:5
+  #53 string: str
+  #55 ident: str sym 8 s2
+instance 1 add(i64, i64) -> i64
+  #22 ident: i64 param sym 2 a slot 2:0
+  #23 ident: i64 param sym 3 b slot 2:1
+  #26 ident: i64 sym 2 a
+  #27 ident: i64 sym 3 b
+  #28 binary: i64
+instance 2 box.show(box) -> str
+  #17 string: str

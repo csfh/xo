@@ -1,0 +1,46 @@
+; In-place Quicksort using Lomuto partitioning and list reference semantics.
+$ swap = (xs, i, j) {
+  $ tmp = xs[i]
+  ~ xs[i] = xs[j]
+  ~ xs[j] = tmp
+}
+
+$ partition = (xs, lo, hi) {
+  $ pivot = xs[hi]
+  ~ i = lo
+  * j: lo..hi - 1 {
+    ? xs[j] <= pivot {
+      swap(xs, i, j)
+      ~ i = i + 1
+    }
+  }
+  swap(xs, i, hi)
+  ^ i
+}
+
+$ qsort = (xs, lo, hi) {
+  ? lo < hi {
+    $ p = partition(xs, lo, hi)
+    qsort(xs, lo, p - 1)
+    qsort(xs, p + 1, hi)
+  }
+}
+
+$ is_sorted = (xs) {
+  ? xs.len < 2 {
+    ^ |
+  }
+  * i: 0..xs.len - 2 {
+    ? xs[i] > xs[i + 1] {
+      ^ _
+    }
+  }
+  ^ |
+}
+
+~ data = [38, 27, 43, 3, 9, 82, 10, 19, 3, 55, 1]
+print("before: {data}")
+qsort(data, 0, data.len - 1)
+print("after:  {data}")
+print("sorted: {is_sorted(data)}")
+^ data

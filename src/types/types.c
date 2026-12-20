@@ -41,7 +41,8 @@ static type_t canonical_type(type_t type) {
     if (type.kind != TYPE_KIND_INT && type.kind != TYPE_KIND_FLOAT) {
         type.bits = 0;
     }
-    if (type.kind != TYPE_KIND_FN && type.kind != TYPE_KIND_SHAPE) {
+    if (type.kind != TYPE_KIND_FN && type.kind != TYPE_KIND_SHAPE &&
+        type.kind != TYPE_KIND_LIST) {
         type.fn_node = NODE_NONE;
     }
     return type;
@@ -52,7 +53,8 @@ type_id_t type_intern(type_table_t *table, type_t type) {
         return TYPE_NONE;
     }
     if ((type.kind == TYPE_KIND_FN && type.fn_node == NODE_NONE) ||
-        (type.kind == TYPE_KIND_SHAPE && type.shape_id == UINT32_MAX)) {
+        (type.kind == TYPE_KIND_SHAPE && type.shape_id == UINT32_MAX) ||
+        (type.kind == TYPE_KIND_LIST && type.elem_type == TYPE_NONE)) {
         return TYPE_NONE;
     }
     type = canonical_type(type);
@@ -121,6 +123,13 @@ type_id_t type_shape(type_table_t *table, uint32_t shape_id) {
     return type_intern(table, (type_t){.kind = TYPE_KIND_SHAPE, .shape_id = shape_id});
 }
 
+type_id_t type_list(type_table_t *table, type_id_t elem) {
+    if (elem == TYPE_NONE || elem == TYPE_UNIT || type_is_sentinel(elem)) {
+        return TYPE_NONE;
+    }
+    return type_intern(table, (type_t){.kind = TYPE_KIND_LIST, .elem_type = elem});
+}
+
 void type_table_set_shape_names(type_table_t *table, const str_t *names, uint32_t count) {
     if (table == nullptr) {
         return;
@@ -147,6 +156,19 @@ uint32_t type_shape_id(const type_table_t *table, type_id_t id) {
         return UINT32_MAX;
     }
     return type->shape_id;
+}
+
+bool type_is_list(const type_table_t *table, type_id_t id) {
+    const type_t *type = type_get(table, id);
+    return type != nullptr && type->kind == TYPE_KIND_LIST;
+}
+
+type_id_t type_list_elem(const type_table_t *table, type_id_t id) {
+    const type_t *type = type_get(table, id);
+    if (type == nullptr || type->kind != TYPE_KIND_LIST) {
+        return TYPE_NONE;
+    }
+    return type->elem_type;
 }
 
 bool type_is_int(type_id_t id) {
@@ -227,6 +249,30 @@ const char *type_name(const type_table_t *table, type_id_t id, char *buf, size_t
         } else {
             snprintf(buf, size, "shape#%" PRIu32, type->shape_id);
         }
+    } else if (type->kind == TYPE_KIND_LIST) {
+        size_t pos = 0;
+        type_id_t cur = id;
+        while (pos + 1 < size) {
+            const type_t *ct = type_get(table, cur);
+            if (ct == nullptr || ct->kind != TYPE_KIND_LIST) {
+                break;
+            }
+            buf[pos++] = '[';
+            cur = ct->elem_type;
+        }
+        size_t depth = pos;
+        char inner[32];
+        type_name(table, cur, inner, sizeof inner);
+        size_t ilen = strlen(inner);
+        if (pos + ilen >= size) {
+            ilen = size - 1 - pos;
+        }
+        memcpy(buf + pos, inner, ilen);
+        pos += ilen;
+        for (size_t d = 0; d < depth && pos + 1 < size; d++) {
+            buf[pos++] = ']';
+        }
+        buf[pos] = '\0';
     } else {
         snprintf(buf, size, "<type %" PRIu32 ">", id);
     }
@@ -659,6 +705,155 @@ string_status_t type_decode_string(arena_t *arena, const ast_t *ast, node_id_t i
         *out = n == 0 ? (str_t){.ptr = "", .len = 0} : (str_t){.ptr = buf, .len = n};
     }
     return STRING_OK;
+}
+
+interp_status_t type_scan_interp(arena_t *arena, const ast_t *ast, node_id_t id,
+                                 str_interp_piece_array_t *out,
+                                 size_t *err_offset, uint32_t *err_line, uint32_t *err_col) {
+    const ast_node_t *node = ast_get(ast, id);
+    if (node == nullptr || node->kind != AST_STRING) {
+        return INTERP_NOT_STRING;
+    }
+    const token_t *tok = ast_token(ast, node->first_token);
+    if (tok == nullptr || tok->kind != TOK_STRING) {
+        return INTERP_NOT_STRING;
+    }
+    str_t text = token_text(ast->src, tok);
+    if (text.len < 2 || text.ptr[0] != '"' || text.ptr[text.len - 1] != '"') {
+        return INTERP_NOT_STRING;
+    }
+
+    size_t body_len = text.len - 2;
+    const char *body = text.ptr + 1;
+    char *lit_buf = body_len > 0 ? arena_alloc(arena, body_len) : nullptr;
+    if (body_len > 0 && lit_buf == nullptr) {
+        return INTERP_OOM;
+    }
+    size_t lit_start = 0;
+    size_t lit_len = 0;
+
+    for (size_t i = 0; i < body_len; i++) {
+        char c = body[i];
+        if (c == '{') {
+            if (lit_len > 0) {
+                str_interp_piece_t p = {
+                    .text = {.ptr = lit_buf + lit_start, .len = lit_len},
+                    .is_hole = false,
+                };
+                if (!array_push(arena, out, p)) {
+                    return INTERP_OOM;
+                }
+                lit_start += lit_len;
+                lit_len = 0;
+            }
+            size_t hole_open = i;
+            size_t hole_start = i + 1;
+            int depth = 1;
+            bool in_pure = false;
+            size_t j = hole_start;
+            for (; j < body_len; j++) {
+                char hc = body[j];
+                if (in_pure) {
+                    if (hc == '\'') {
+                        in_pure = false;
+                    }
+                    continue;
+                }
+                if (hc == '\'') {
+                    in_pure = true;
+                } else if (hc == '"') {
+                    if (err_offset != nullptr) *err_offset = tok->offset + 1 + j;
+                    if (err_line != nullptr) *err_line = tok->line;
+                    if (err_col != nullptr) *err_col = tok->col + (uint32_t)(1 + j);
+                    return INTERP_DOUBLE_QUOTE;
+                } else if (hc == '{') {
+                    depth++;
+                } else if (hc == '}') {
+                    depth--;
+                    if (depth == 0) {
+                        break;
+                    }
+                }
+            }
+            if (depth != 0) {
+                if (err_offset != nullptr) *err_offset = tok->offset + 1 + hole_open;
+                if (err_line != nullptr) *err_line = tok->line;
+                if (err_col != nullptr) *err_col = tok->col + (uint32_t)(1 + hole_open);
+                return INTERP_UNTERMINATED;
+            }
+            size_t raw_len = j - hole_start;
+            size_t trim_l = 0;
+            while (trim_l < raw_len &&
+                   (body[hole_start + trim_l] == ' ' || body[hole_start + trim_l] == '\t')) {
+                trim_l++;
+            }
+            size_t trim_r = raw_len;
+            while (trim_r > trim_l &&
+                   (body[hole_start + trim_r - 1] == ' ' || body[hole_start + trim_r - 1] == '\t')) {
+                trim_r--;
+            }
+            if (trim_r == trim_l) {
+                if (err_offset != nullptr) *err_offset = tok->offset + 1 + hole_open;
+                if (err_line != nullptr) *err_line = tok->line;
+                if (err_col != nullptr) *err_col = tok->col + (uint32_t)(1 + hole_open);
+                return INTERP_EMPTY;
+            }
+            str_interp_piece_t h = {
+                .text = {.ptr = body + hole_start + trim_l, .len = trim_r - trim_l},
+                .offset = tok->offset + 1 + hole_start + trim_l,
+                .line = tok->line,
+                .col = tok->col + (uint32_t)(1 + hole_start + trim_l),
+                .is_hole = true,
+            };
+            if (!array_push(arena, out, h)) {
+                return INTERP_OOM;
+            }
+            i = j;
+            continue;
+        }
+        if (c == '\\' && i + 1 < body_len) {
+            char next = body[++i];
+            char decoded = next;
+            switch (next) {
+            case 'n': decoded = '\n'; break;
+            case 't': decoded = '\t'; break;
+            case 'r': decoded = '\r'; break;
+            case '\\':
+            case '"':
+            case '{':
+            case '}':
+                decoded = next;
+                break;
+            case 'x':
+            case 'X':
+                if (i + 2 < body_len) {
+                    int hi = digit_value(body[i + 1]);
+                    int lo = digit_value(body[i + 2]);
+                    if (hi >= 0 && lo >= 0) {
+                        decoded = (char)((hi << 4) | lo);
+                        i += 2;
+                    }
+                }
+                break;
+            default:
+                break;
+            }
+            lit_buf[lit_start + lit_len++] = decoded;
+        } else {
+            lit_buf[lit_start + lit_len++] = c;
+        }
+    }
+
+    if (lit_len > 0) {
+        str_interp_piece_t p = {
+            .text = {.ptr = lit_buf + lit_start, .len = lit_len},
+            .is_hole = false,
+        };
+        if (!array_push(arena, out, p)) {
+            return INTERP_OOM;
+        }
+    }
+    return INTERP_OK;
 }
 
 bool types_report(arena_t *arena, diag_array_t *diags, const ast_t *ast, node_id_t id,

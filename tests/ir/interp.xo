@@ -1,0 +1,14 @@
+; Interpolated strings: region-local inside a block vs RC returned from a function.
+$ greet = (n) {
+  ^ "hi {n}"
+}
+
+~ acc = 0
+* i: 0..2 {
+  $ msg = "step={i}"
+  print(msg)
+  ~ acc = acc + i
+}
+$ out = greet(42)
+print(out)
+^ acc
