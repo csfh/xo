@@ -1,13 +1,13 @@
 /*
  * main.c - Command-line driver for the `xo` executable.
  *
- *   xo run <file>      compile and run a program via ORC LLJIT
- *   xo emit-ir <file>  compile a program and print its verified LLVM IR
- *   xo build <file>    compile a program to a native binary (not implemented yet)
- *   xo lex <file>      print the tokens of a source file
- *   xo parse <file>    print the syntax tree of a source file
- *   xo check <file>    resolve names and infer types, and print the instances
- *   xo version         print the xo and LLVM versions
+ *   xo run <file>              compile and run a program via ORC LLJIT
+ *   xo emit-ir <file>          compile a program and print its verified LLVM IR
+ *   xo build <file> [-o <out>] compile a program to a native executable
+ *   xo lex <file>              print the tokens of a source file
+ *   xo parse <file>            print the syntax tree of a source file
+ *   xo check <file>            resolve names and infer types, and print the instances
+ *   xo version                 print the xo and LLVM versions
  */
 
 #include <errno.h>
@@ -15,6 +15,8 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <sys/wait.h>
+#include <unistd.h>
 
 #include <llvm-c/Core.h>
 
@@ -34,26 +36,69 @@ static void print_usage(FILE *out) {
     fputs("usage: xo <command> [args]\n"
           "\n"
           "commands:\n"
-          "  run <file>      compile and run a program\n"
-          "  emit-ir <file>  print verified LLVM IR for a program\n"
-          "  build <file>    compile a program to a native binary\n"
-          "  lex <file>      print tokens for a source file\n"
-          "  parse <file>    print the syntax tree of a source file\n"
-          "  check <file>    infer types and print each function instance\n"
-          "  version         print the xo and LLVM versions\n"
-          "  help            show this help message\n",
+          "  run <file>              compile and run a program\n"
+          "  emit-ir <file>          print verified LLVM IR for a program\n"
+          "  build <file> [-o <out>] compile a program to a native executable\n"
+          "  lex <file>              print tokens for a source file\n"
+          "  parse <file>            print the syntax tree of a source file\n"
+          "  check <file>            infer types and print each function instance\n"
+          "  version                 print the xo and LLVM versions\n"
+          "  help                    show this help message\n",
           out);
 }
 
-/* Shared stub for commands that take exactly one source file. */
-static int cmd_file_stub(const char *command, int argc, char **argv) {
-    if (argc != 1) {
-        fprintf(stderr, "xo %s: expected exactly one <file>\n\n", command);
-        print_usage(stderr);
-        return 2;
+/*
+ * Derives the default AOT output path in the current directory from the stem
+ * of `src_path` (e.g. `examples/fib.xo` -> `fib`). Allocated from `arena`.
+ */
+static const char *default_output_name(arena_t *arena, const char *src_path) {
+    const char *base = strrchr(src_path, '/');
+    base = base != nullptr ? base + 1 : src_path;
+    size_t len = strlen(base);
+    if (len > 3 && strcmp(base + len - 3, ".xo") == 0) {
+        len -= 3;
     }
-    fprintf(stderr, "xo %s %s: not implemented\n", command, argv[0]);
-    return 1;
+    if (len == 0 || (len == 1 && base[0] == '.') ||
+        (len == 2 && base[0] == '.' && base[1] == '.')) {
+        return nullptr;
+    }
+    return arena_strndup(arena, base, len);
+}
+
+/*
+ * Links `obj_path` and `rt_obj` into `out_path` using `CC` (or `cc`).
+ * Uses fork()/execvp() rather than system() so paths with spaces or shell
+ * metacharacters are passed verbatim.
+ */
+static int link_executable(const char *obj_path, const char *rt_obj, const char *out_path) {
+    const char *cc = getenv("CC");
+    if (cc == nullptr || cc[0] == '\0') {
+        cc = "cc";
+    }
+    pid_t pid = fork();
+    if (pid < 0) {
+        fprintf(stderr, "xo build: failed to spawn linker '%s': %s\n", cc, strerror(errno));
+        return 1;
+    }
+    if (pid == 0) {
+        char *args[] = {(char *)cc, "-o", (char *)out_path, (char *)obj_path, (char *)rt_obj,
+                        nullptr};
+        execvp(cc, args);
+        fprintf(stderr, "xo build: failed to execute '%s': %s\n", cc, strerror(errno));
+        _exit(127);
+    }
+    int wstatus = 0;
+    while (waitpid(pid, &wstatus, 0) < 0) {
+        if (errno != EINTR) {
+            fprintf(stderr, "xo build: waitpid failed: %s\n", strerror(errno));
+            return 1;
+        }
+    }
+    if (!WIFEXITED(wstatus) || WEXITSTATUS(wstatus) != 0) {
+        fprintf(stderr, "xo build: linking '%s' failed\n", out_path);
+        return 1;
+    }
+    return 0;
 }
 
 /*
@@ -463,14 +508,62 @@ static int cmd_check(int argc, char **argv) {
 }
 
 /*
- * Shared driver for `xo run <file>` and `xo emit-ir <file>`.
+ * Shared compile pipeline through `check_file()` and `llvmgen_emit()`.
  *
- * Lexes, parses, and checks `argv[0]`. If any diagnostic was emitted, prints
- * diagnostics (with check notes) exactly as `xo check` does and exits 1.
- * Otherwise generates and verifies the LLVM IR module:
- *   - `emit-ir` prints the verified module to stdout.
- *   - `run` optimizes it, executes `xo.0` via ORC LLJIT, and prints the
- *     script result (nothing for unit).
+ * Returns 0 on success with `*out_gen` populated. On read failure, OOM,
+ * diagnostics, or LLVM error prints to stderr and returns 1.
+ */
+static int compile_to_llvm(arena_t *arena, const char *command, const char *path,
+                           llvmgen_result_t *out_gen) {
+    str_t src = {0};
+    if (read_source(arena, command, path, &src) != 0) {
+        return 1;
+    }
+
+    diag_array_t diags = {};
+    token_array_t tokens = lex_file(arena, src, &diags);
+    if (tokens.len == 0) {
+        fprintf(stderr, "xo %s: out of memory\n", command);
+        print_diags(arena, path, &diags, nullptr);
+        return 1;
+    }
+
+    ast_t ast = parse_tokens(arena, src, &tokens, &diags);
+    if (ast.oom) {
+        fprintf(stderr, "xo %s: out of memory\n", command);
+        print_diags(arena, path, &diags, nullptr);
+        return 1;
+    }
+
+    check_t check = check_file(arena, &ast, &diags);
+    if (check.oom) {
+        fprintf(stderr, "xo %s: out of memory\n", command);
+        print_diags(arena, path, &diags, nullptr);
+        return 1;
+    }
+    if (!print_diags(arena, path, &diags, &check.notes)) {
+        fprintf(stderr, "xo %s: out of memory\n", command);
+        return 1;
+    }
+    if (diags.len > 0 || check.has_errors) {
+        return 1;
+    }
+
+    *out_gen = llvmgen_emit(arena, &check, path);
+    if (!out_gen->ok) {
+        if (out_gen->oom) {
+            fprintf(stderr, "xo %s: out of memory\n", command);
+        } else {
+            fprintf(stderr, "xo %s: %s\n", command,
+                    out_gen->error != nullptr ? out_gen->error : "LLVM error");
+        }
+        return 1;
+    }
+    return 0;
+}
+
+/*
+ * Shared driver for `xo run <file>` and `xo emit-ir <file>`.
  *
  * Exit codes: 0 on success, 1 on read error, OOM, diagnostics, or LLVM error,
  * and 2 on wrong arguments.
@@ -488,53 +581,8 @@ static int cmd_llvm(const char *command, bool run, int argc, char **argv) {
         return 1;
     }
 
-    str_t src = {0};
-    if (read_source(arena, command, argv[0], &src) != 0) {
-        arena_destroy(arena);
-        return 1;
-    }
-
-    diag_array_t diags = {};
-    token_array_t tokens = lex_file(arena, src, &diags);
-    if (tokens.len == 0) {
-        fprintf(stderr, "xo %s: out of memory\n", command);
-        print_diags(arena, argv[0], &diags, nullptr);
-        arena_destroy(arena);
-        return 1;
-    }
-
-    ast_t ast = parse_tokens(arena, src, &tokens, &diags);
-    if (ast.oom) {
-        fprintf(stderr, "xo %s: out of memory\n", command);
-        print_diags(arena, argv[0], &diags, nullptr);
-        arena_destroy(arena);
-        return 1;
-    }
-
-    check_t check = check_file(arena, &ast, &diags);
-    if (check.oom) {
-        fprintf(stderr, "xo %s: out of memory\n", command);
-        print_diags(arena, argv[0], &diags, nullptr);
-        arena_destroy(arena);
-        return 1;
-    }
-    if (!print_diags(arena, argv[0], &diags, &check.notes)) {
-        fprintf(stderr, "xo %s: out of memory\n", command);
-        arena_destroy(arena);
-        return 1;
-    }
-    if (diags.len > 0 || check.has_errors) {
-        arena_destroy(arena);
-        return 1;
-    }
-
-    llvmgen_result_t gen = llvmgen_emit(arena, &check, argv[0]);
-    if (!gen.ok) {
-        if (gen.oom) {
-            fprintf(stderr, "xo %s: out of memory\n", command);
-        } else {
-            fprintf(stderr, "xo %s: %s\n", command, gen.error != nullptr ? gen.error : "LLVM error");
-        }
+    llvmgen_result_t gen = {0};
+    if (compile_to_llvm(arena, command, argv[0], &gen) != 0) {
         arena_destroy(arena);
         return 1;
     }
@@ -558,6 +606,120 @@ static int cmd_llvm(const char *command, bool run, int argc, char **argv) {
     return status;
 }
 
+/*
+ * Compiles one source file to a native executable linked against `xo_rt.o`.
+ *
+ *   xo build <file> [-o <out>]
+ *
+ * Default output path is the stem of `<file>` in the current directory.
+ * Exit codes: 0 clean, 1 on read/OOM/check/LLVM/link error, 2 on bad args.
+ */
+static int cmd_build(int argc, char **argv) {
+    const char *src_path = nullptr;
+    const char *out_path = nullptr;
+    for (int i = 0; i < argc; i++) {
+        if (strcmp(argv[i], "-o") == 0) {
+            if (out_path != nullptr) {
+                fprintf(stderr, "xo build: duplicate '-o' option\n\n");
+                print_usage(stderr);
+                return 2;
+            }
+            if (i + 1 >= argc || argv[i + 1][0] == '\0') {
+                fprintf(stderr, "xo build: '-o' requires an output path\n\n");
+                print_usage(stderr);
+                return 2;
+            }
+            out_path = argv[++i];
+        } else if (argv[i][0] == '-' && argv[i][1] != '\0') {
+            fprintf(stderr, "xo build: unknown option '%s'\n\n", argv[i]);
+            print_usage(stderr);
+            return 2;
+        } else if (src_path == nullptr) {
+            src_path = argv[i];
+        } else {
+            fprintf(stderr, "xo build: expected exactly one <file>\n\n");
+            print_usage(stderr);
+            return 2;
+        }
+    }
+    if (src_path == nullptr) {
+        fprintf(stderr, "xo build: expected exactly one <file>\n\n");
+        print_usage(stderr);
+        return 2;
+    }
+
+    arena_t *arena = arena_create(64 * 1024);
+    if (arena == NULL) {
+        fprintf(stderr, "xo build: out of memory\n");
+        return 1;
+    }
+
+    if (out_path == nullptr) {
+        out_path = default_output_name(arena, src_path);
+        if (out_path == nullptr) {
+            fprintf(stderr, "xo build: cannot derive output name from '%s'; pass -o <out>\n",
+                    src_path);
+            arena_destroy(arena);
+            return 2;
+        }
+    }
+
+    const char *rt_obj = getenv("XO_RUNTIME_OBJ");
+    if (rt_obj == nullptr || rt_obj[0] == '\0') {
+#ifdef XO_RUNTIME_OBJ
+        rt_obj = XO_RUNTIME_OBJ;
+#else
+        rt_obj = "build/runtime/xo_rt.o";
+#endif
+    }
+
+    llvmgen_result_t gen = {0};
+    if (compile_to_llvm(arena, "build", src_path, &gen) != 0) {
+        arena_destroy(arena);
+        return 1;
+    }
+
+    const char *tmpdir = getenv("TMPDIR");
+    if (tmpdir == nullptr || tmpdir[0] == '\0') {
+        tmpdir = "/tmp";
+    }
+    size_t tmpl_len = strlen(tmpdir) + strlen("/xo_XXXXXX.o") + 1;
+    char *tmp_obj = arena_alloc(arena, tmpl_len);
+    if (tmp_obj == nullptr) {
+        fprintf(stderr, "xo build: out of memory\n");
+        llvmgen_dispose(&gen);
+        arena_destroy(arena);
+        return 1;
+    }
+    snprintf(tmp_obj, tmpl_len, "%s/xo_XXXXXX.o", tmpdir);
+    int fd = mkstemps(tmp_obj, 2);
+    if (fd < 0) {
+        fprintf(stderr, "xo build: cannot create temporary object file: %s\n", strerror(errno));
+        llvmgen_dispose(&gen);
+        arena_destroy(arena);
+        return 1;
+    }
+    close(fd);
+
+    int status = 0;
+    if (!llvmgen_emit_object(arena, &gen, tmp_obj)) {
+        if (gen.oom) {
+            fprintf(stderr, "xo build: out of memory\n");
+        } else {
+            fprintf(stderr, "xo build: %s\n", gen.error != nullptr ? gen.error : "LLVM error");
+        }
+        status = 1;
+    }
+    llvmgen_dispose(&gen);
+
+    if (status == 0) {
+        status = link_executable(tmp_obj, rt_obj, out_path);
+    }
+    remove(tmp_obj);
+    arena_destroy(arena);
+    return status;
+}
+
 int main(int argc, char **argv) {
     if (argc < 2) {
         print_usage(stderr);
@@ -575,7 +737,7 @@ int main(int argc, char **argv) {
         return cmd_llvm("emit-ir", false, rest_argc, rest_argv);
     }
     if (strcmp(command, "build") == 0) {
-        return cmd_file_stub(command, rest_argc, rest_argv);
+        return cmd_build(rest_argc, rest_argv);
     }
     if (strcmp(command, "lex") == 0) {
         return cmd_lex(rest_argc, rest_argv);

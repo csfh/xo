@@ -1,10 +1,10 @@
 # xo build.
 #
-#   make         release build: build/xo
-#   make debug   ASan/UBSan build: build/debug/xo
+#   make         release build: build/xo and build/runtime/xo_rt.o
+#   make debug   ASan/UBSan build: build/debug/xo and build/runtime/xo_rt.o
 #   make test    build and run tests/*.c, tests/test_cli.sh, tests/test_lex.sh,
-#                tests/test_parse.sh, tests/test_check.sh, and tests/test_run.sh,
-#                in parallel
+#                tests/test_parse.sh, tests/test_check.sh, tests/test_run.sh,
+#                and tests/test_build.sh, in parallel
 #   make clean   remove build/
 #
 # Release, debug, and test-hooked objects live in separate trees (build/obj,
@@ -18,7 +18,7 @@ CFLAGS ?= -O2
 # `override` keeps required flags even when the user passes variables on the
 # command line (e.g. `make CFLAGS=-O3`).
 override CFLAGS   += -std=c23 -Wall -Wextra -Wpedantic -Werror
-override CPPFLAGS += -Isrc -MD -MP
+override CPPFLAGS += -Isrc -Iruntime -MD -MP
 
 # `make clean` must work even without LLVM installed.
 ifneq ($(MAKECMDGOALS),clean)
@@ -66,15 +66,19 @@ override LDLIBS   += $(LLVM_LIBS)
 DEBUG_FLAGS := -g -O0 -fsanitize=address,undefined -fno-sanitize-recover=undefined
 
 BUILD     := build
+RT_SRC    := runtime/xo_rt.c
+RT_OBJ    := $(BUILD)/runtime/xo_rt.o
 SRCS      := $(sort $(shell find src -name '*.c'))
 TEST_SRCS := $(sort $(wildcard tests/*.c))
 
-OBJS          := $(patsubst src/%.c,$(BUILD)/obj/%.o,$(SRCS))
-DEBUG_OBJS    := $(patsubst src/%.c,$(BUILD)/debug/obj/%.o,$(SRCS))
+override CPPFLAGS += -DXO_RUNTIME_OBJ=\"$(abspath $(RT_OBJ))\"
+
+OBJS           := $(patsubst src/%.c,$(BUILD)/obj/%.o,$(SRCS)) $(BUILD)/obj/runtime/xo_rt.o
+DEBUG_OBJS     := $(patsubst src/%.c,$(BUILD)/debug/obj/%.o,$(SRCS)) $(BUILD)/debug/obj/runtime/xo_rt.o
 # Everything except main.c, compiled with -DXO_TEST and linked into test binaries.
-TEST_LIB_OBJS := $(patsubst src/%.c,$(BUILD)/debug/test_obj/%.o,$(filter-out src/main.c,$(SRCS)))
-TEST_OBJS     := $(patsubst tests/%.c,$(BUILD)/debug/tests/%.o,$(TEST_SRCS))
-TEST_BINS     := $(TEST_OBJS:.o=)
+TEST_LIB_OBJS  := $(patsubst src/%.c,$(BUILD)/debug/test_obj/%.o,$(filter-out src/main.c,$(SRCS))) $(BUILD)/debug/test_obj/runtime/xo_rt.o
+TEST_OBJS      := $(patsubst tests/%.c,$(BUILD)/debug/tests/%.o,$(TEST_SRCS))
+TEST_BINS      := $(TEST_OBJS:.o=)
 
 RELEASE_FLAGS_STAMP := $(BUILD)/.flags
 DEBUG_FLAGS_STAMP   := $(BUILD)/debug/.flags
@@ -97,9 +101,27 @@ endif
 # Keep intermediate test objects around so dependency tracking can reuse them.
 .SECONDARY: $(TEST_OBJS) $(TEST_LIB_OBJS)
 
-all: $(BUILD)/xo
+all: $(BUILD)/xo $(RT_OBJ)
 
-debug: $(BUILD)/debug/xo
+debug: $(BUILD)/debug/xo $(RT_OBJ)
+
+# Standalone PIC runtime object linked into AOT executables by `xo build`
+# (never built with sanitizers, even when invoked via build/debug/xo).
+$(RT_OBJ): $(RT_SRC) runtime/xo_rt.h Makefile $(RELEASE_FLAGS_STAMP)
+	@mkdir -p $(@D)
+	$(CC) -Iruntime -MD -MP $(CFLAGS) -fPIC -c $< -o $@
+
+$(BUILD)/obj/runtime/xo_rt.o: $(RT_SRC) runtime/xo_rt.h Makefile $(RELEASE_FLAGS_STAMP)
+	@mkdir -p $(@D)
+	$(CC) -Iruntime -MD -MP $(CFLAGS) -c $< -o $@
+
+$(BUILD)/debug/obj/runtime/xo_rt.o: $(RT_SRC) runtime/xo_rt.h Makefile $(DEBUG_FLAGS_STAMP)
+	@mkdir -p $(@D)
+	$(CC) -Iruntime -MD -MP $(CFLAGS) -c $< -o $@
+
+$(BUILD)/debug/test_obj/runtime/xo_rt.o: $(RT_SRC) runtime/xo_rt.h Makefile $(TEST_FLAGS_STAMP)
+	@mkdir -p $(@D)
+	$(CC) -Iruntime -MD -MP $(CFLAGS) -c $< -o $@
 
 $(RELEASE_FLAGS_STAMP) $(DEBUG_FLAGS_STAMP) $(TEST_FLAGS_STAMP): FORCE
 	@mkdir -p $(@D)
@@ -132,18 +154,19 @@ $(TEST_BINS): $(BUILD)/debug/tests/%: $(BUILD)/debug/tests/%.o $(TEST_LIB_OBJS) 
 	$(CC) $(CFLAGS) $(LDFLAGS) -o $@ $(filter-out Makefile %/.flags,$^) $(LDLIBS)
 
 # Runs every unit-test binary, the CLI smoke tests, and the lexer, parser,
-# checker, and run/emit-ir golden tests, all at once (tests/run_suites.sh),
+# checker, run/emit-ir, and build golden tests, all at once (tests/run_suites.sh),
 # then prints each suite's output in this order. Golden tests use the
 # sanitized binary.
-test: $(TEST_BINS) $(BUILD)/debug/xo
+test: $(TEST_BINS) $(BUILD)/debug/xo $(RT_OBJ)
 	@./tests/run_suites.sh $(TEST_BINS) \
 		'./tests/test_cli.sh $(BUILD)/debug/xo' \
 		'./tests/test_lex.sh $(BUILD)/debug/xo' \
 		'./tests/test_parse.sh $(BUILD)/debug/xo' \
 		'./tests/test_check.sh $(BUILD)/debug/xo' \
-		'./tests/test_run.sh $(BUILD)/debug/xo'
+		'./tests/test_run.sh $(BUILD)/debug/xo' \
+		'./tests/test_build.sh $(BUILD)/debug/xo'
 
 clean:
 	rm -rf $(BUILD)
 
--include $(OBJS:.o=.d) $(DEBUG_OBJS:.o=.d) $(TEST_LIB_OBJS:.o=.d) $(TEST_OBJS:.o=.d)
+-include $(OBJS:.o=.d) $(DEBUG_OBJS:.o=.d) $(TEST_OBJS:.o=.d) $(RT_OBJ:.o=.d)

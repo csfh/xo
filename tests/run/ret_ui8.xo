@@ -1,0 +1,2 @@
+; Small unsigned integer <main> return (zero-extended in AOT main wrapper).
+^ <ui8> 255

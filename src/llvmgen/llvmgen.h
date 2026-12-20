@@ -21,12 +21,23 @@
  *   fn#<node>          -> opaque ptr (placeholder; function-typed parameters
  *                         are never called indirectly in v0)
  *
- * Runtime behavior for partial integer operations
+ * Runtime behavior for partial numeric operations
  * -----------------------------------------------
  * - Division and remainder by zero (and signed INT_MIN / -1, INT_MIN % -1)
  *   branch to a trap block calling @llvm.trap().
  * - Shift counts >= bit width are masked with (bit_width - 1), matching
  *   two's-complement hardware wrapping shifts without introducing poison.
+ * - Float-to-int casts use LLVM's saturating intrinsics
+ *   (llvm.fptosi.sat / llvm.fptoui.sat): NaN maps to 0 and out-of-range or
+ *   infinite values saturate to the target integer's min/max.
+ * - Float `!=` and `!==` use IEEE-754 unordered inequality (fcmp une), so
+ *   NaN != NaN is true; ordering and `==`/`===` remain ordered.
+ *
+ * Optimization pipelines
+ * ----------------------
+ * - JIT (`xo run`): `mem2reg,instcombine,simplifycfg` for low startup latency.
+ * - AOT (`xo build`): `default<O2>` with the host LLVMTargetMachineRef for
+ *   full target-aware optimization.
  */
 
 #ifndef XO_LLVMGEN_LLVMGEN_H
@@ -118,6 +129,20 @@ typedef struct llvmgen_result_t {
  */
 [[nodiscard]] bool llvmgen_jit_run(arena_t *arena, llvmgen_result_t *res, FILE *out,
                                    const char **err);
+
+/*
+ * Configures the host target machine (PIC), sets the module triple and data
+ * layout, appends a C `main(void) -> i32` wrapper that calls `xo.0` and prints
+ * its result via the `xo_print_*` runtime helpers (nothing for unit or
+ * function values), verifies the module, optimizes it with AOT passes
+ * ("default<O2>"), and emits a native object file at `obj_path`.
+ *
+ * Ownership of `res->mod` and `res->ctx` remains with the caller (call
+ * llvmgen_dispose()). Returns true on success. On failure sets `res->error`
+ * (in `arena`), sets `res->ok = false`, and returns false.
+ */
+[[nodiscard]] bool llvmgen_emit_object(arena_t *arena, llvmgen_result_t *res,
+                                       const char *obj_path);
 
 /* Disposes `res->mod` and `res->ctx` if still owned, and nulls both fields. */
 void llvmgen_dispose(llvmgen_result_t *res);

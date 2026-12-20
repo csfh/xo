@@ -32,23 +32,28 @@ are in place.
 ## Usage
 
 ```sh
-xo run <file>     # compile and run a program via ORC LLJIT
-xo emit-ir <file> # print verified LLVM IR for a program
-xo build <file>   # compile a program to a native binary (not implemented yet)
-xo lex <file>     # print tokens for a source file
-xo parse <file>   # print the syntax tree of a source file
-xo check <file>   # resolve names, infer types, and print each function instance
-xo version        # print the xo and LLVM versions
+xo run <file>              # compile and run a program via ORC LLJIT
+xo emit-ir <file>          # print verified LLVM IR for a program
+xo build <file> [-o <out>] # compile a program to a native executable
+xo lex <file>              # print tokens for a source file
+xo parse <file>            # print the syntax tree of a source file
+xo check <file>            # resolve names, infer types, and print each function instance
+xo version                 # print the xo and LLVM versions
 ```
 
 `xo run` runs the full v0 pipeline (`lex` -> `parse` -> `check` -> `llvmgen`
 -> `LLVMVerifyModule` -> `mem2reg,instcombine,simplifycfg` -> ORC LLJIT) and
 prints the script's result (nothing for `unit`, `|` / `_` for `bool`, decimal
 for integers, and round-trip precision for floats). `xo emit-ir` prints the
-verified LLVM IR module before optimization. Both print diagnostics with notes
-exactly as `xo check` does and exit 1 on any error. Integer division and
-remainder trap on zero (and signed `INT_MIN / -1`, `INT_MIN % -1`); shift
-counts are masked to `bit_width - 1`.
+verified LLVM IR module before optimization. `xo build` emits a C `main()`
+wrapper calling `xo.0` and the shared `xo_print_*` helpers from `runtime/`,
+optimizes with `default<O2>`, emits a PIC native object file, and links it with
+`CC` (default `cc`) and `build/runtime/xo_rt.o` into `./<stem>` (or `-o <out>`).
+All three print diagnostics with notes exactly as `xo check` does and exit 1
+on any error. Integer division and remainder trap on zero (and signed
+`INT_MIN / -1`, `INT_MIN % -1`); shift counts are masked to `bit_width - 1`;
+float-to-int casts saturate (`llvm.fptosi.sat` / `llvm.fptoui.sat`); float
+`!=` and `!==` are unordered (`fcmp une`).
 
 `xo check` treats the file's top-level statements as an implicit `<main>`
 function and checks each function when it is first called, once per
@@ -134,9 +139,9 @@ If `llvm-config` isn't on your `PATH`, point the build at it:
 ## Building
 
 ```sh
-make          # release build: build/xo
-make debug    # -g -O0 with ASan and UBSan: build/debug/xo
-make test     # unit tests, CLI smoke tests, and lexer, parser, checker, and run/emit-ir golden tests
+make          # release build: build/xo and build/runtime/xo_rt.o
+make debug    # -g -O0 with ASan and UBSan: build/debug/xo and build/runtime/xo_rt.o
+make test     # unit tests, CLI smoke tests, and lexer, parser, checker, run/emit-ir, and build golden tests
 make clean    # remove build/
 ```
 
@@ -161,8 +166,8 @@ src/base/      arena allocator, string slices, growable arrays, hash map
 src/syntax/    lexer and parser
 src/types/     checker: interned types, scopes and symbols, specialization
 src/ir/        intermediate representation (planned)
-src/llvmgen/   LLVM-C code generation, verification, optimization, and ORC LLJIT
-runtime/       runtime library linked into compiled programs (planned)
+src/llvmgen/   LLVM-C code generation, verification, optimization, ORC LLJIT, and AOT object emission
+runtime/       standalone C23 runtime (value formatting linked into AOT executables)
 tests/         unit tests, one program per file
 NORTHSTAR.md   design direction and language grammar
 ```

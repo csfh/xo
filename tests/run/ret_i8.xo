@@ -1,0 +1,2 @@
+; Small signed integer <main> return (sign-extended in AOT main wrapper).
+^ <i8> -128

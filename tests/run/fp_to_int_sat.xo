@@ -1,0 +1,21 @@
+; Saturating float-to-int casts (llvm.fptosi.sat / llvm.fptoui.sat).
+$ nan = 0.0 / 0.0
+$ pos_inf = 1.0 / 0.0
+$ neg_inf = -1.0 / 0.0
+
+$ a = <i64> nan
+$ b = <ui32> nan
+$ c = <i32> (1.0e20)
+$ d = <i32> (-1.0e20)
+$ e = <i64> (1.0e20)
+$ f = <ui32> (1.0e20)
+$ g = <ui32> (-1.5)
+$ h = <i8> pos_inf
+$ i = <i8> neg_inf
+
+? a == 0 && b == 0 && c == 2147483647 && d == -2147483648 &&
+  e == 9223372036854775807 && f == 4294967295 && g == 0 &&
+  h == 127 && i == -128 {
+  ^ 1
+}
+^ 0

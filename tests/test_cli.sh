@@ -56,7 +56,7 @@ check_case() {
 check_case "version"       0 '^xo 0\.1\.0 \(LLVM [0-9]+\.[0-9]+\.[0-9]+\)$' '' version
 check_case "run_missing"   1 '' "xo run: cannot open 'tests/run/no-such-file.xo'" run tests/run/no-such-file.xo
 check_case "emit_missing"  1 '' "xo emit-ir: cannot open 'tests/emit/no-such-file.xo'" emit-ir tests/emit/no-such-file.xo
-check_case "build_file"    1 '' 'xo build foo: not implemented' build foo
+check_case "build_missing" 1 '' "xo build: cannot open 'tests/run/no-such-file.xo'" build tests/run/no-such-file.xo
 check_case "help"          0 'usage: xo <command> \[args\]' '' help
 check_case "help_lists"    0 '  help[[:space:]]+show this help message' '' help
 check_case "flag_h"        0 'usage: xo <command> \[args\]' '' -h
@@ -64,6 +64,7 @@ check_case "flag_help"     0 'usage: xo <command> \[args\]' '' --help
 check_case "no_args"       2 '' 'usage: xo <command> \[args\]'
 check_case "run_no_file"   2 '' 'xo run: expected exactly one <file>' run
 check_case "build_no_file" 2 '' 'xo build: expected exactly one <file>' build
+check_case "build_bad_opt" 2 '' "xo build: unknown option '-x'" build -x examples/fib.xo
 check_case "run_two_files" 2 '' 'xo run: expected exactly one <file>' run a b
 check_case "lex_no_file"   2 '' 'xo lex: expected exactly one <file>' lex
 check_case "lex_two_files" 2 '' 'xo lex: expected exactly one <file>' lex a b

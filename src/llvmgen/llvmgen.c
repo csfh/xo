@@ -12,13 +12,12 @@
  *    unary ops, numeric casts, calls, local loads, and `#` constant eval).
  * 4. Statement lowering (bindings, assignments, `?`/`:` chains, `*` loops
  *    with `<`/`>`, `|` matches, `^` returns, expression statements).
- * 5. Module verification, optimization pass pipeline, IR printing, and
- *    in-process ORC LLJIT execution.
+ * 5. Module verification, optimization pass pipelines, IR printing,
+ *    in-process ORC LLJIT execution, and AOT native object emission.
  */
 
 #include "llvmgen/llvmgen.h"
 
-#include <float.h>
 #include <inttypes.h>
 #include <stdarg.h>
 #include <stdint.h>
@@ -30,10 +29,16 @@
 #include <llvm-c/LLJIT.h>
 #include <llvm-c/Orc.h>
 #include <llvm-c/Target.h>
+#include <llvm-c/TargetMachine.h>
 #include <llvm-c/Transforms/PassBuilder.h>
 
+#include "xo_rt.h"
+
 /* Optimization pipeline run on the verified module before JIT execution. */
-static const char *const OPT_PIPELINE = "mem2reg,instcombine,simplifycfg";
+static const char *const JIT_OPT_PIPELINE = "mem2reg,instcombine,simplifycfg";
+
+/* Optimization pipeline run on AOT modules before object-file emission. */
+static const char *const AOT_OPT_PIPELINE = "default<O2>";
 
 /* Active loop target blocks for `<` (break) and `>` (continue). */
 typedef struct loop_ctx_t {
@@ -322,8 +327,24 @@ static LLVMValueRef emit_cast(gen_t *g, LLVMValueRef val, type_id_t src, type_id
                                        : LLVMBuildUIToFP(g->builder, val, dst_ty, "uitofp");
     }
     if (src_flt && dst_int) {
-        return type_is_signed_int(dst) ? LLVMBuildFPToSI(g->builder, val, dst_ty, "fptosi")
-                                       : LLVMBuildFPToUI(g->builder, val, dst_ty, "fptoui");
+        /* Saturating conversion: NaN -> 0, out-of-range/Inf -> integer min/max. */
+        LLVMTypeRef src_ty = llvm_type_of(g, src);
+        if (src_ty == nullptr) {
+            return nullptr;
+        }
+        bool dst_sig = type_is_signed_int(dst);
+        const char *name = dst_sig ? "llvm.fptosi.sat" : "llvm.fptoui.sat";
+        unsigned intr_id = LLVMLookupIntrinsicID(name, strlen(name));
+        if (intr_id == 0) {
+            fail(g, "missing LLVM intrinsic %s", name);
+            return nullptr;
+        }
+        LLVMTypeRef overload_tys[2] = {dst_ty, src_ty};
+        LLVMValueRef intr_fn = LLVMGetIntrinsicDeclaration(g->mod, intr_id, overload_tys, 2);
+        LLVMTypeRef intr_ty = LLVMIntrinsicGetType(g->ctx, intr_id, overload_tys, 2);
+        LLVMValueRef args[1] = {val};
+        return LLVMBuildCall2(g->builder, intr_ty, intr_fn, args, 1,
+                              dst_sig ? "fptosi.sat" : "fptoui.sat");
     }
     if (src_flt && dst_flt) {
         if (dst_bits < src_bits) {
@@ -342,7 +363,8 @@ static LLVMValueRef emit_cast(gen_t *g, LLVMValueRef val, type_id_t src, type_id
 static LLVMValueRef emit_eq(gen_t *g, LLVMValueRef lhs, LLVMValueRef rhs, type_id_t ty,
                             bool negate) {
     if (type_is_float(ty)) {
-        LLVMRealPredicate pred = negate ? LLVMRealONE : LLVMRealOEQ;
+        /* IEEE-754: NaN != NaN is true (unordered); ==/=== stays ordered. */
+        LLVMRealPredicate pred = negate ? LLVMRealUNE : LLVMRealOEQ;
         return LLVMBuildFCmp(g->builder, pred, lhs, rhs, negate ? "fne" : "feq");
     }
     LLVMIntPredicate pred = negate ? LLVMIntNE : LLVMIntEQ;
@@ -1457,12 +1479,10 @@ llvmgen_result_t llvmgen_emit(arena_t *arena, const check_t *check, const char *
     return res;
 }
 
-bool llvmgen_optimize(arena_t *arena, llvmgen_result_t *res) {
-    if (res == nullptr || !res->ok || res->mod == nullptr) {
-        return false;
-    }
+static bool run_passes(arena_t *arena, llvmgen_result_t *res, const char *pipeline,
+                       LLVMTargetMachineRef tm) {
     LLVMPassBuilderOptionsRef opts = LLVMCreatePassBuilderOptions();
-    LLVMErrorRef err = LLVMRunPasses(res->mod, OPT_PIPELINE, nullptr, opts);
+    LLVMErrorRef err = LLVMRunPasses(res->mod, pipeline, tm, opts);
     LLVMDisposePassBuilderOptions(opts);
     if (err != nullptr) {
         res->error = take_llvm_error(arena, err, "LLVM optimization failed");
@@ -1473,6 +1493,13 @@ bool llvmgen_optimize(arena_t *arena, llvmgen_result_t *res) {
         return false;
     }
     return true;
+}
+
+bool llvmgen_optimize(arena_t *arena, llvmgen_result_t *res) {
+    if (res == nullptr || !res->ok || res->mod == nullptr) {
+        return false;
+    }
+    return run_passes(arena, res, JIT_OPT_PIPELINE, nullptr);
 }
 
 bool llvmgen_print_ir(const llvmgen_result_t *res, FILE *out) {
@@ -1498,58 +1525,57 @@ static void print_result(type_id_t ty, LLVMOrcExecutorAddress addr, FILE *out) {
     }
     case TYPE_BOOL: {
         uint8_t (*fn)(void) = (uint8_t (*)(void))(uintptr_t)addr;
-        bool val = (fn() & 1u) != 0;
-        fprintf(out, "%s\n", val ? "|" : "_");
+        xo_fprint_bool(out, fn());
         break;
     }
     case TYPE_I8: {
         int8_t (*fn)(void) = (int8_t (*)(void))(uintptr_t)addr;
-        fprintf(out, "%" PRId8 "\n", fn());
+        xo_fprint_i64(out, fn());
         break;
     }
     case TYPE_I16: {
         int16_t (*fn)(void) = (int16_t (*)(void))(uintptr_t)addr;
-        fprintf(out, "%" PRId16 "\n", fn());
+        xo_fprint_i64(out, fn());
         break;
     }
     case TYPE_I32: {
         int32_t (*fn)(void) = (int32_t (*)(void))(uintptr_t)addr;
-        fprintf(out, "%" PRId32 "\n", fn());
+        xo_fprint_i64(out, fn());
         break;
     }
     case TYPE_I64: {
         int64_t (*fn)(void) = (int64_t (*)(void))(uintptr_t)addr;
-        fprintf(out, "%" PRId64 "\n", fn());
+        xo_fprint_i64(out, fn());
         break;
     }
     case TYPE_UI8: {
         uint8_t (*fn)(void) = (uint8_t (*)(void))(uintptr_t)addr;
-        fprintf(out, "%" PRIu8 "\n", fn());
+        xo_fprint_ui64(out, fn());
         break;
     }
     case TYPE_UI16: {
         uint16_t (*fn)(void) = (uint16_t (*)(void))(uintptr_t)addr;
-        fprintf(out, "%" PRIu16 "\n", fn());
+        xo_fprint_ui64(out, fn());
         break;
     }
     case TYPE_UI32: {
         uint32_t (*fn)(void) = (uint32_t (*)(void))(uintptr_t)addr;
-        fprintf(out, "%" PRIu32 "\n", fn());
+        xo_fprint_ui64(out, fn());
         break;
     }
     case TYPE_UI64: {
         uint64_t (*fn)(void) = (uint64_t (*)(void))(uintptr_t)addr;
-        fprintf(out, "%" PRIu64 "\n", fn());
+        xo_fprint_ui64(out, fn());
         break;
     }
     case TYPE_F32: {
         float (*fn)(void) = (float (*)(void))(uintptr_t)addr;
-        fprintf(out, "%.*g\n", FLT_DECIMAL_DIG, (double)fn());
+        xo_fprint_f32(out, fn());
         break;
     }
     case TYPE_F64: {
         double (*fn)(void) = (double (*)(void))(uintptr_t)addr;
-        fprintf(out, "%.*g\n", DBL_DECIMAL_DIG, fn());
+        xo_fprint_f64(out, fn());
         break;
     }
     default: {
@@ -1641,6 +1667,177 @@ bool llvmgen_jit_run(arena_t *arena, llvmgen_result_t *res, FILE *out, const cha
         }
         return false;
     }
+    return true;
+}
+
+/*
+ * Appends a C `main(void) -> i32` function to `res->mod` that calls `xo.0`,
+ * passes its return value to the matching `xo_print_*` runtime helper (when
+ * non-unit and not a function value), and returns 0.
+ */
+static bool emit_c_main(arena_t *arena, llvmgen_result_t *res) {
+    LLVMValueRef xo_main = LLVMGetNamedFunction(res->mod, "xo.0");
+    if (xo_main == nullptr) {
+        res->error = fmt_error(arena, "missing entry function xo.0");
+        res->ok = false;
+        return false;
+    }
+    LLVMTypeRef xo_main_ty = LLVMGlobalGetValueType(xo_main);
+    LLVMContextRef ctx = res->ctx;
+    LLVMTypeRef i32_ty = LLVMInt32TypeInContext(ctx);
+    LLVMTypeRef void_ty = LLVMVoidTypeInContext(ctx);
+    LLVMTypeRef main_ty = LLVMFunctionType(i32_ty, nullptr, 0, 0);
+    LLVMValueRef main_fn = LLVMAddFunction(res->mod, "main", main_ty);
+    LLVMSetLinkage(main_fn, LLVMExternalLinkage);
+
+    LLVMBuilderRef builder = LLVMCreateBuilderInContext(ctx);
+    LLVMBasicBlockRef entry = LLVMAppendBasicBlockInContext(ctx, main_fn, "entry");
+    LLVMPositionBuilderAtEnd(builder, entry);
+
+    type_id_t ty = res->main_return_type;
+    bool is_unit = ty == TYPE_UNIT;
+    LLVMValueRef val = LLVMBuildCall2(builder, xo_main_ty, xo_main, nullptr, 0,
+                                      is_unit ? "" : "res");
+
+    const char *printer_name = nullptr;
+    LLVMTypeRef printer_arg_ty = nullptr;
+    if (type_is_signed_int(ty)) {
+        printer_name = "xo_print_i64";
+        printer_arg_ty = LLVMInt64TypeInContext(ctx);
+        if (type_bits(ty) < 64) {
+            val = LLVMBuildSExt(builder, val, printer_arg_ty, "sext");
+        }
+    } else if (type_is_unsigned_int(ty)) {
+        printer_name = "xo_print_ui64";
+        printer_arg_ty = LLVMInt64TypeInContext(ctx);
+        if (type_bits(ty) < 64) {
+            val = LLVMBuildZExt(builder, val, printer_arg_ty, "zext");
+        }
+    } else if (ty == TYPE_BOOL) {
+        printer_name = "xo_print_bool";
+        printer_arg_ty = LLVMInt8TypeInContext(ctx);
+        val = LLVMBuildZExt(builder, val, printer_arg_ty, "zext");
+    } else if (ty == TYPE_F32) {
+        printer_name = "xo_print_f32";
+        printer_arg_ty = LLVMFloatTypeInContext(ctx);
+    } else if (ty == TYPE_F64) {
+        printer_name = "xo_print_f64";
+        printer_arg_ty = LLVMDoubleTypeInContext(ctx);
+    }
+
+    if (printer_name != nullptr) {
+        LLVMTypeRef params[1] = {printer_arg_ty};
+        LLVMTypeRef fn_ty = LLVMFunctionType(void_ty, params, 1, 0);
+        LLVMValueRef printer = LLVMAddFunction(res->mod, printer_name, fn_ty);
+        LLVMValueRef args[1] = {val};
+        LLVMBuildCall2(builder, fn_ty, printer, args, 1, "");
+    }
+
+    LLVMBuildRet(builder, LLVMConstInt(i32_ty, 0, 0));
+    LLVMDisposeBuilder(builder);
+    return true;
+}
+
+bool llvmgen_emit_object(arena_t *arena, llvmgen_result_t *res, const char *obj_path) {
+    if (res == nullptr || !res->ok || res->mod == nullptr || res->ctx == nullptr) {
+        if (res != nullptr) {
+            res->error = fmt_error(arena, "no verified LLVM module to emit");
+            res->ok = false;
+        }
+        return false;
+    }
+    if (obj_path == nullptr || obj_path[0] == '\0') {
+        res->error = fmt_error(arena, "empty object output path");
+        res->ok = false;
+        return false;
+    }
+
+    LLVMInitializeNativeTarget();
+    LLVMInitializeNativeAsmPrinter();
+
+    char *triple = LLVMGetDefaultTargetTriple();
+    char *cpu = LLVMGetHostCPUName();
+    char *features = LLVMGetHostCPUFeatures();
+    LLVMTargetRef target = nullptr;
+    char *msg = nullptr;
+
+    if (LLVMGetTargetFromTriple(triple, &target, &msg) != 0) {
+        res->error = fmt_error(arena, "failed to get target for '%s': %s", triple,
+                               msg != nullptr ? msg : "unknown error");
+        if (msg != nullptr) {
+            LLVMDisposeMessage(msg);
+        }
+        LLVMDisposeMessage(features);
+        LLVMDisposeMessage(cpu);
+        LLVMDisposeMessage(triple);
+        res->ok = false;
+        return false;
+    }
+    if (msg != nullptr) {
+        LLVMDisposeMessage(msg);
+        msg = nullptr;
+    }
+
+    LLVMTargetMachineRef tm = LLVMCreateTargetMachine(
+        target, triple, cpu, features, LLVMCodeGenLevelDefault, LLVMRelocPIC,
+        LLVMCodeModelDefault);
+    LLVMDisposeMessage(features);
+    LLVMDisposeMessage(cpu);
+
+    if (tm == nullptr) {
+        res->error = fmt_error(arena, "failed to create target machine for '%s'", triple);
+        LLVMDisposeMessage(triple);
+        res->ok = false;
+        return false;
+    }
+
+    LLVMSetTarget(res->mod, triple);
+    LLVMDisposeMessage(triple);
+
+    LLVMTargetDataRef dl = LLVMCreateTargetDataLayout(tm);
+    LLVMSetModuleDataLayout(res->mod, dl);
+    LLVMDisposeTargetData(dl);
+
+    if (!emit_c_main(arena, res)) {
+        LLVMDisposeTargetMachine(tm);
+        return false;
+    }
+
+    if (LLVMVerifyModule(res->mod, LLVMReturnStatusAction, &msg) != 0) {
+        res->error = fmt_error(arena, "LLVM module verification failed: %s",
+                               msg != nullptr ? msg : "unknown error");
+        if (msg != nullptr) {
+            LLVMDisposeMessage(msg);
+        }
+        LLVMDisposeTargetMachine(tm);
+        res->ok = false;
+        return false;
+    }
+    if (msg != nullptr) {
+        LLVMDisposeMessage(msg);
+        msg = nullptr;
+    }
+
+    if (!run_passes(arena, res, AOT_OPT_PIPELINE, tm)) {
+        LLVMDisposeTargetMachine(tm);
+        return false;
+    }
+
+    if (LLVMTargetMachineEmitToFile(tm, res->mod, obj_path, LLVMObjectFile, &msg) != 0) {
+        res->error = fmt_error(arena, "failed to emit object '%s': %s", obj_path,
+                               msg != nullptr ? msg : "unknown error");
+        if (msg != nullptr) {
+            LLVMDisposeMessage(msg);
+        }
+        LLVMDisposeTargetMachine(tm);
+        res->ok = false;
+        return false;
+    }
+    if (msg != nullptr) {
+        LLVMDisposeMessage(msg);
+    }
+
+    LLVMDisposeTargetMachine(tm);
     return true;
 }
 

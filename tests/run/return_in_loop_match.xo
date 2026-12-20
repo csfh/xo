@@ -1,0 +1,13 @@
+; Early ^ inside a loop and a match at <main> level.
+~ i = 0
+* {
+  ~ i = i + 1
+  | i {
+    3 {
+      ^ i * 10
+    }
+    : {
+      >
+    }
+  }
+}
