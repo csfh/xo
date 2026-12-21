@@ -1,0 +1,2 @@
+tests/golden/check/closures_err_incompat_list.xo:8:10: error: cannot infer parameter types of function value
+tests/golden/check/closures_err_incompat_list.xo:8:14: error: incompatible function arities: 1 and 2

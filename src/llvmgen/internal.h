@@ -92,6 +92,10 @@ unsigned lg_type_bits(type_id_t id);
 LLVMTypeRef lg_llvm_list_header_type(LLVMContextRef ctx);
 LLVMTypeRef lg_llvm_type_of_raw(LLVMContextRef ctx, const type_table_t *types,
                                 const shape_info_array_t *shapes, type_id_t id);
+void lg_llvm_type_size_align(LLVMTypeRef t, uint64_t *size_out, uint64_t *align_out);
+LLVMTypeRef lg_llvm_sum_type_of_raw(LLVMContextRef ctx, const type_table_t *types,
+                                    const shape_info_array_t *shapes, uint32_t nshapes,
+                                    type_id_t id);
 LLVMTypeRef lg_llvm_type_of(gen_t *g, type_id_t id);
 void lg_emit_trap_if(gen_t *g, LLVMValueRef cond, const char *reason);
 LLVMValueRef lg_get_rt_fn(LLVMModuleRef mod, LLVMContextRef ctx, const char *name,
@@ -105,10 +109,12 @@ bool lg_emit_main_value_printer(arena_t *arena, llvmgen_result_t *res,
                                 const char *target_fn_name, const char *fn_name,
                                 bool returns_i32, bool print_it);
 bool lg_type_is_rc_cap_raw(const type_table_t *types, const shape_info_array_t *shapes,
-                          type_id_t *const *sft, type_id_t tid, uint32_t depth);
+                          type_id_t *const *sft, const node_id_t *cap_fn_nodes,
+                          uint32_t n_cap_fn_nodes, type_id_t tid, uint32_t depth);
 void lg_emit_rc_op_raw(LLVMContextRef ctx, LLVMModuleRef mod, LLVMBuilderRef builder,
                        const type_table_t *types, const shape_info_array_t *shapes,
-                       type_id_t *const *sft, type_id_t ty, LLVMValueRef val,
+                       type_id_t *const *sft, const node_id_t *cap_fn_nodes,
+                       uint32_t n_cap_fn_nodes, type_id_t ty, LLVMValueRef val,
                        bool is_retain);
 bool lg_create_host_tm(arena_t *arena, LLVMTargetMachineRef *tm_out,
                        char **triple_out, const char **err_out);
@@ -137,4 +143,30 @@ void lg_emit_print_value(arena_t *arena, LLVMContextRef ctx, LLVMModuleRef mod,
                          type_id_t ty, LLVMValueRef val, const char **err_out,
                          bool *oom_out);
 
+
+/* Shared helpers across `src/llvmgen/emit/`. */
+#include "xo_rt.h"
+static constexpr size_t XO_REGION_ABI_SIZE =
+    ((sizeof(xo_region_t) + alignof(max_align_t) - 1) / alignof(max_align_t)) *
+    alignof(max_align_t);
+LLVMTypeRef lg_llvm_str_type(LLVMContextRef ctx);
+LLVMTypeRef lg_llvm_strbuf_type(LLVMContextRef ctx);
+LLVMTypeRef lg_llvm_closure_type(LLVMContextRef ctx);
+LLVMTypeRef lg_build_env_type(gen_t *g, const ir_fn_t *target);
+LLVMValueRef lg_get_env_drop_fn(gen_t *g, uint32_t target_id);
+LLVMValueRef lg_get_closure_thunk(gen_t *g, uint32_t target_id, type_id_t closure_ty);
+LLVMValueRef lg_get_trap(gen_t *g);
+LLVMValueRef lg_get_str_const(gen_t *g, uint32_t str_id);
+LLVMValueRef lg_get_list_drop_fn(gen_t *g, type_id_t list_ty);
+LLVMValueRef lg_find_region_alloca(const gen_t *g, uint32_t scope_id);
+LLVMTargetDataRef lg_get_alloc_datalayout(gen_t *g);
+LLVMValueRef lg_idx_to_i64(gen_t *g, LLVMValueRef idx, type_id_t idx_ty);
+LLVMTypeRef lg_build_fn_type(gen_t *g, const ir_fn_t *fn);
+bool lg_declare_fn(gen_t *g, const ir_fn_t *fn);
+bool lg_emit_heap_inst(gen_t *g, const ir_fn_t *fn, const ir_inst_t *in, LLVMValueRef *out_val);
+void lg_emit_ir_inst(gen_t *g, const ir_inst_t *in);
+void lg_emit_fn(gen_t *g, const ir_fn_t *fn);
+bool lg_init_shapes(gen_t *g);
+
 #endif
+

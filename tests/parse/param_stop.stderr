@@ -1,6 +1,0 @@
-tests/parse/param_stop.xo:1:7: error: expected identifier
-tests/parse/param_stop.xo:4:3: error: expected identifier
-tests/parse/param_stop.xo:5:1: error: expected expression
-tests/parse/param_stop.xo:6:5: error: expected ')'
-tests/parse/param_stop.xo:6:10: error: expected ')'
-tests/parse/param_stop.xo:7:1: error: expected expression

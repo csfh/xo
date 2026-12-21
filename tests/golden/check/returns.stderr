@@ -1,0 +1,4 @@
+tests/golden/check/returns.xo:5:13: error: 'missing' returns values but can also reach its end, which returns none: option-shaped functions are not supported yet in check v0
+tests/golden/check/returns.xo:10:11: error: 'chain' returns values but can also reach its end, which returns none: option-shaped functions are not supported yet in check v0
+tests/golden/check/returns.xo:41:5: error: return type mismatch: this '^' returns i64, but 'mixed' returns bool
+tests/golden/check/returns.xo:50:7: note: in mixed(i64), called here

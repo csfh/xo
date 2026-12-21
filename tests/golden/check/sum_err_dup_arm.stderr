@@ -1,0 +1,1 @@
+tests/golden/check/sum_err_dup_arm.xo:12:3: error: duplicate '$' match arm

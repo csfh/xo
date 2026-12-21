@@ -1,0 +1,2 @@
+tests/golden/check/sum_err_missing_bang.xo:1:1: error: the script returns values but can also reach its end, which returns none: option-shaped functions are not supported yet in check v0
+tests/golden/check/sum_err_missing_bang.xo:9:1: error: non-exhaustive match on result(i64, str): missing '!' arm

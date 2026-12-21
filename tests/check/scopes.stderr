@@ -1,6 +1,0 @@
-tests/check/scopes.xo:5:3: error: 'a' is already declared (names cannot be shadowed)
-tests/check/scopes.xo:7:3: error: 'b' is already declared (names cannot be shadowed)
-tests/check/scopes.xo:10:5: error: 's' is already declared (names cannot be shadowed)
-tests/check/scopes.xo:12:7: error: 's' is already declared (names cannot be shadowed)
-tests/check/scopes.xo:16:11: error: 'p' is already declared (names cannot be shadowed)
-tests/check/scopes.xo:20:5: error: 'q' is already declared (names cannot be shadowed)

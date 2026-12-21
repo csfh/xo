@@ -1,0 +1,6 @@
+; Printing a function value is rejected.
+/ std/io
+$ f = (x) {
+  ^ x + 1
+}
+io.print(f)

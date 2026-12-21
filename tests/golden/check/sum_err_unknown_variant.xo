@@ -1,0 +1,27 @@
+% circle {
+  ~ r = 0.0
+}
+% rect {
+  ~ w = 0.0
+}
+% tri {
+  ~ b = 0.0
+}
+$ pick = (f) {
+  ? f {
+    ^ circle{ r: 1.0 }
+  }
+  ^ rect{ w: 2.0 }
+}
+$ s = pick(|)
+| s {
+  % circle {
+    ^ .r
+  }
+  % rect {
+    ^ .w
+  }
+  % tri {
+    ^ .b
+  }
+}

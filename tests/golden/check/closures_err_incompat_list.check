@@ -1,0 +1,9 @@
+instance 0 <main>() -> unit
+  #2 bind_item: fn#4 $ sym 0 f1 slot 0:0
+  #4 function: fn#4
+  #12 bind_item: fn#14 $ sym 1 f2 slot 0:1
+  #14 function: fn#14
+  #23 bind_item: <error> $ sym 5 ops slot 0:2
+  #25 list: <error>
+  #26 ident: fn#4 sym 0 f1
+  #27 ident: fn#14 sym 1 f2

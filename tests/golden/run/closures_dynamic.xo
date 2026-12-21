@@ -1,0 +1,88 @@
+; Dynamic erased callables: lists of functions/closures, mutation,
+; shape callback fields, if/match selection, reassignment, and recursion.
+
+/ std/io
+
+$ add = (a, b) {
+  ^ a + b
+}
+$ sub = (a, b) {
+  ^ a - b
+}
+$ mul = (a, b) {
+  ^ a * b
+}
+
+; Lists of functions
+$ ops = [add, mul]
+io.print(ops[0](2, 3))
+io.print(ops[1](2, 3))
+
+; Lists of capturing closures with append and element overwrite
+$ make_adder = (n) {
+  ^ (x) {
+    ^ x + n
+  }
+}
+~ fns = [make_adder(1), make_adder(2)]
+~ fns[] = make_adder(10)
+~ fns[0] = make_adder(11)
+io.print(fns[0](5) + fns[1](5) + fns[2](5))
+
+; Shape with mutable closure field
+% handler {
+  ~ cb
+}
+$ inc = (x) {
+  ^ x + 1
+}
+$ add10 = (x) {
+  ^ x + 10
+}
+~ h = handler{ cb: inc }
+io.print(h.cb(41))
+~ h.cb = add10
+io.print(h.cb(40))
+
+; Selecting functions via if and match
+$ pick = (flag) {
+  ? flag {
+    ^ add
+  }
+  ^ sub
+}
+$ pick3 = (k) {
+  | k {
+    1 {
+      ^ add
+    }
+    2 {
+      ^ sub
+    }
+    : {
+      ^ mul
+    }
+  }
+}
+$ pf = pick(|)
+$ pg = pick(_)
+$ pm = pick3(9)
+io.print(pf(10, 3))
+io.print(pg(10, 3))
+io.print(pm(4, 5))
+
+; Reassigning a mutable function variable
+~ fv = add
+io.print(fv(3, 4))
+~ fv = mul
+io.print(fv(3, 4))
+
+; Recursive function passed as a first-class value
+$ fact = (n) {
+  ? n <= 1 {
+    ^ 1
+  }
+  ^ n * fact(n - 1)
+}
+$ fs = [fact]
+io.print(fs[0](5))

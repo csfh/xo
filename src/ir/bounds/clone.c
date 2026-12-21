@@ -238,6 +238,11 @@ bool bounds_clone_loop_unchecked(arena_t *arena, ir_fn_t *fn,
             case IR_REGION_ENTER:
             case IR_REGION_EXIT:
                 break;
+            case IR_UNION_WRAP:
+            case IR_UNION_UNWRAP:
+                in.union_op.operand = RM(in.union_op.operand);
+                break;
+            case IR_UNION_TAG:
             case IR_LIST_LEN:
             case IR_RETAIN:
             case IR_RELEASE:
@@ -301,6 +306,9 @@ bool bounds_clone_loop_unchecked(arena_t *arena, ir_fn_t *fn,
                 break;
             }
             case IR_CALL: {
+                if (in.call.env != IR_VAL_NONE) {
+                    in.call.env = RM(in.call.env);
+                }
                 uint32_t start = (uint32_t)fn->args.len;
                 uint32_t orig_start = in.call.arg_start;
                 uint32_t count = in.call.arg_count;
@@ -312,6 +320,35 @@ bool bounds_clone_loop_unchecked(arena_t *arena, ir_fn_t *fn,
                     }
                 }
                 in.call.arg_start = start;
+                break;
+            }
+            case IR_CLOSURE_NEW: {
+                uint32_t start = (uint32_t)fn->args.len;
+                uint32_t orig_start = in.closure_new.arg_start;
+                uint32_t count = in.closure_new.arg_count;
+                for (uint32_t a = 0; a < count; a++) {
+                    ir_val_t av = fn->args.items[orig_start + a];
+                    if (!array_push(arena, &fn->args, RM(av))) {
+                        *oom = true;
+                        return false;
+                    }
+                }
+                in.closure_new.arg_start = start;
+                break;
+            }
+            case IR_CALL_INDIRECT: {
+                in.call_indirect.callee = RM(in.call_indirect.callee);
+                uint32_t start = (uint32_t)fn->args.len;
+                uint32_t orig_start = in.call_indirect.arg_start;
+                uint32_t count = in.call_indirect.arg_count;
+                for (uint32_t a = 0; a < count; a++) {
+                    ir_val_t av = fn->args.items[orig_start + a];
+                    if (!array_push(arena, &fn->args, RM(av))) {
+                        *oom = true;
+                        return false;
+                    }
+                }
+                in.call_indirect.arg_start = start;
                 break;
             }
             case IR_STR_BUILD: {

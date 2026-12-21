@@ -1,9 +1,0 @@
-tests/check/strings_errors.xo:5:12: error: mismatched operand types for '==': str and i64 (no implicit conversion)
-tests/check/strings_errors.xo:6:12: error: operator '<' on str is not supported yet
-tests/check/strings_errors.xo:7:13: error: operator '+' on str is not supported yet
-tests/check/strings_errors.xo:8:24: error: undefined name 'name'
-tests/check/strings_errors.xo:14:1: error: 'io.print' takes 1 argument, but 0 were given
-tests/check/strings_errors.xo:15:1: error: 'io.print' takes 1 argument, but 2 were given
-tests/check/strings_errors.xo:16:10: error: cannot pass a value of type unit to 'io.print'
-std/io/io.xo:5:23: error: cannot print a function value
-tests/check/strings_errors.xo:17:1: note: in print(fn#40), called here

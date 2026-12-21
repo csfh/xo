@@ -1,0 +1,9 @@
+shape p
+  ~ field f: fn() -> i64
+instance 0 <main>() -> p
+  #8 bind_item: fn#10 $ sym 0 g slot 0:0
+  #10 function: fn#10
+  #20 ident: fn() -> i64 sym 0 g
+  #21 named_struct: p
+instance 1 g() -> i64
+  #13 number: i64

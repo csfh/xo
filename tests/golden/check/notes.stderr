@@ -1,0 +1,10 @@
+tests/golden/check/notes.xo:4:5: error: mismatched operand types for '+': i64 and f64 (no implicit conversion)
+tests/golden/check/notes.xo:7:5: note: in add(i64, f64), called here
+tests/golden/check/notes.xo:10:9: note: in wrap(i64), called here
+tests/golden/check/notes.xo:19:5: error: condition must be bool, found i64
+tests/golden/check/notes.xo:24:8: note: in pick(i8, i64), called here
+tests/golden/check/notes.xo:29:10: error: cannot infer the return type of 'loop': every '^' depends on its own result
+tests/golden/check/notes.xo:33:5: note: in loop(i64), called here
+tests/golden/check/notes.xo:35:7: note: in start(i64), called here
+tests/golden/check/notes.xo:32:11: error: cannot infer the return type of 'start': every '^' depends on its own result
+tests/golden/check/notes.xo:35:7: note: in start(i64), called here

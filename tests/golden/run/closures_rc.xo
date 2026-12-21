@@ -1,0 +1,50 @@
+; Memory safety for RC-capturing closures under ASan+UBSan+LSan:
+; strings in loops, lists captured by nested closures, and closures in shape lists.
+
+/ std/io
+
+; RC string closure created and discarded in a loop
+$ make_greeter = (prefix) {
+  ^ (name) {
+    ^ "{prefix} {name}"
+  }
+}
+~ i = 0
+* i < 20 {
+  $ g = make_greeter("hi #{i}")
+  ? i == 19 {
+    io.print(g("xo"))
+  }
+  ~ i = i + 1
+}
+
+; RC list captured across nested closures
+$ make_summer = (base) {
+  ^ (k) {
+    ^ (extra) {
+      ~ s = k + extra
+      * v: base {
+        ~ s = s + v
+      }
+      ^ s
+    }
+  }
+}
+~ xs = [1, 2, 3]
+~ xs[] = 4
+$ sum = make_summer(xs)(10)
+io.print(sum(5))
+
+; RC closures stored and replaced inside a list of shapes
+% box {
+  ~ f
+}
+$ mk = (s) {
+  ^ (t) {
+    ^ "{s}{t}"
+  }
+}
+~ items = [box{ f: mk("a") }]
+~ items[] = box{ f: mk("x") }
+~ items[1] = box{ f: mk("b") }
+io.print(items[0].f(items[1].f("")))

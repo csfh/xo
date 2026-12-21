@@ -1,5 +1,0 @@
-tests/check/shapes_literal_errors.xo:11:7: error: missing required field 'req' in 'item' literal
-tests/check/shapes_literal_errors.xo:12:21: error: shape 'item' has no field 'extra'
-tests/check/shapes_literal_errors.xo:13:21: error: duplicate field 'req' in 'item' literal
-tests/check/shapes_literal_errors.xo:14:21: error: 'm' of shape 'item' is a method, not a field
-tests/check/shapes_literal_errors.xo:15:26: error: field 'opt' of shape 'item' expects i64, found f64

@@ -1,0 +1,5 @@
+tests/golden/parse/recover.xo:1:2: error: expected identifier
+tests/golden/parse/recover.xo:2:3: error: expected identifier
+tests/golden/parse/recover.xo:5:2: error: expected expression
+tests/golden/parse/recover.xo:6:1: error: expected ')'
+tests/golden/parse/recover.xo:7:9: error: trailing comma

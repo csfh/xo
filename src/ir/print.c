@@ -103,6 +103,11 @@ bool ir_print(const ir_module_t *mod, FILE *out) {
         }
         fprintf(out, ") -> %s\n", type_name(mod->types, fn->return_type, a, sizeof a));
 
+        for (uint32_t c = 0; c < fn->ncaptures; c++) {
+            fprintf(out, "  cap %" PRIu32 " slot %" PRIu32 " %s\n", c, fn->captures[c],
+                    type_name(mod->types, fn->slots.items[fn->captures[c]].type, a, sizeof a));
+        }
+
         for (size_t s = 0; s < fn->slots.len; s++) {
             const ir_slot_t *sl = &fn->slots.items[s];
             if (sl->type == TYPE_NONE) {
@@ -153,8 +158,36 @@ bool ir_print(const ir_module_t *mod, FILE *out) {
                     fprintf(out, "%%%" PRIu32 " = const.unit", in->result);
                     break;
                 case IR_CONST_FN:
-                    fprintf(out, "%%%" PRIu32 " = const.fn %s", in->result,
-                            type_name(mod->types, in->type, a, sizeof a));
+                    if (in->fn_ref.target != INSTANCE_NONE) {
+                        fprintf(out, "%%%" PRIu32 " = const.fn fn %" PRIu32 " %s", in->result,
+                                in->fn_ref.target, type_name(mod->types, in->type, a, sizeof a));
+                    } else {
+                        fprintf(out, "%%%" PRIu32 " = const.fn %s", in->result,
+                                type_name(mod->types, in->type, a, sizeof a));
+                    }
+                    break;
+                case IR_CLOSURE_NEW:
+                    fprintf(out, "%%%" PRIu32 " = closure.new fn %" PRIu32 "(", in->result,
+                            in->closure_new.target);
+                    for (uint32_t k = 0; k < in->closure_new.arg_count; k++) {
+                        fprintf(out, "%s%%%" PRIu32, k > 0 ? ", " : "",
+                                fn->args.items[in->closure_new.arg_start + k]);
+                    }
+                    fputc(')', out);
+                    if (in->closure_new.kind == IR_ALLOC_REGION) {
+                        fprintf(out, " region %" PRIu32, in->closure_new.scope_id);
+                    } else if (in->closure_new.kind == IR_ALLOC_RC) {
+                        fputs(" rc", out);
+                    }
+                    break;
+                case IR_CALL_INDIRECT:
+                    fprintf(out, "%%%" PRIu32 " = call.indirect %%%" PRIu32 "(", in->result,
+                            in->call_indirect.callee);
+                    for (uint32_t k = 0; k < in->call_indirect.arg_count; k++) {
+                        fprintf(out, "%s%%%" PRIu32, k > 0 ? ", " : "",
+                                fn->args.items[in->call_indirect.arg_start + k]);
+                    }
+                    fputc(')', out);
                     break;
                 case IR_ALLOC:
                     fprintf(out, "%%%" PRIu32 " = alloc %s", in->result,
@@ -326,6 +359,20 @@ bool ir_print(const ir_module_t *mod, FILE *out) {
                     }
                     fputc(')', out);
                     break;
+                case IR_UNION_WRAP:
+                    fprintf(out, "%%%" PRIu32 " = union.wrap %s #%" PRIu32 " %%%" PRIu32,
+                            in->result, type_name(mod->types, in->type, a, sizeof a),
+                            in->union_op.variant_idx, in->union_op.operand);
+                    break;
+                case IR_UNION_TAG:
+                    fprintf(out, "%%%" PRIu32 " = union.tag %s %%%" PRIu32, in->result,
+                            type_name(mod->types, in->aux_type, a, sizeof a), in->unop.operand);
+                    break;
+                case IR_UNION_UNWRAP:
+                    fprintf(out, "%%%" PRIu32 " = union.unwrap %s #%" PRIu32 " %%%" PRIu32,
+                            in->result, type_name(mod->types, in->type, a, sizeof a),
+                            in->union_op.variant_idx, in->union_op.operand);
+                    break;
                 case IR_PRINT:
                     fprintf(out, "print %s %%%" PRIu32,
                             type_name(mod->types, in->aux_type, a, sizeof a), in->unop.operand);
@@ -361,7 +408,9 @@ bool ir_print(const ir_module_t *mod, FILE *out) {
                         blk->term.cond, blk->term.target, blk->term.else_bb);
                 break;
             case IR_TERM_RET:
-                if (blk->term.ret_val == IR_VAL_NONE) {
+                if (blk->term.err_exit) {
+                    fputs("ret err_exit\n", out);
+                } else if (blk->term.ret_val == IR_VAL_NONE) {
                     fputs("ret\n", out);
                 } else {
                     fprintf(out, "ret %%%" PRIu32 "\n", blk->term.ret_val);

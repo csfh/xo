@@ -1,0 +1,46 @@
+; IR golden for result/error returns and shape unions.
+
+% circle {
+  ~ r = 0.0
+}
+
+% rect {
+  ~ w = 0.0
+}
+
+$ div = (a, b) {
+  ? b == 0 {
+    ! 'zero'
+  }
+  ^ a / b
+}
+
+$ pick = (f) {
+  ? f {
+    ^ circle{ r: 1.0 }
+  }
+  ^ rect{ w: 2.0 }
+}
+
+$ area = (s) {
+  | s {
+    % circle {
+      ^ .r
+    }
+    % rect {
+      ^ .w
+    }
+  }
+}
+
+$ r = div(6, 2)
+$ u = pick(|)
+$ a = area(u)
+| r {
+  $ v {
+    ^ v
+  }
+  ! e {
+    ^ 0
+  }
+}

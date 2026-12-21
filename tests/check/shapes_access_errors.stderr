@@ -1,5 +1,0 @@
-tests/check/shapes_access_errors.xo:12:3: error: cannot assign to field of 'imm': it is immutable, bound with '$'
-tests/check/shapes_access_errors.xo:13:6: error: cannot assign to field 'x' of shape 'point': it is immutable, bound with '$'
-tests/check/shapes_access_errors.xo:14:8: error: unexpected token
-tests/check/shapes_access_errors.xo:15:14: error: method 'sum' of shape 'point' is not a value (call it with '()')
-tests/check/shapes_access_errors.xo:16:14: error: '.' can only be used inside a method

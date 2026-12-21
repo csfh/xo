@@ -1,0 +1,141 @@
+; shapes.xo - Tagged unions, result/error returns, and exhaustive matching.
+;
+; Run with:   xo run examples/shapes.xo
+; Build with: xo build examples/shapes.xo
+
+/ std/io
+
+% circle {
+  ~ r = 0.0
+}
+
+@ circle {
+  $ area = () {
+    ^ 3.141592653589793 * .r * .r
+  }
+}
+
+% rect {
+  ~ w = 0.0
+  ~ h = 0.0
+}
+
+@ rect {
+  $ area = () {
+    ^ .w * .h
+  }
+}
+
+% triangle {
+  ~ base = 0.0
+  ~ height = 0.0
+}
+
+@ triangle {
+  $ area = () {
+    ^ 0.5 * .base * .height
+  }
+}
+
+; Error return (`!`) paired with `^` produces result(f64, str).
+$ safe_div = (a, b) {
+  ? b == 0.0 {
+    ! 'division by zero'
+  }
+  ^ a / b
+}
+
+; Multiple shape returns unify into union(circle, rect, triangle).
+$ make_shape = (kind, a, b) {
+  | kind {
+    'circle' {
+      ? a <= 0.0 {
+        ! 'circle radius must be positive'
+      }
+      ^ circle{ r: a }
+    }
+    'rect' {
+      ? a <= 0.0 || b <= 0.0 {
+        ! 'rect sides must be positive'
+      }
+      ^ rect{ w: a, h: b }
+    }
+    'triangle' {
+      ? a <= 0.0 || b <= 0.0 {
+        ! 'triangle dimensions must be positive'
+      }
+      ^ triangle{ base: a, height: b }
+    }
+    : {
+      ! "unknown shape '{kind}'"
+    }
+  }
+}
+
+; Exhaustive `% shape` match using `.` receiver access and subject narrowing.
+$ shape_area = (s) {
+  | s {
+    % circle {
+      ^ .area()
+    }
+    % rect {
+      ^ s.area()
+    }
+    % triangle {
+      ^ .area()
+    }
+  }
+}
+
+$ describe_shape = (s) {
+  | s {
+    % circle {
+      ^ "circle r={.r} (area={.area()})"
+    }
+    % rect {
+      ^ "rect {s.w}x{s.h} (area={s.area()})"
+    }
+    % triangle {
+      ^ "triangle {s.base}x{s.height} (area={.area()})"
+    }
+  }
+}
+
+; Report success or failure from a result(union(...), str).
+$ report = (kind, a, b) {
+  $ res = make_shape(kind, a, b)
+  | res {
+    $ s {
+      io.print("ok:  {describe_shape(s)}")
+    }
+    ! err {
+      io.print("err: {err}")
+    }
+  }
+}
+
+io.print('--- validated constructors ---')
+report('circle', 2.0, 0.0)
+report('rect', 3.0, 4.0)
+report('triangle', 6.0, 5.0)
+report('circle', -1.0, 0.0)
+report('hexagon', 2.0, 2.0)
+
+io.print('--- union list ---')
+$ scene = [
+  circle{ r: 1.0 },
+  rect{ w: 4.0, h: 5.0 },
+  triangle{ base: 3.0, height: 8.0 }
+]
+~ total = 0.0
+* item: scene {
+  ~ total = total + shape_area(item)
+  io.print(item)
+}
+io.print("total area: {total}")
+
+io.print('--- result arithmetic ---')
+$ avg = safe_div(total, <f64> (scene.len))
+$ bad = safe_div(total, 0.0)
+io.print("avg={avg}")
+io.print("bad={bad}")

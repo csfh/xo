@@ -1,0 +1,2 @@
+tests/golden/check/recursion_edges.xo:4:7: error: undefined name 'nope'
+tests/golden/check/recursion_edges.xo:11:10: error: 'down' returns values but can also reach its end, which returns none: option-shaped functions are not supported yet in check v0

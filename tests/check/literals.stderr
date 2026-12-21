@@ -1,4 +1,0 @@
-tests/check/literals.xo:45:9: error: literal '256' is out of range for ui8
-tests/check/literals.xo:48:7: note: in reset(ui8), called here
-tests/check/literals.xo:63:9: error: cannot negate a value of unsigned type ui8
-tests/check/literals.xo:65:7: note: in unsigned(ui8), called here

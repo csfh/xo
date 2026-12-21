@@ -1,0 +1,21 @@
+instance 0 <main>() -> unit
+  #2 bind_item: fn#4 $ sym 0 make_adder slot 0:0
+  #4 function: fn#4
+  #16 bind_item: fn(i64) -> i64 $ sym 4 f slot 0:1
+  #18 ident: fn#4 sym 0 make_adder
+  #19 call: fn(i64) -> i64 -> instance 1
+  #20 number: i64
+  #22 bind_item: i64 $ sym 5 ok slot 0:2
+  #24 ident: fn(i64) -> i64 sym 4 f
+  #25 call: i64
+  #26 number: i64
+  #28 bind_item: str $ sym 6 s slot 0:3
+  #30 string: str
+instance 1 make_adder(i64) -> fn(i64) -> i64
+  #5 ident: i64 param sym 1 n slot 1:0
+  #8 function: fn(i64) -> i64
+instance 2 <fn#8>(i64) -> i64
+  #9 ident: i64 param sym 2 x slot 2:0
+  #12 ident: i64 sym 2 x
+  #13 ident: i64 sym 3 n
+  #14 binary: i64

@@ -1,0 +1,9 @@
+; Calling a closure with an argument type mismatch after its signature is fixed.
+$ make_adder = (n) {
+  ^ (x) {
+    ^ x + n
+  }
+}
+$ f = make_adder(5)
+$ ok = f(1)
+^ f(|)

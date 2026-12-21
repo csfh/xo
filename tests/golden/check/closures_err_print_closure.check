@@ -1,0 +1,19 @@
+instance 0 <main>() -> unit
+  #7 bind_item: fn#9 $ sym 4 make_adder slot 2:1
+  #9 function: fn#9
+  #21 bind_item: <error> $ sym 8 f slot 2:2
+  #23 ident: fn#9 sym 4 make_adder
+  #24 call: <error> -> instance 1
+  #25 number: i64
+  #28 field: fn#39
+  #30 call: unit -> instance 2
+  #31 ident: <error> sym 8 f
+  #37 bind_item: fn#39 $ sym 1 print slot 0:0
+  #39 function: fn#39
+instance 1 make_adder(i64) -> <error>
+  #10 ident: i64 param sym 5 n slot 3:0
+  #13 function: fn#13
+instance 2 print(fn(?#0)) -> unit
+  #40 ident: <error> param sym 2 x slot 1:0
+  #46 call: unit
+  #47 ident: <error> sym 2 x

@@ -1,0 +1,17 @@
+circle{ r: 2 }
+rect{ w: 3, h: 4 }
+s1=circle{ r: 2 } s2=rect{ w: 3, h: 4 }
+12
+12
+2
+12
+12
+12
+10
+found at 1
+not found
+|
+_
+|
+|
+_

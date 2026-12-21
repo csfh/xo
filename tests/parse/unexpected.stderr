@@ -1,2 +1,0 @@
-tests/parse/unexpected.xo:1:3: error: expected identifier
-tests/parse/unexpected.xo:2:5: error: unexpected token

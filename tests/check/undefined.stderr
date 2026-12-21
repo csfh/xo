@@ -1,4 +1,0 @@
-tests/check/undefined.xo:2:7: error: 'b' is used before its definition
-tests/check/undefined.xo:4:7: error: 'c' is used before its definition
-tests/check/undefined.xo:5:7: error: undefined name 'nope'
-tests/check/undefined.xo:7:9: error: 'LATER' is used before its definition

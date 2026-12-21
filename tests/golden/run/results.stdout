@@ -1,0 +1,16 @@
+ok(5)
+err("div by zero")
+r1=ok(5) r2=err("div by zero")
+ok:5
+fallback
+ok(unit)
+err("negative")
+ok(8)
+err("div by zero")
+|
+_
+_
+|
+|
+|
+_

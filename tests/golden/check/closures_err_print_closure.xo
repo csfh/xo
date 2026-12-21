@@ -1,0 +1,9 @@
+; Printing a closure value is rejected.
+/ std/io
+$ make_adder = (n) {
+  ^ (x) {
+    ^ x + n
+  }
+}
+$ f = make_adder(5)
+io.print(f)

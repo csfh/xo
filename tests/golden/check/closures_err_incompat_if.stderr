@@ -1,0 +1,2 @@
+tests/golden/check/closures_err_incompat_if.xo:12:3: error: incompatible function arities: 1 and 2
+tests/golden/check/closures_err_incompat_if.xo:14:7: note: in pick(bool), called here

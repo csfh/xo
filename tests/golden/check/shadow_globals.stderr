@@ -1,0 +1,6 @@
+tests/golden/check/shadow_globals.xo:10:5: error: cannot assign to 'i' here: it is captured by value from an enclosing function
+tests/golden/check/shadow_globals.xo:12:5: error: cannot assign to 'count' here: it is captured by value from an enclosing function
+tests/golden/check/shadow_globals.xo:13:5: error: cannot assign to 'f': it is immutable, bound with '$'
+tests/golden/check/shadow_globals.xo:27:5: error: 'g' is already declared outside this function (names cannot be shadowed)
+tests/golden/check/shadow_globals.xo:28:5: error: 'LIMIT' is already declared outside this function (names cannot be shadowed)
+tests/golden/check/shadow_globals.xo:34:3: error: 'm' is already declared (names cannot be shadowed)

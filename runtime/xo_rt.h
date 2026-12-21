@@ -271,4 +271,8 @@ void xo_rt_set_stop_hook(void (*hook)(void));
 void xo_sleep_ms(int64_t ms);
 int64_t xo_now_ms(void);
 
+/* Flags an unhandled `!` error return from `<main>` (exits with status 1). */
+void xo_set_err_exit(void);
+int xo_take_err_exit(void);
+
 #endif

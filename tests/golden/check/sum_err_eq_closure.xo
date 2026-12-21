@@ -1,0 +1,11 @@
+$ mk = (flag) {
+  ? flag {
+    ^ (x) {
+      ^ x + 1
+    }
+  }
+  ! 'fail'
+}
+$ a = mk(|)
+$ b = mk(_)
+$ eq = a == b

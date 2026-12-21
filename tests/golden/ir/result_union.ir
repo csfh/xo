@@ -1,0 +1,133 @@
+str 0 "zero"
+fn 0 <main>() -> i64
+  slot 0 scope 0 fn#18 $ div
+  slot 1 scope 0 fn#36 $ pick
+  slot 2 scope 0 fn#61 $ area
+  slot 3 scope 0 result(i64, str) $ r
+  slot 4 scope 0 union(circle, rect) $ u
+  slot 5 scope 0 f64 $ a
+  slot 6 scope 8 i64 $ v
+  slot 7 scope 9 str $ e
+  slot 8 scope 0 result(i64, str) ~
+  block 0 (entry):
+    scope.enter 0
+    %0 = const.int i64 6
+    %1 = const.int i64 2
+    %2 = call fn 1(%0, %1)
+    store slot 3, %2
+    %3 = const.bool |
+    %4 = call fn 2(%3)
+    store slot 4, %4
+    %5 = load union(circle, rect) slot 4
+    %6 = call fn 3(%5)
+    store slot 5, %6
+    %7 = load result(i64, str) slot 3
+    store slot 8, %7
+    %8 = load result(i64, str) slot 8
+    %9 = union.tag result(i64, str) %8
+    %10 = const.int ui8 0
+    %11 = binop == ui8 %9, %10
+    cond_br %11, block 1, block 2
+  block 1 (match.ok):
+    scope.enter 8
+    %12 = load result(i64, str) slot 8
+    %13 = union.unwrap i64 #0 %12
+    store slot 6, %13
+    %14 = load i64 slot 6
+    scope.exit 8
+    scope.exit 0
+    ret %14
+  block 2 (match.next):
+    br block 3
+  block 3 (match.err):
+    scope.enter 9
+    %15 = load result(i64, str) slot 8
+    %16 = union.unwrap str #1 %15
+    store slot 7, %16
+    %17 = const.int i64 0
+    scope.exit 9
+    scope.exit 0
+    ret %17
+fn 1 div(i64, i64) -> result(i64, str)
+  slot 0 scope 1 i64 param a
+  slot 1 scope 1 i64 param b
+  block 0 (entry):
+    scope.enter 1
+    %0 = load i64 slot 1
+    %1 = const.int i64 0
+    %2 = binop == i64 %0, %1
+    cond_br %2, block 2, block 3
+  block 1 (if.end):
+    %5 = load i64 slot 0
+    %6 = load i64 slot 1
+    %7 = binop / i64 %5, %6
+    %8 = union.wrap result(i64, str) #0 %7
+    scope.exit 1
+    ret %8
+  block 2 (if.then):
+    scope.enter 2
+    %3 = const.str 0
+    %4 = union.wrap result(i64, str) #1 %3
+    scope.exit 2
+    scope.exit 1
+    ret %4
+  block 3 (if.next):
+    br block 1
+fn 2 pick(bool) -> union(circle, rect)
+  slot 0 scope 3 bool param f
+  block 0 (entry):
+    scope.enter 3
+    %0 = load bool slot 0
+    cond_br %0, block 2, block 3
+  block 1 (if.end):
+    %4 = const.float f64 2
+    %5 = struct.init rect(%4)
+    %6 = union.wrap union(circle, rect) #1 %5
+    scope.exit 3
+    ret %6
+  block 2 (if.then):
+    scope.enter 4
+    %1 = const.float f64 1
+    %2 = struct.init circle(%1)
+    %3 = union.wrap union(circle, rect) #0 %2
+    scope.exit 4
+    scope.exit 3
+    ret %3
+  block 3 (if.next):
+    br block 1
+fn 3 area(union(circle, rect)) -> f64
+  slot 0 scope 5 union(circle, rect) param s
+  slot 1 scope 5 union(circle, rect) ~
+  slot 2 scope 5 circle ~
+  slot 3 scope 5 rect ~
+  block 0 (entry):
+    scope.enter 5
+    %0 = load union(circle, rect) slot 0
+    store slot 1, %0
+    %1 = load union(circle, rect) slot 1
+    %2 = union.tag union(circle, rect) %1
+    %3 = const.int ui8 0
+    %4 = binop == ui8 %2, %3
+    cond_br %4, block 1, block 2
+  block 1 (match.shape):
+    scope.enter 6
+    %5 = load union(circle, rect) slot 1
+    %6 = union.unwrap circle #0 %5
+    store slot 2, %6
+    %7 = load circle slot 2
+    %8 = field.get circle.r %7
+    scope.exit 6
+    scope.exit 5
+    ret %8
+  block 2 (match.next):
+    br block 3
+  block 3 (match.shape):
+    scope.enter 7
+    %9 = load union(circle, rect) slot 1
+    %10 = union.unwrap rect #1 %9
+    store slot 3, %10
+    %11 = load rect slot 3
+    %12 = field.get rect.w %11
+    scope.exit 7
+    scope.exit 5
+    ret %12

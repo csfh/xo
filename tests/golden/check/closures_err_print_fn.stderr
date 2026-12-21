@@ -1,0 +1,2 @@
+std/io/io.xo:5:23: error: cannot print a function value
+tests/golden/check/closures_err_print_fn.xo:6:1: note: in print(fn#9), called here

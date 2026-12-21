@@ -132,6 +132,8 @@ typedef struct llvmgen_result_t {
     const type_table_t *types;
     const shape_info_array_t *shapes_ir;
     type_id_t *const *shape_field_types;
+    const node_id_t *cap_fn_nodes;
+    uint32_t n_cap_fn_nodes;
 
     /* Arena-owned shape print metadata (populated for all shapes, for print() and result printing). */
     llvmgen_shape_t *shapes;

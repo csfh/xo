@@ -1,0 +1,1 @@
+tests/golden/parse/unclosed_object.xo:2:1: error: expected '}'

@@ -1,1 +1,0 @@
-tests/check/option_script_bare.xo:7:3: error: '^' without a value in a script that returns values: option-shaped functions are not supported yet in check v0

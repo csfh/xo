@@ -1,0 +1,9 @@
+; Direct higher-order call keeps TYPE_KIND_FN specialization:
+; region-allocated closure.new and direct call (no call.indirect).
+$ n = 7
+$ apply = (f, x) {
+  ^ f(x)
+}
+^ apply((x) {
+  ^ x + n
+}, 5)

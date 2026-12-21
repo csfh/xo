@@ -1,0 +1,20 @@
+instance 0 <main>() -> unit
+  #2 bind_item: fn#4 $ sym 0 mk slot 0:0
+  #4 function: fn#4
+  #21 bind_item: result(fn#11, str) $ sym 3 a slot 0:1
+  #23 ident: fn#4 sym 0 mk
+  #24 call: result(fn#11, str) -> instance 1
+  #25 true: bool
+  #27 bind_item: result(fn#11, str) $ sym 4 b slot 0:2
+  #29 ident: fn#4 sym 0 mk
+  #30 call: result(fn#11, str) -> instance 1
+  #31 false: bool
+  #33 bind_item: bool $ sym 5 eq slot 0:3
+  #35 ident: result(fn#11, str) sym 3 a
+  #36 ident: result(fn#11, str) sym 4 b
+  #37 binary: bool
+instance 1 mk(bool) -> result(fn#11, str)
+  #5 ident: bool param sym 1 flag slot 1:0
+  #8 ident: bool sym 1 flag
+  #11 function: fn#11
+  #19 string: str

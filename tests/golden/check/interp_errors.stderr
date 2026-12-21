@@ -1,0 +1,7 @@
+tests/golden/check/interp_errors.xo:8:15: error: empty interpolation hole '{}' in string
+tests/golden/check/interp_errors.xo:9:16: error: unterminated interpolation hole in string
+tests/golden/check/interp_errors.xo:10:15: error: unterminated interpolation hole in string
+tests/golden/check/interp_errors.xo:10:24: error: expected newline between statements
+tests/golden/check/interp_errors.xo:11:19: error: expected expression
+tests/golden/check/interp_errors.xo:12:15: error: cannot interpolate a value of type unit
+tests/golden/check/interp_errors.xo:13:13: error: cannot interpolate a function value

@@ -1,1 +1,0 @@
-tests/check/order_scopes.xo:18:10: error: 'a' is already declared (names cannot be shadowed)

@@ -152,8 +152,102 @@ static LLVMValueRef get_list_eq_fn(gen_t *g, type_id_t list_ty) {
     return fn;
 }
 
+/* Emits (once) `internal i1 @xo.eq.sum.<ty>(sum_ty %a, sum_ty %b)` for structural sum equality. */
+static LLVMValueRef get_sum_eq_fn(gen_t *g, type_id_t sum_ty) {
+    char ename[48];
+    snprintf(ename, sizeof ename, "xo.eq.sum.%" PRIu32, sum_ty);
+    LLVMValueRef existing = LLVMGetNamedFunction(g->mod, ename);
+    if (existing != nullptr) {
+        return existing;
+    }
+    LLVMTypeRef sum_llvm = lg_llvm_type_of(g, sum_ty);
+    LLVMTypeRef i1_ty = LLVMInt1TypeInContext(g->ctx);
+    LLVMTypeRef i8_ty = LLVMInt8TypeInContext(g->ctx);
+    LLVMTypeRef params[2] = {sum_llvm, sum_llvm};
+    LLVMTypeRef fn_ty = LLVMFunctionType(i1_ty, params, 2, 0);
+    LLVMValueRef fn = LLVMAddFunction(g->mod, ename, fn_ty);
+    LLVMSetLinkage(fn, LLVMInternalLinkage);
+
+    LLVMBuilderRef saved = g->builder;
+    LLVMBuilderRef b = LLVMCreateBuilderInContext(g->ctx);
+    g->builder = b;
+
+    LLVMBasicBlockRef entry = LLVMAppendBasicBlockInContext(g->ctx, fn, "entry");
+    LLVMBasicBlockRef cmp_pay = LLVMAppendBasicBlockInContext(g->ctx, fn, "cmp_pay");
+    LLVMBasicBlockRef ret_true = LLVMAppendBasicBlockInContext(g->ctx, fn, "ret_true");
+    LLVMBasicBlockRef ret_false = LLVMAppendBasicBlockInContext(g->ctx, fn, "ret_false");
+
+    LLVMPositionBuilderAtEnd(b, entry);
+    LLVMValueRef sa = LLVMBuildAlloca(b, sum_llvm, "sa");
+    LLVMValueRef sb = LLVMBuildAlloca(b, sum_llvm, "sb");
+    LLVMValueRef a = LLVMGetParam(fn, 0);
+    LLVMValueRef bv = LLVMGetParam(fn, 1);
+    LLVMValueRef ta = LLVMBuildExtractValue(b, a, 0, "ta");
+    LLVMValueRef tb = LLVMBuildExtractValue(b, bv, 0, "tb");
+    LLVMBuildCondBr(b, LLVMBuildICmp(b, LLVMIntEQ, ta, tb, "teq"), cmp_pay, ret_false);
+
+    LLVMPositionBuilderAtEnd(b, cmp_pay);
+    LLVMBuildStore(b, a, sa);
+    LLVMBuildStore(b, bv, sb);
+    LLVMValueRef pa = LLVMBuildStructGEP2(b, sum_llvm, sa, 1, "pa");
+    LLVMValueRef pb = LLVMBuildStructGEP2(b, sum_llvm, sb, 1, "pb");
+    uint32_t nv = type_sum_variant_count(g->ir->types, sum_ty);
+    LLVMValueRef sw = LLVMBuildSwitch(b, ta, ret_false, nv);
+    for (uint32_t v = 0; v < nv; v++) {
+        type_id_t vty = type_sum_variant_type(g->ir->types, sum_ty, v);
+        LLVMBasicBlockRef vbb = LLVMAppendBasicBlockInContext(g->ctx, fn, "veq");
+        LLVMAddCase(sw, LLVMConstInt(i8_ty, v, 0), vbb);
+        LLVMPositionBuilderAtEnd(b, vbb);
+        if (vty == TYPE_UNIT) {
+            LLVMBuildBr(b, ret_true);
+        } else {
+            LLVMTypeRef vllvm = lg_llvm_type_of(g, vty);
+            LLVMValueRef va = LLVMBuildLoad2(b, vllvm, pa, "va");
+            LLVMValueRef vb = LLVMBuildLoad2(b, vllvm, pb, "vb");
+            LLVMValueRef eq = emit_eq(g, va, vb, vty, false);
+            LLVMBuildRet(b, eq);
+        }
+    }
+
+    LLVMPositionBuilderAtEnd(b, ret_true);
+    LLVMBuildRet(b, LLVMConstInt(i1_ty, 1, 0));
+    LLVMPositionBuilderAtEnd(b, ret_false);
+    LLVMBuildRet(b, LLVMConstInt(i1_ty, 0, 0));
+
+    g->builder = saved;
+    LLVMDisposeBuilder(b);
+    return fn;
+}
+
 static LLVMValueRef emit_eq(gen_t *g, LLVMValueRef lhs, LLVMValueRef rhs, type_id_t ty,
                             bool negate) {
+    if (ty == TYPE_UNIT) {
+        return LLVMConstInt(LLVMInt1TypeInContext(g->ctx), negate ? 0 : 1, 0);
+    }
+    if (type_is_sum(g->ir->types, ty)) {
+        LLVMValueRef eq_fn = get_sum_eq_fn(g, ty);
+        LLVMValueRef args[2] = {lhs, rhs};
+        LLVMValueRef eq = LLVMBuildCall2(g->builder, LLVMGlobalGetValueType(eq_fn), eq_fn, args, 2,
+                                         "sumeq");
+        return negate ? LLVMBuildXor(g->builder, eq,
+                                     LLVMConstInt(LLVMInt1TypeInContext(g->ctx), 1, 0), "sumne")
+                      : eq;
+    }
+    if (type_is_shape(g->ir->types, ty)) {
+        shape_id_t sid = type_shape_id(g->ir->types, ty);
+        const shape_info_t *sh = &g->ir->shapes->items[sid];
+        LLVMValueRef acc = LLVMConstInt(LLVMInt1TypeInContext(g->ctx), 1, 0);
+        for (uint32_t f = 0; f < sh->nfields; f++) {
+            type_id_t fty = ir_field_type(g->ir, sid, f);
+            LLVMValueRef fl = LLVMBuildExtractValue(g->builder, lhs, f, "fl");
+            LLVMValueRef fr = LLVMBuildExtractValue(g->builder, rhs, f, "fr");
+            LLVMValueRef feq = emit_eq(g, fl, fr, fty, false);
+            acc = LLVMBuildAnd(g->builder, acc, feq, "seqf");
+        }
+        return negate ? LLVMBuildXor(g->builder, acc,
+                                     LLVMConstInt(LLVMInt1TypeInContext(g->ctx), 1, 0), "shne")
+                      : acc;
+    }
     if (ty == TYPE_STR) {
         LLVMTypeRef ptr_ty = LLVMPointerTypeInContext(g->ctx, 0);
         LLVMTypeRef i64_ty = LLVMInt64TypeInContext(g->ctx);

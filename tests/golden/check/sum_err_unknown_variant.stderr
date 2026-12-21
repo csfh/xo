@@ -1,0 +1,1 @@
+tests/golden/check/sum_err_unknown_variant.xo:24:5: error: shape 'tri' is not a variant of union(circle, rect)

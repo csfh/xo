@@ -49,7 +49,7 @@ static void elim_for_in_list_reads(ir_fn_t *fn) {
          */
         for (uint32_t i = 0; i < body->inst_count; i++) {
             ir_inst_t *in = &fn->insts.items[body->first_inst + i];
-            if (in->op == IR_CALL ||
+            if (in->op == IR_CALL || in->op == IR_CALL_INDIRECT ||
                 ((in->op == IR_STORE_SLOT || in->op == IR_RELEASE_SLOT) &&
                  (in->slot_op.slot == list_slot || in->slot_op.slot == idx_slot))) {
                 break;

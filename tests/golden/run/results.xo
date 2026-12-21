@@ -1,0 +1,71 @@
+; Result/error returns (`!` / `^`), `$` / `!` / `:` matching, propagation,
+; result(unit, str), printing, interpolation, and structural equality.
+
+/ std/io
+
+$ div = (a, b) {
+  ? b == 0 {
+    ! 'div by zero'
+  }
+  ^ a / b
+}
+
+$ validate = (n) {
+  ? n < 0 {
+    ! 'negative'
+  }
+}
+
+$ chain = (a, b) {
+  $ r = div(a, b)
+  | r {
+    $ v {
+      ^ v * 2
+    }
+    ! e {
+      ! e
+    }
+  }
+}
+
+$ r1 = div(10, 2)
+$ r2 = div(10, 0)
+io.print(r1)
+io.print(r2)
+io.print("r1={r1} r2={r2}")
+
+| r1 {
+  $ v {
+    io.print("ok:{v}")
+  }
+  ! e {
+    io.print("err:{e}")
+  }
+}
+
+| r2 {
+  $ v {
+    io.print("ok:{v}")
+  }
+  : {
+    io.print('fallback')
+  }
+}
+
+$ v1 = validate(5)
+$ v2 = validate(-1)
+io.print(v1)
+io.print(v2)
+
+$ c1 = chain(8, 2)
+$ c2 = chain(8, 0)
+io.print(c1)
+io.print(c2)
+
+io.print(r1 == div(10, 2))
+io.print(r1 == div(8, 2))
+io.print(r1 == r2)
+io.print(r2 == div(5, 0))
+io.print(r2 != r1)
+io.print(v1 == validate(1))
+io.print(v1 == v2)

@@ -1,0 +1,23 @@
+instance 0 <main>() -> i64
+  #2 bind_item: fn#4 $ sym 0 div slot 0:0
+  #4 function: fn#4
+  #20 bind_item: result(i64, str) $ sym 3 r slot 0:1
+  #22 ident: fn#4 sym 0 div
+  #23 call: result(i64, str) -> instance 1
+  #24 number: i64
+  #25 number: i64
+  #27 ident: result(i64, str) sym 3 r
+  #29 ident: i64 param sym 4 a slot 3:2
+  #32 ident: i64 sym 4 a
+  #39 ident: str param sym 6 e slot 5:4
+  #42 number: i64
+instance 1 div(i64, i64) -> result(i64, str)
+  #5 ident: i64 param sym 1 a slot 1:0
+  #6 ident: i64 param sym 2 b slot 1:1
+  #9 ident: i64 sym 2 b
+  #10 number: i64
+  #11 binary: bool
+  #14 string: str
+  #16 ident: i64 sym 1 a
+  #17 ident: i64 sym 2 b
+  #18 binary: i64

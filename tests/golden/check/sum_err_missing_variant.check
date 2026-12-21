@@ -1,0 +1,20 @@
+shape circle
+  ~ field r: f64 (default)
+shape rect
+  ~ field w: f64 (default)
+instance 0 <main>() -> f64
+  #16 bind_item: fn#18 $ sym 0 pick slot 0:0
+  #18 function: fn#18
+  #41 bind_item: union(circle, rect) $ sym 2 s slot 0:1
+  #43 ident: fn#18 sym 0 pick
+  #44 call: union(circle, rect) -> instance 1
+  #45 true: bool
+  #47 ident: union(circle, rect) sym 2 s
+  #52 receiver: f64
+instance 1 pick(bool) -> union(circle, rect)
+  #19 ident: bool param sym 1 f slot 1:0
+  #22 ident: bool sym 1 f
+  #30 number: f64
+  #31 named_struct: circle
+  #38 number: f64
+  #39 named_struct: rect

@@ -8,7 +8,7 @@
 / std/io
 / std/time
 
-% Counter {
+% counter {
   ~ tick = 0
   ~ total = 0
 }
@@ -26,7 +26,7 @@ $ render = (c, step) {
   ^ "      tick={c.tick}  +{step}  total={c.total}"
 }
 
-~ state = Counter{}
+~ state = counter{}
 * {
   $ step = delta(state.tick)
   ~ state.tick = state.tick + 1

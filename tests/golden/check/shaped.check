@@ -1,0 +1,104 @@
+instance 0 <main>() -> unit
+  #2 bind_item: fn#4 $ sym 0 opt slot 0:0
+  #4 function: fn#4
+  #18 bind_item: fn#20 $ sym 1 res slot 0:1
+  #20 function: fn#20
+  #33 bind_item: fn#35 $ sym 2 fall slot 0:2
+  #35 function: fn#35
+  #46 bind_item: fn#48 $ sym 3 bare_fall slot 0:3
+  #48 function: fn#48
+  #65 bind_item: fn#67 $ sym 4 res_fall slot 0:4
+  #67 function: fn#67
+  #85 bind_item: fn#87 $ sym 5 fall_big slot 0:5
+  #87 function: fn#87
+  #106 bind_item: <error> $ sym 12 a slot 0:6
+  #108 ident: fn#4 sym 0 opt
+  #109 call: <error> -> instance 1
+  #110 number: i64
+  #111 number: i64
+  #112 binary: <error>
+  #114 bind_item: <error> $ sym 13 b slot 0:7
+  #116 ident: fn#20 sym 1 res
+  #117 call: result(i64, i64) -> instance 2
+  #118 number: i64
+  #119 number: i64
+  #120 binary: <error>
+  #122 bind_item: <error> $ sym 14 e slot 0:8
+  #124 ident: fn#35 sym 2 fall
+  #125 call: <error> -> instance 3
+  #126 number: i64
+  #127 number: i64
+  #128 binary: <error>
+  #130 bind_item: <error> $ sym 15 f slot 0:9
+  #132 ident: fn#48 sym 3 bare_fall
+  #133 call: <error> -> instance 4
+  #134 number: i64
+  #135 number: i64
+  #136 binary: <error>
+  #138 bind_item: <error> $ sym 16 g slot 0:10
+  #140 ident: fn#67 sym 4 res_fall
+  #141 call: result(i64, i64) -> instance 5
+  #142 number: i64
+  #143 number: i64
+  #144 binary: <error>
+  #146 bind_item: <error> $ sym 17 h slot 0:11
+  #148 ident: fn#87 sym 5 fall_big
+  #149 call: <error> -> instance 6
+  #150 number: i64
+  #152 number: i64
+  #154 true: bool
+  #157 number: i64
+  #159 bind_item: <error> $ sym 18 c slot 0:12
+  #163 unary: <error>
+  #165 bind_item: <error> $ sym 19 d slot 0:13
+  #169 unary: <error>
+instance 1 opt(i64) -> <error>
+  #5 ident: i64 param sym 6 n slot 1:0
+  #8 ident: i64 sym 6 n
+  #9 number: i64
+  #10 binary: bool
+  #14 ident: i64 sym 6 n
+  #15 number: f64
+  #16 binary: <error>
+instance 2 res(i64) -> result(i64, i64)
+  #21 ident: i64 param sym 7 n slot 3:0
+  #24 ident: i64 sym 7 n
+  #25 number: i64
+  #26 binary: bool
+  #29 number: i64
+  #31 ident: i64 sym 7 n
+instance 3 fall(i64) -> <error>
+  #36 ident: i64 param sym 8 n slot 5:0
+  #39 ident: i64 sym 8 n
+  #40 number: i64
+  #41 binary: bool
+  #44 ident: i64 sym 8 n
+instance 4 bare_fall(i64) -> <error>
+  #49 ident: i64 param sym 9 n slot 7:0
+  #52 ident: i64 sym 9 n
+  #53 number: i64
+  #54 binary: bool
+  #58 ident: i64 sym 9 n
+  #59 number: i64
+  #60 binary: bool
+  #63 ident: i64 sym 9 n
+instance 5 res_fall(i64) -> result(i64, i64)
+  #68 ident: i64 param sym 10 n slot 10:0
+  #71 ident: i64 sym 10 n
+  #72 number: i64
+  #73 binary: bool
+  #76 number: i64
+  #78 ident: i64 sym 10 n
+  #79 number: i64
+  #80 binary: bool
+  #83 ident: i64 sym 10 n
+instance 6 fall_big(i64) -> <error>
+  #88 ident: i64 param sym 11 n slot 13:0
+  #91 ident: i64 sym 11 n
+  #92 number: i64
+  #93 binary: bool
+  #97 tagged: ui64
+  #99 ident: i64 sym 11 n
+  #100 number: i64
+  #101 binary: bool
+  #104 number: i64

@@ -1,2 +1,0 @@
-tests/parse/missing_sep.xo:1:9: error: expected newline between statements
-tests/parse/missing_sep.xo:2:3: error: expected newline between statements

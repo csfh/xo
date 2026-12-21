@@ -1,8 +1,0 @@
-tests/check/captures.xo:19:11: error: 'local' is bound outside this function: functions are closed, so pass it in as an argument
-tests/check/captures.xo:19:19: error: 'limit' is bound outside this function: functions are closed, so pass it in as an argument
-tests/check/captures.xo:19:27: error: 'n' is bound outside this function: functions are closed, so pass it in as an argument
-tests/check/captures.xo:19:31: error: 'total' is bound outside this function: functions are closed, so pass it in as an argument
-tests/check/captures.xo:27:5: error: cannot assign to 'total' here: it is bound outside this function, and functions are closed
-tests/check/captures.xo:27:13: error: 'total' is bound outside this function: functions are closed, so pass it in as an argument
-tests/check/captures.xo:33:11: error: 'block_local' is bound outside this function: functions are closed, so pass it in as an argument
-tests/check/captures.xo:41:5: error: 'later' is bound outside this function: functions are closed, so pass it in as an argument

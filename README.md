@@ -154,10 +154,12 @@ The rules it enforces:
   `^ f()`), it is reported once as "cannot infer" and gets an error type
   so callers do not cascade. A call to an option-shaped function is an
   error whatever its arguments.
-- Functions are closed. A body may use its parameters and locals, `#`
-  constants, and functions bound in any block around it. Any other outer
-  binding, a top-level `$` or `~` included, is a capture: pass the value
-  in as an argument. A function cannot assign a global.
+- Nested functions and lambdas capture outer `$`, `~`, and parameter
+  bindings by value at closure creation time, including transitive
+  captures through enclosing functions. Later `~` reassignments outside
+  the closure do not change the captured copy, and a function cannot
+  assign to an outer binding. Top-level `$` functions and `#` constants
+  remain direct references.
 - A name is bound before it is used. Function bodies may call each other
   in any order, so recursion and mutual recursion work, but the code
   around a function sees it only from its binding on: `$ a = b()` before
@@ -240,7 +242,7 @@ The rules it enforces:
   (`/ std/io` binds `io`, `/ ./math` binds `math`). Relative imports resolve to
   `<path>.xo` or a directory module (sorted `*.xo` files with unioned exports).
   Private names stay module-local; only `\ name` / `\ a, b` exports are visible
-  via `mod.name` (or `mod.Shape{ ... }`). Standard library modules (`std/io`,
+  via `mod.name` (or `mod.shape{ ... }`). Standard library modules (`std/io`,
   `std/str`) are versioned with the compiler and embedded via C23 `#embed`
   (override with `XO_STD_DIR`). `/ runtime` is restricted to embedded `std/`
   sources. There is no free `print`; import `/ std/io` and call `io.print(x)`.
@@ -299,18 +301,21 @@ just run version   # build, then run build/xo with the given arguments
 ## Layout
 
 ```
-src/main.c     command-line driver
+src/main.c     thin CLI entry point and command dispatch
+src/cli/       subcommand implementations (`io`, `cmds`, `pipeline`, `run`, `build`, `watch`)
 src/report.c   human-readable and JSON printers for profiling and `xo bench`
 src/base/      arena allocator, string slices, growable arrays, hash map, BLAKE3 (`blake3`), monotonic timer (`time.h`)
 src/cache/     per-function content-addressed on-disk `.o` cache (`cache`)
-src/modules/   module loader, directory/cycle resolution, AST bundling (`loader`), and C23 `#embed` stdlib (`std_embed`)
-std/           versioned xo standard library (`std/io/io.xo`, `std/str/str.xo`)
-src/syntax/    lexer, parser, and AST helpers
-src/types/     checker: `types`, `scope` (`scope_reach`, `scope_interp`, `scope_shapes`), `check` (`check_interp`, `check_shapes`, `check_print`)
-src/ir/        typed CFG (`ir`, `verify`, `print`), canonical hashing (`hash`), lowering (`lower`, `lower_const`, `lower_interp`, `lower_shapes`, `lower_ctrl`), region inference (`region`), borrowed params (`borrow`), RC insertion (`rc`), list pre-sizing (`presize`), and bounds-check elimination (`bounds`)
-src/llvmgen/   LLVM-C lowering (`llvmgen`, `ops`, `print_fmt`, `inline_list`, `inline_rc`), ORC LLJIT/bench runner (`jit`), and AOT emission (`aot`)
-runtime/       standalone C23 runtime (`xo_print`, `xo_alloc`, `xo_list`, `xo_strbuf`, public `xo_rt.h`)
-tests/         unit tests, one program per file
+src/modules/   module loader (`loader/{io,resolve,loader}`), and C23 `#embed` stdlib (`std_embed`)
+std/           versioned xo standard library (`std/io/io.xo`, `std/str/str.xo`, `std/time/mod.xo`)
+src/syntax/    `lexer/{lexer,scan}`, `parser/{parser,nodes,expr,stmt}`, and `ast`
+src/types/     `types/{types,literal,string}`, `scope/{table,expr,const,stmt,scope,interp,reach,shapes}`, `check/{sym,expr,expr_list,stmt,specialize,diag,interp,print,shapes,methods,check}` (umbrella headers stay at `src/types/{types,scope,check}.h`)
+src/ir/        `ir/{types,inst,module}.h` (re-exported by `ir.h`), `lower/`, `region/`, `rc/`, `borrow`, `presize`, `inline/`, `bounds/`, `hash/`, `verify/`, and `print`
+src/llvmgen/   `emit/{types,inst,inst_heap,fn,object}`, `ops`, `print/{fmt,compound}`, `inline_list`, `inline_rc`, `jit/{jit,exec}`, `hotswap/{slots,reload,hotswap}`, and `aot`
+runtime/       standalone C23 runtime (`xo_print`, `xo_alloc`, `xo_list`, `xo_strbuf`, `xo_rt_hotswap`, public `xo_rt.h`)
+tests/unit/    unit tests mirroring every `.c` file under `src/` (`tests/unit/<dir>/<name>.c`)
+tests/golden/  golden test suites and fixtures (`lex`, `parse`, `check`, `ir`, `emit`, `run`, `*.sh`)
+tests/         shared harness (`test.h`, `run_suites.sh`) and CLI/cache/watch integration tests (`{cli,cache,watch}.sh`)
 NORTHSTAR.md   design direction and language grammar
 ```
 

@@ -1,0 +1,71 @@
+instance 0 <main>() -> unit
+  #2 bind_item: i64 $ sym 4 i slot 0:4
+  #4 number: i64
+  #6 bind_item: i64 ~ sym 5 count slot 0:5
+  #8 number: i64
+  #10 bind_item: i64 # sym 6 LIMIT slot 0:6
+  #12 number: i64
+  #14 bind_item: fn#16 $ sym 0 f slot 0:0
+  #16 function: fn#16
+  #42 bind_item: i64 $ sym 11 r slot 0:7
+  #44 ident: fn#16 sym 0 f
+  #45 call: i64 -> instance 1
+  #46 number: i64
+  #48 bind_item: fn#50 $ sym 1 g slot 0:1
+  #50 function: fn#50
+  #62 bind_item: i64 $ sym 14 s slot 0:8
+  #64 ident: fn#50 sym 1 g
+  #65 call: i64 -> instance 2
+  #66 ident: i64 sym 4 i
+  #68 bind_item: fn#70 $ sym 2 h slot 0:2
+  #70 function: fn#70
+  #79 bind_item: i64 $ sym 17 t slot 0:9
+  #81 ident: fn#70 sym 2 h
+  #82 call: i64 -> instance 3
+  #83 number: i64
+  #84 number: i64
+  #86 bind_item: fn#88 $ sym 3 k slot 0:3
+  #88 function: fn#88
+  #102 bind_item: i64 $ sym 21 u slot 0:10
+  #104 ident: fn#88 sym 3 k
+  #105 call: i64 -> instance 4
+  #106 number: i64
+  #108 bind_item: i64 $ sym 22 m slot 0:11
+  #110 number: i64
+  #112 bind_item: fn#114 $ sym 24 m slot 0:12
+  #114 function: fn#114
+instance 1 f(i64) -> i64
+  #17 ident: i64 param sym 7 n slot 1:0
+  #20 bind_item: i64 ~ sym 8 i slot 1:1
+  #22 ident: i64 sym 7 n
+  #24 bind_item: i64 assign sym 8 i slot 1:1
+  #26 ident: i64 sym 8 i
+  #27 number: i64
+  #28 binary: i64
+  #30 bind_item: i64 ~ sym 10 count slot 1:3
+  #32 ident: i64 sym 9 count
+  #33 ident: i64 sym 8 i
+  #34 binary: i64
+  #36 bind_item: <error>
+  #38 number: f64
+  #40 ident: i64 sym 8 i
+instance 2 g(i64) -> i64
+  #51 ident: i64 param sym 12 i slot 2:0
+  #54 bind_item: i64 $ sym 13 count slot 2:1
+  #56 ident: i64 sym 12 i
+  #57 number: i64
+  #58 binary: i64
+  #60 ident: i64 sym 13 count
+instance 3 h(i64, i64) -> i64
+  #71 ident: i64 param sym 15 f slot 3:0
+  #72 ident: i64 param sym 16 LIMIT slot 3:1
+  #75 ident: i64 sym 15 f
+  #76 ident: i64 sym 16 LIMIT
+  #77 binary: i64
+instance 4 k(i64) -> i64
+  #89 ident: i64 param sym 18 n slot 4:0
+  #92 bind_item: i64 $ sym 19 g slot 4:1
+  #94 ident: i64 sym 18 n
+  #96 bind_item: i64 # sym 20 LIMIT slot 4:2
+  #98 number: i64
+  #100 ident: i64 sym 19 g

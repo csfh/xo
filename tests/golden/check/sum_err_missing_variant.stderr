@@ -1,0 +1,1 @@
+tests/golden/check/sum_err_missing_variant.xo:14:1: error: non-exhaustive match on union(circle, rect): missing '% rect' arm

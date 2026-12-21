@@ -1,0 +1,8 @@
+; Calling a closure with the wrong number of arguments.
+$ make_adder = (n) {
+  ^ (x) {
+    ^ x + n
+  }
+}
+$ f = make_adder(5)
+^ f(1, 2)

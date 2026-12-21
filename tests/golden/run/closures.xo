@@ -1,0 +1,90 @@
+; Core closure semantics: returning closures, currying, polymorphic captures,
+; capture-by-value isolation, sibling captures, direct HOF specialization,
+; leaf list-indexing closure, and specialized HOF with RC capture.
+
+/ std/io
+
+; Returning capturing closures
+$ make_adder = (n) {
+  ^ (x) {
+    ^ x + n
+  }
+}
+$ add5 = make_adder(5)
+$ add10 = make_adder(10)
+io.print(add5(3))
+io.print(add10(3))
+
+; Polymorphic specialization across different captured types
+$ ai = make_adder(5)
+$ af = make_adder(2.5)
+io.print(ai(3))
+io.print(af(1.5))
+
+; Three-level curried closures
+$ make3 = (a) {
+  ^ (b) {
+    ^ (c) {
+      ^ a + b + c
+    }
+  }
+}
+$ f1 = make3(1)
+$ f2 = f1(2)
+io.print(f2(3))
+io.print(make3(10)(20)(30))
+
+; Capture-by-value isolation (int and str)
+~ x = 10
+$ cap_i = (y) {
+  ^ x + y
+}
+~ x = 20
+io.print(cap_i(1))
+io.print(x)
+; Capturing closure called directly inside a string interpolation hole
+io.print("{cap_i(1)} {x}")
+
+~ s = "hi"
+$ cap_s = (suf) {
+  ^ "{s}{suf}"
+}
+~ s = "bye"
+io.print(cap_s("!"))
+io.print(s)
+
+; Sibling capturing functions
+$ k = 10
+$ sib_f = (v) {
+  ^ v + k
+}
+$ sib_g = (y) {
+  ^ sib_f(y) * 2
+}
+io.print(sib_g(5))
+
+; Direct higher-order specialization
+$ n = 7
+$ apply = (f, v) {
+  ^ f(v)
+}
+io.print(apply((v) {
+  ^ v + n
+}, 5))
+
+; 1-block capturing closure indexing a list (must not be leaf-inlined)
+$ xs = [10, 20, 30]
+$ at = (i) {
+  ^ xs[i]
+}
+io.print(at(1))
+
+; Specialized HOF with RC-owning capturing closure (must not leak)
+$ make_str = (a, b) {
+  ^ "{a}-{b}"
+}
+$ msg = make_str("hello", "world")
+$ fmt = (v) {
+  ^ "{msg}:{v}"
+}
+io.print(apply(fmt, 42))

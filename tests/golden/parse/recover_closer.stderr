@@ -1,0 +1,5 @@
+tests/golden/parse/recover_closer.xo:1:4: error: expected ')'
+tests/golden/parse/recover_closer.xo:2:5: error: expected ')'
+tests/golden/parse/recover_closer.xo:3:4: error: expected ']'
+tests/golden/parse/recover_closer.xo:4:8: error: expected '}'
+tests/golden/parse/recover_closer.xo:5:7: error: expected ']'

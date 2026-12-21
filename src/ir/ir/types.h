@@ -1,0 +1,116 @@
+/*
+ * ir/ir/types.h - Core xo IR identifiers, allocation placement kinds,
+ * instruction opcodes, terminator kinds, and instruction flags.
+ */
+
+#ifndef XO_IR_IR_TYPES_H
+#define XO_IR_IR_TYPES_H
+
+#include <stdint.h>
+
+/* Function-local value id produced by a value-yielding instruction. */
+typedef uint32_t ir_val_t;
+
+/* No value. */
+constexpr ir_val_t IR_VAL_NONE = UINT32_MAX;
+
+/* Function-local basic block id. Block 0 is always entry. */
+typedef uint32_t ir_block_id_t;
+
+/* Function-local frame slot id. */
+typedef uint32_t ir_slot_id_t;
+
+/* Placement decision assigned by region inference (`ir_infer_regions`). */
+typedef enum : uint8_t {
+    IR_ALLOC_NONE,   /* unplaced (before inference, or non-heap slot/value) */
+    IR_ALLOC_REGION, /* allocated in the bump arena for `alloc_scope` */
+    IR_ALLOC_RC,     /* allocated on the refcount fallback heap */
+} ir_alloc_kind_t;
+
+/* Instruction opcodes. */
+typedef enum : uint8_t {
+    IR_CONST_INT,
+    IR_CONST_FLOAT,
+    IR_CONST_BOOL,
+    IR_CONST_STR,
+    IR_CONST_UNIT,
+    IR_CONST_FN,
+    /*
+     * Single allocation hook for heap objects (`%v = alloc <type>`).
+     * Returns a pointer-like value whose IR type is `<type>` (lowered to an
+     * opaque `ptr` in LLVM). Lowering never emits `IR_ALLOC` in Step 3b; unit
+     * tests build it directly. Step 3c will emit `IR_ALLOC` for list literals,
+     * list growth, and computed (non-literal) strings.
+     */
+    IR_ALLOC,
+    /*
+     * List operations. `IR_LIST_NEW` allocates a list header and initial buffer
+     * (`ir_inst_allocates()` returns true). `IR_LIST_GET` and `IR_LIST_SET`
+     * trap on out-of-bounds or negative indices. `IR_LIST_PUSH` appends and
+     * grows using the list's owning region (or `realloc` for RC lists).
+     */
+    IR_LIST_NEW,
+    IR_LIST_LEN,
+    IR_LIST_GET,
+    IR_LIST_SET,
+    IR_LIST_PUSH,
+    IR_LIST_RESERVE,
+    /*
+     * Builds an interpolated (computed) `str` from literal string-pool pieces
+     * and formatted hole expressions (`ir_inst_allocates()` returns true).
+     */
+    IR_STR_BUILD,
+    /*
+     * Explicit RC ownership operations emitted after region inference.
+     * `IR_RETAIN` / `IR_RELEASE` operate on a value; `IR_RELEASE_SLOT`
+     * releases any RC value held in a frame slot and zeroes the slot so
+     * loop re-entry never double-frees. All are no-ops for NULL owners
+     * (static literal strings and region-allocated values).
+     */
+    IR_RETAIN,
+    IR_RELEASE,
+    IR_RELEASE_SLOT,
+    /*
+     * Low-level typed dereference helpers for `IR_ALLOC` pointers (used by
+     * Step 3b end-to-end tests and available to Step 3c container lowering).
+     */
+    IR_PTR_LOAD,
+    IR_PTR_STORE,
+    IR_LOAD_SLOT,
+    IR_STORE_SLOT,
+    IR_STRUCT_INIT,
+    IR_FIELD_GET,
+    IR_FIELD_SET,
+    IR_BINOP,
+    IR_UNOP,
+    IR_CAST,
+    IR_CALL,
+    IR_CLOSURE_NEW,
+    IR_CALL_INDIRECT,
+    IR_UNION_WRAP,
+    IR_UNION_TAG,
+    IR_UNION_UNWRAP,
+    IR_PRINT,
+    IR_SLEEP_MS,
+    IR_NOW_MS,
+    IR_SCOPE_ENTER,
+    IR_SCOPE_EXIT,
+    IR_REGION_ENTER,
+    IR_REGION_EXIT,
+} ir_op_t;
+
+/* Terminator opcodes. Every basic block ends with exactly one. */
+typedef enum : uint8_t {
+    IR_TERM_NONE,
+    IR_TERM_BR,
+    IR_TERM_COND_BR,
+    IR_TERM_RET,
+    IR_TERM_UNREACHABLE,
+} ir_term_kind_t;
+
+/* Instruction flags stored in `ir_inst_t.flags`. */
+enum : uint8_t {
+    IR_F_UNCHECKED = 1u << 0, /* IR_LIST_{GET,SET}: index proven in bounds */
+};
+
+#endif

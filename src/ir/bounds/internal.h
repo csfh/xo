@@ -57,6 +57,26 @@ bool bounds_add_unique_slot(arena_t *arena, slot_id_array_t *out, ir_slot_id_t s
                                                ir_block_id_t *fast_entry_out, bool *oom);
 
 /* Pass 2: Range `for-in` loop versioning (including monotonic secondary cursors). */
+typedef struct cursor_info_t {
+    ir_slot_id_t slot;
+    ir_block_id_t inc_bb;
+    uint32_t inc_off;
+    bool used;
+} cursor_info_t;
+
+typedef array_t(cursor_info_t) cursor_array_t;
+
+bool bounds_reachable_in_body(arena_t *arena, const ir_fn_t *fn, const bool *in_set,
+                              size_t nblocks, ir_block_id_t start_bb, ir_block_id_t target_bb,
+                              ir_block_id_t latch_bb, ir_block_id_t inc_bb, bool *oom);
+bool bounds_list_slot_clobbered(const ir_fn_t *fn, const block_id_array_t *loop_bbs,
+                                ir_slot_id_t lslot);
+bool bounds_check_monotonic_cursor(arena_t *arena, const ir_fn_t *fn,
+                                   const block_id_array_t *loop_bbs, const bool *in_set,
+                                   size_t nblocks, ir_block_id_t latch_bb, ir_block_id_t inc_bb,
+                                   ir_slot_id_t cand_slot, type_id_t elem_ty,
+                                   cursor_info_t *out, bool *oom);
+
 [[nodiscard]] bool bounds_version_range_loops(arena_t *arena, const ir_module_t *mod,
                                               ir_fn_t *fn, bool *oom);
 

@@ -1,0 +1,385 @@
+/*
+ * types/check/specialize.c - Monomorphic function specialization and
+ * multi-pass checking.
+ */
+
+#include "types/check/internal.h"
+
+#include <inttypes.h>
+#include <stdarg.h>
+#include <stdio.h>
+#include <string.h>
+
+#include "modules/loader.h"
+
+/*
+ * the first check already reports "f64 and i64" (`f(n) + 2.5` takes the
+ * f64 of its known operand) and f returns TYPE_ERROR; the next
+ * one sees TYPE_ERROR from `f(n)`, and errors do not cascade, so it reports
+ * nothing. Without this, f's callers would hold errors no message explains.
+ */
+void ck_fail_return(checker_t *k, fn_instance_t *inst) {
+    inst->return_type = TYPE_ERROR;
+    for (size_t i = 0; i < inst->diags.len; i++) {
+        if (!array_push(k->c->arena, &inst->kept, inst->diags.items[i])) {
+            ck_set_oom(k);
+            return;
+        }
+    }
+}
+
+/*
+ * One check of `inst`'s body: starts its tables and diagnostics over, binds
+ * the parameters, walks the statements, and settles the return type.
+ */
+static void check_pass(checker_t *k, fn_instance_t *inst) {
+    const fn_info_t *info = ck_inst_info(k, inst);
+    fn_instance_t *outer = k->inst;
+    k->inst = inst;
+
+    ck_fill_u32(inst->types, inst->count, TYPE_NONE);
+    ck_fill_u32(inst->targets, inst->count, INSTANCE_NONE);
+    ck_fill_u32(inst->slot_types, inst->nslots, TYPE_NONE);
+    inst->diags.len = 0;
+    inst->saw_unknown = false;
+    inst->returned_unknown = false;
+    inst->returned_error = false;
+    inst->returned_literal = false;
+    inst->returned_err_unknown = false;
+    inst->returned_err_literal = false;
+    if (info->has_err_return && !ck_is_main(inst)) {
+        inst->ok_type = info->has_val_return ? TYPE_UNKNOWN : TYPE_UNIT;
+        inst->err_type = TYPE_UNKNOWN;
+    } else {
+        inst->ok_type = TYPE_UNKNOWN;
+        inst->err_type = TYPE_UNKNOWN;
+    }
+
+    const resolve_t *names = &k->c->names;
+    if (ck_is_main(inst)) {
+        /* The file's statements, like a block's: see ck_check_stmts(). */
+        ck_check_stmts(k, 0);
+    } else {
+        uint32_t param_base = 0;
+        if (info->is_method && inst->key.nargs > 0) {
+            if (info->recv_sym != SYMBOL_NONE) {
+                const symbol_t *rsym = &names->symbols.items[info->recv_sym];
+                inst->slot_types[rsym->slot.index] = inst->key.args[0];
+            }
+            param_base = 1;
+        }
+        node_list_t params = ast_kids(k->c->ast, info->node);
+        for (uint32_t i = 0; i < params.len && param_base + i < inst->key.nargs; i++) {
+            symbol_id_t symbol = names->symbol_of[params.items[i]];
+            if (symbol != SYMBOL_NONE && names->symbols.items[symbol].decl == params.items[i]) {
+                inst->slot_types[names->symbols.items[symbol].slot.index] =
+                    inst->key.args[param_base + i];
+            }
+            ck_set_type(k, params.items[i], inst->key.args[param_base + i]);
+        }
+        for (uint32_t i = 0; i < info->captures.len && i < inst->key.ncaps; i++) {
+            inst->slot_types[info->captures.items[i].slot_index] = inst->key.cap_types[i];
+        }
+        ck_check_block(k, info->body);
+    }
+
+    if (info->has_err_return && !ck_is_main(inst)) {
+        if (!info->has_val_return && inst->ok_type == TYPE_UNKNOWN) {
+            inst->ok_type = TYPE_UNIT;
+        }
+        if (inst->ok_type == TYPE_UNKNOWN && !inst->returned_unknown && inst->returned_literal) {
+            inst->ok_type = TYPE_I64;
+        }
+        if (inst->err_type == TYPE_UNKNOWN && !inst->returned_err_unknown &&
+            inst->returned_err_literal) {
+            inst->err_type = TYPE_I64;
+        }
+        if (inst->ok_type == TYPE_ERROR || inst->err_type == TYPE_ERROR || inst->returned_error) {
+            ck_fail_return(k, inst);
+        } else if (inst->ok_type != TYPE_UNKNOWN && inst->err_type != TYPE_UNKNOWN) {
+            type_id_t rty = type_result(&k->c->types, inst->ok_type, inst->err_type);
+            if (rty == TYPE_NONE) {
+                ck_set_oom(k);
+                ck_fail_return(k, inst);
+            } else {
+                inst->return_type = rty;
+            }
+        } else {
+            ck_saw_unknown(k);
+        }
+    } else if (inst->return_type == TYPE_UNKNOWN && !inst->returned_unknown) {
+        /*
+         * Every `^` was checked and none gave a type: only untagged integer
+         * literals did, and they default to i64 (check_literal_return()); or
+         * one was already diagnosed (do not also call it uninferable); or
+         * a plain method with no `^` falls off and returns its receiver `.`;
+         * or there is no `^` with a value and the body returns unit. While some
+         * `^` is still unknown nothing is decided here: a later check may
+         * give it a type, and resolve_unknown_returns() decides for the rest.
+         */
+        if (inst->returned_literal) {
+            inst->return_type = TYPE_I64;
+        } else if (inst->returned_error) {
+            ck_fail_return(k, inst);
+        } else if (info->is_method && inst->key.nargs > 0) {
+            inst->return_type = inst->key.args[0];
+        } else {
+            inst->return_type = TYPE_UNIT;
+        }
+    }
+    /*
+     * A body that returns values and can also reach its end, where it
+     * returns none, is option-shaped: the resolve pass reports it, and its
+     * instances get TYPE_ERROR from the start (fn_info_t.return_unsupported),
+     * so there is nothing left to report here.
+     */
+    k->inst = outer;
+}
+
+/*
+ * Checks `inst`. If the first pass saw TYPE_UNKNOWN but still resolved
+ * `return_type`, run a second pass at once so recursive calls inside the
+ * body see the resolved type.
+ */
+void ck_run_passes(checker_t *k, fn_instance_t *inst) {
+    type_id_t before = inst->return_type;
+    inst->state = INST_CHECKING;
+    check_pass(k, inst);
+    if (inst->saw_unknown && before == TYPE_UNKNOWN && inst->return_type != TYPE_UNKNOWN &&
+        !k->c->oom) {
+        check_pass(k, inst);
+    }
+    inst->state = INST_DONE;
+}
+
+
+/* Checks a new instance, counting the nested specialization as depth. */
+void ck_check_new_instance(checker_t *k, fn_instance_t *inst, node_id_t at) {
+    if (!ck_enter(k, at)) {
+        inst->return_type = TYPE_ERROR;
+        inst->state = INST_DONE;
+        return;
+    }
+    ck_run_passes(k, inst);
+    ck_leave(k);
+}
+
+/* Builds the key bytes of (fn, args, cap_types) into k->key. Returns false on OOM. */
+bool ck_build_key(checker_t *k, node_id_t fn, const type_id_t *args, uint32_t nargs,
+                  const type_id_t *cap_types, uint32_t ncaps, str_t *out) {
+    k->key.len = 0;
+    if (!array_reserve(k->c->arena, &k->key, (size_t)nargs + ncaps + 1)) {
+        return false;
+    }
+    k->key.items[0] = fn;
+    for (uint32_t i = 0; i < nargs; i++) {
+        k->key.items[1 + i] = args[i];
+    }
+    for (uint32_t i = 0; i < ncaps; i++) {
+        k->key.items[1 + nargs + i] = cap_types[i];
+    }
+    k->key.len = (size_t)nargs + ncaps + 1;
+    *out = (str_t){.ptr = (const char *)k->key.items, .len = k->key.len * sizeof(uint32_t)};
+    return true;
+}
+
+
+/* Creates and registers the instance of `fn` for `(args, cap_types)`, unchecked. NULL on OOM. */
+fn_instance_t *ck_new_instance(checker_t *k, node_id_t fn, const type_id_t *args,
+                               uint32_t nargs, const type_id_t *cap_types, uint32_t ncaps,
+                               str_t key) {
+    check_t *c = k->c;
+    uint32_t info_index = c->names.fn_index[fn];
+    const fn_info_t *info = &c->names.fns.items[info_index];
+    fn_instance_t *inst = arena_new(c->arena, fn_instance_t);
+    uint32_t *copy = ck_alloc_u32(c->arena, nargs);
+    uint32_t *cap_copy = ncaps > 0 ? ck_alloc_u32(c->arena, ncaps) : nullptr;
+    if (inst == nullptr || copy == nullptr || (ncaps > 0 && cap_copy == nullptr) ||
+        c->instances.len >= (size_t)INSTANCE_NONE) {
+        ck_set_oom(k);
+        return nullptr;
+    }
+    for (uint32_t i = 0; i < nargs; i++) {
+        copy[i] = args[i];
+    }
+    for (uint32_t i = 0; i < ncaps; i++) {
+        cap_copy[i] = cap_types[i];
+    }
+    *inst = (fn_instance_t){
+        .id = (instance_id_t)c->instances.len,
+        .key = {.fn = {.node = fn},
+                .args = copy,
+                .nargs = nargs,
+                .cap_types = cap_copy,
+                .ncaps = ncaps},
+        .fn_info = info_index,
+        /* ck_specialize() fills in the call; `<main>` has none. */
+        .caller = INSTANCE_NONE,
+        .outer = INSTANCE_NONE,
+        .state = INST_CHECKING,
+        /* See fn_info_t.return_unsupported: the resolve pass reported why. */
+        .return_type = info->return_unsupported ? TYPE_ERROR : TYPE_UNKNOWN,
+        .ok_type = TYPE_UNKNOWN,
+        .err_type = TYPE_UNKNOWN,
+        .lo = info->lo,
+        .count = info->hi - info->lo + 1,
+        .nslots = info->nslots,
+    };
+    inst->types = ck_alloc_u32(c->arena, inst->count);
+    inst->targets = ck_alloc_u32(c->arena, inst->count);
+    inst->slot_types = ck_alloc_u32(c->arena, inst->nslots);
+    if (inst->types == nullptr || inst->targets == nullptr || inst->slot_types == nullptr ||
+        !array_push(c->arena, &c->instances, inst) || !map_put(&c->index, key, inst)) {
+        ck_set_oom(k);
+        return nullptr;
+    }
+    /* Filled again by every check_pass(); filled here so they are never unset. */
+    ck_fill_u32(inst->types, inst->count, TYPE_NONE);
+    ck_fill_u32(inst->targets, inst->count, INSTANCE_NONE);
+    ck_fill_u32(inst->slot_types, inst->nslots, TYPE_NONE);
+    return inst;
+}
+
+/*
+ * Returns the instance of `fn` for `args`, creating and checking it on
+ * first use. A call that finds an instance still being checked gets it as
+ * it is, return type TYPE_UNKNOWN included. NULL on OOM.
+ */
+fn_instance_t *ck_specialize_caps(checker_t *k, node_id_t at, node_id_t fn,
+                                   const type_id_t *args, uint32_t nargs,
+                                   const type_id_t *cap_types, uint32_t ncaps) {
+    str_t key = {0};
+    if (!ck_build_key(k, fn, args, nargs, cap_types, ncaps, &key)) {
+        ck_set_oom(k);
+        return nullptr;
+    }
+    void *found = nullptr;
+    if (map_lookup(&k->c->index, key, &found)) {
+        return found;
+    }
+    if (k->c->instances.len >= CHECK_MAX_INSTANCES) {
+        if (!k->limit_reported) {
+            REPORT_PERSIST(k, k->inst, at,
+                           "too many specializations to check (more than %" PRIu32 ")",
+                           CHECK_MAX_INSTANCES);
+            k->limit_reported = true;
+        }
+        return nullptr;
+    }
+    fn_instance_t *inst = ck_new_instance(k, fn, args, nargs, cap_types, ncaps, key);
+    if (inst != nullptr) {
+        /* The call chain for notes; see "Notes" in types/check.h. */
+        const fn_instance_t *caller = k->inst;
+        inst->called_at = at;
+        inst->caller = caller->id;
+        inst->chain = caller->chain + 1;
+        inst->outer = ck_is_main(caller) ? inst->id : caller->outer;
+
+        /* Attach capture metadata for any capturing TYPE_KIND_FN arguments. */
+        bool has_fn_caps = false;
+        for (uint32_t i = 0; i < nargs; i++) {
+            node_id_t afn = type_fn_node(&k->c->types, args[i]);
+            if (afn != NODE_NONE && ck_fn_has_captures(k, afn)) {
+                has_fn_caps = true;
+                break;
+            }
+        }
+        if (has_fn_caps) {
+            const type_id_t **act = arena_alloc_zeroed(k->c->arena, nargs * sizeof *act);
+            uint32_t *anc = arena_alloc_zeroed(k->c->arena, nargs * sizeof *anc);
+            if (act == nullptr || anc == nullptr) {
+                ck_set_oom(k);
+                return inst;
+            }
+            for (uint32_t i = 0; i < nargs; i++) {
+                node_id_t afn = type_fn_node(&k->c->types, args[i]);
+                if (afn != NODE_NONE && ck_fn_has_captures(k, afn)) {
+                    const type_id_t *ac = nullptr;
+                    uint32_t an = 0;
+                    bool unk = false;
+                    if (ck_lookup_fn_caps(k, afn, &ac, &an, &unk)) {
+                        act[i] = ac;
+                        anc[i] = an;
+                    }
+                }
+            }
+            inst->arg_cap_types = act;
+            inst->arg_ncaps = anc;
+        }
+
+        const ast_t *saved_ast = k->c->ast;
+        symbol_id_t *saved_sym = k->c->names.symbol_of;
+        shape_id_t *saved_shape = k->c->names.shape_of;
+        uint32_t *saved_mem = k->c->names.member_of;
+        uint32_t *saved_scope = k->c->names.scope_of;
+        interp_info_t **saved_interp = k->c->names.interp_of;
+        uint16_t *saved_flags = k->c->names.flags;
+        bool saved_in_hole = k->in_hole;
+        if (saved_in_hole) {
+            k->c->ast = k->main_ast;
+            k->c->names.symbol_of = k->main_symbol_of;
+            k->c->names.shape_of = k->main_shape_of;
+            k->c->names.member_of = k->main_member_of;
+            k->c->names.scope_of = k->main_scope_of;
+            k->c->names.interp_of = k->main_interp_of;
+            k->c->names.flags = k->main_flags;
+            k->in_hole = false;
+        }
+
+        ck_check_new_instance(k, inst, at);
+
+        if (saved_in_hole) {
+            k->c->ast = saved_ast;
+            k->c->names.symbol_of = saved_sym;
+            k->c->names.shape_of = saved_shape;
+            k->c->names.member_of = saved_mem;
+            k->c->names.scope_of = saved_scope;
+            k->c->names.interp_of = saved_interp;
+            k->c->names.flags = saved_flags;
+            k->in_hole = true;
+        }
+    }
+    return inst;
+}
+
+fn_instance_t *ck_specialize(checker_t *k, node_id_t at, node_id_t fn, const type_id_t *args,
+                             uint32_t nargs) {
+    const type_id_t *caps = nullptr;
+    uint32_t ncaps = 0;
+    bool unk = false;
+    if (ck_fn_has_captures(k, fn) && !ck_lookup_fn_caps(k, fn, &caps, &ncaps, &unk)) {
+        if (unk) {
+            ck_saw_unknown(k);
+        }
+        return nullptr;
+    }
+    return ck_specialize_caps(k, at, fn, args, nargs, caps, ncaps);
+}
+
+/* Ensures k->scratch is allocated (used for constant and field-default checks). */
+bool ck_ensure_scratch(checker_t *k) {
+    check_t *c = k->c;
+    if (k->scratch != nullptr) {
+        return true;
+    }
+    fn_instance_t *scratch = arena_new(c->arena, fn_instance_t);
+    if (scratch == nullptr) {
+        ck_set_oom(k);
+        return false;
+    }
+    *scratch = *k->main;
+    scratch->types = ck_alloc_u32(c->arena, scratch->count);
+    scratch->targets = ck_alloc_u32(c->arena, scratch->count);
+    scratch->slot_types = ck_alloc_u32(c->arena, scratch->nslots);
+    scratch->diags = (diag_array_t){0};
+    scratch->kept = (diag_array_t){0};
+    if (scratch->types == nullptr || scratch->targets == nullptr ||
+        scratch->slot_types == nullptr) {
+        ck_set_oom(k);
+        return false;
+    }
+    ck_fill_u32(scratch->slot_types, scratch->nslots, TYPE_NONE);
+    k->scratch = scratch;
+    return true;
+}
+

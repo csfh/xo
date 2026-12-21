@@ -1,0 +1,8 @@
+; Putting functions of incompatible arities in the same list.
+$ f1 = (x) {
+  ^ x + 1
+}
+$ f2 = (x, y) {
+  ^ x + y
+}
+$ ops = [f1, f2]

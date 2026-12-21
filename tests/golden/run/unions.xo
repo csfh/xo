@@ -1,0 +1,120 @@
+; Tagged shape unions, optionals, `% shape` matching with `.` receiver and
+; identifier narrowing, lists of unions, shapes containing union/result fields,
+; `~` slot promotion, printing, interpolation, and equality.
+
+/ std/io
+
+% circle {
+  ~ r = 0.0
+}
+
+@ circle {
+  $ area = () {
+    ^ 3.0 * .r * .r
+  }
+}
+
+% rect {
+  ~ w = 0.0
+  ~ h = 0.0
+}
+
+@ rect {
+  $ area = () {
+    ^ .w * .h
+  }
+}
+
+% some {
+  ~ v = 0
+}
+
+% none {
+}
+
+% holder {
+  ~ item
+}
+
+$ make_shape = (flag) {
+  ? flag {
+    ^ circle{ r: 2.0 }
+  }
+  ^ rect{ w: 3.0, h: 4.0 }
+}
+
+$ shape_area = (s) {
+  | s {
+    % circle {
+      ^ .area()
+    }
+    % rect {
+      ^ s.w * s.h
+    }
+  }
+}
+
+$ find_pos = (xs, target) {
+  * i: 0..xs.len - 1 {
+    ? xs[i] == target {
+      ^ some{ v: i }
+    }
+  }
+  ^ none{}
+}
+
+$ show_opt = (opt) {
+  | opt {
+    % some {
+      io.print("found at {.v}")
+    }
+    % none {
+      io.print('not found')
+    }
+  }
+}
+
+$ s1 = make_shape(|)
+$ s2 = make_shape(_)
+io.print(s1)
+io.print(s2)
+io.print("s1={s1} s2={s2}")
+io.print(shape_area(s1))
+io.print(shape_area(s2))
+
+; Receiver access on a non-identifier match subject expression
+| make_shape(|) {
+  % circle {
+    io.print(.r)
+  }
+  % rect {
+    io.print(.w)
+  }
+}
+
+; Lists of unions
+$ shapes = [circle{ r: 2.0 }, rect{ w: 3.0, h: 4.0 }]
+* sh: shapes {
+  io.print(shape_area(sh))
+}
+
+; Shape holding a union field
+$ h = holder{ item: make_shape(|) }
+io.print(shape_area(h.item))
+
+; `~` variable promoted from single shape to union
+~ cur = circle{ r: 1.0 }
+~ cur = rect{ w: 2.0, h: 5.0 }
+io.print(shape_area(cur))
+
+; Optional lookup helper
+$ nums = [10, 20, 30]
+show_opt(find_pos(nums, 20))
+show_opt(find_pos(nums, 99))
+
+; Structural equality on unions
+io.print(s1 == make_shape(|))
+io.print(s1 == s2)
+io.print(s1 != s2)
+io.print(find_pos(nums, 20) == find_pos(nums, 20))
+io.print(find_pos(nums, 20) == find_pos(nums, 10))

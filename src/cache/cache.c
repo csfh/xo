@@ -284,6 +284,15 @@ static uint64_t clear_bucket_dir(arena_t *arena, const char *base, const char *e
     return removed;
 }
 
+static bool is_legacy_schema_dir(const char *name, uint32_t cur_schema) {
+    if (name[0] != 'v' || name[1] == '\0') {
+        return false;
+    }
+    char *end = nullptr;
+    unsigned long v = strtoul(name + 1, &end, 10);
+    return end != nullptr && *end == '\0' && v != (unsigned long)cur_schema;
+}
+
 xo_cache_stats_t xo_cache_stats(arena_t *arena) {
     xo_cache_stats_t st = {0};
     st.dir = xo_cache_dir(arena);
@@ -299,11 +308,31 @@ xo_cache_stats_t xo_cache_stats(arena_t *arena) {
     if (hs_dir != nullptr) {
         stat_bucket_dir(arena, hs_dir, ".o", &st.entries, &st.bytes);
     }
-    size_t v1_n = strlen(st.dir) + 4;
-    char *v1 = arena_alloc(arena, v1_n);
-    if (v1 != nullptr) {
-        snprintf(v1, v1_n, "%s/v1", st.dir);
-        stat_bucket_dir(arena, v1, ".xoc", &st.legacy_entries, &st.legacy_bytes);
+    DIR *root = opendir(st.dir);
+    if (root != nullptr) {
+        struct dirent *de;
+        while ((de = readdir(root)) != nullptr) {
+            if (!is_legacy_schema_dir(de->d_name, XO_IR_CACHE_SCHEMA)) {
+                continue;
+            }
+            size_t dn = strlen(st.dir) + strlen(de->d_name) + 2;
+            char *ldir = arena_alloc(arena, dn);
+            if (ldir == nullptr) break;
+            snprintf(ldir, dn, "%s/%s", st.dir, de->d_name);
+            if (strcmp(de->d_name, "v1") == 0) {
+                stat_bucket_dir(arena, ldir, ".xoc", &st.legacy_entries, &st.legacy_bytes);
+            } else {
+                const char *ns_names[2] = {"fn", "hs"};
+                for (int i = 0; i < 2; i++) {
+                    size_t nn = dn + 4;
+                    char *nd = arena_alloc(arena, nn);
+                    if (nd == nullptr) break;
+                    snprintf(nd, nn, "%s/%s", ldir, ns_names[i]);
+                    stat_bucket_dir(arena, nd, ".o", &st.legacy_entries, &st.legacy_bytes);
+                }
+            }
+        }
+        closedir(root);
     }
     return st;
 }
@@ -326,11 +355,32 @@ uint64_t xo_cache_clear(arena_t *arena) {
     if (v_dir != nullptr) {
         (void)rmdir(v_dir);
     }
-    size_t v1_n = strlen(dir) + 4;
-    char *v1 = arena_alloc(arena, v1_n);
-    if (v1 != nullptr) {
-        snprintf(v1, v1_n, "%s/v1", dir);
-        removed += clear_bucket_dir(arena, v1, ".xoc");
+    DIR *root = opendir(dir);
+    if (root != nullptr) {
+        struct dirent *de;
+        while ((de = readdir(root)) != nullptr) {
+            if (!is_legacy_schema_dir(de->d_name, XO_IR_CACHE_SCHEMA)) {
+                continue;
+            }
+            size_t dn = strlen(dir) + strlen(de->d_name) + 2;
+            char *ldir = arena_alloc(arena, dn);
+            if (ldir == nullptr) break;
+            snprintf(ldir, dn, "%s/%s", dir, de->d_name);
+            if (strcmp(de->d_name, "v1") == 0) {
+                removed += clear_bucket_dir(arena, ldir, ".xoc");
+            } else {
+                const char *ns_names[2] = {"fn", "hs"};
+                for (int i = 0; i < 2; i++) {
+                    size_t nn = dn + 4;
+                    char *nd = arena_alloc(arena, nn);
+                    if (nd == nullptr) break;
+                    snprintf(nd, nn, "%s/%s", ldir, ns_names[i]);
+                    removed += clear_bucket_dir(arena, nd, ".o");
+                }
+                (void)rmdir(ldir);
+            }
+        }
+        closedir(root);
     }
     return removed;
 }

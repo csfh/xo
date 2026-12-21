@@ -1,2 +1,0 @@
-tests/parse/recover_body.xo:2:1: error: unexpected token
-tests/parse/recover_body.xo:6:2: error: expected newline between statements

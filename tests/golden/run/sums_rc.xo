@@ -1,0 +1,146 @@
+; RC/memory safety for results and unions holding RC strings, lists, and
+; closures across loops, lists, shapes, unwrapping, and returns.
+
+/ std/io
+
+% text_box {
+  ~ s = ''
+}
+
+% list_box {
+  ~ xs
+}
+
+% fn_box {
+  ~ f
+}
+
+$ make_msg = (a, b) {
+  ^ "{a}:{b}"
+}
+
+$ checked_msg = (i) {
+  ? i < 0 {
+    ! make_msg('bad', "{i}")
+  }
+  ^ make_msg('ok', "{i}")
+}
+
+$ make_rc_union = (i) {
+  ? i % 2 == 0 {
+    ^ text_box{ s: make_msg('even', "{i}") }
+  }
+  ^ list_box{ xs: [i, i + 1, i + 2] }
+}
+
+~ last = ''
+~ i = 0
+* i < 20 {
+  $ r = checked_msg(i - 5)
+  | r {
+    $ v {
+      ~ last = v
+    }
+    ! e {
+      ~ last = e
+    }
+  }
+  $ u = make_rc_union(i)
+  | u {
+    % text_box {
+      ~ last = .s
+    }
+    % list_box {
+      ? .xs.len == 3 {
+        ~ last = "len3"
+      }
+    }
+  }
+  ~ i = i + 1
+}
+io.print(last)
+
+; Lists of RC-owning results and unions
+~ rs = [checked_msg(1)]
+~ rs[] = checked_msg(-2)
+io.print(rs)
+
+~ us = [make_rc_union(0)]
+~ us[] = make_rc_union(1)
+io.print(us)
+
+; Union holding a closure variant with RC capture
+$ mk_add = (n) {
+  ^ (x) {
+    ^ x + n
+  }
+}
+$ c = make_msg('clo', '1')
+$ fb = fn_box{ f: (x) {
+  ^ "{c}={x}"
+} }
+$ fu = [fb]
+| fu[0] {
+  % fn_box {
+    io.print(.f(42))
+  }
+  : {
+    io.print('unreachable')
+  }
+}
+
+; Returning a capturing closure via `!` (erased to TYPE_KIND_CLOSURE).
+$ fail_with_clo = (flag) {
+  $ s = make_msg('err', 'clo')
+  ? flag {
+    ! (x) {
+      ^ "{s}:{x}"
+    }
+  }
+  ^ 42
+}
+$ rc_clo = fail_with_clo(|)
+| rc_clo {
+  $ v {
+    io.print(v)
+  }
+  ! f {
+    io.print(f(99))
+  }
+}
+
+; Large union wrap/unwrap loop (must keep entry-block alloca, O(1) stack).
+% big_sum {
+  ~ a = 0
+  ~ b = 0
+  ~ c = 0
+  ~ d = 0
+  ~ e = 0
+  ~ f = 0
+  ~ g = 0
+  ~ h = 0
+}
+% small_sum {
+  ~ x = 0
+}
+$ mk_big_u = (n) {
+  ? n % 2 == 0 {
+    ^ big_sum{ a: n }
+  }
+  ^ small_sum{ x: n }
+}
+~ big_acc = 0
+~ j = 0
+* j < 100000 {
+  $ bu = mk_big_u(j)
+  | bu {
+    % big_sum {
+      ~ big_acc = big_acc + .a
+    }
+    % small_sum {
+      ~ big_acc = big_acc + .x
+    }
+  }
+  ~ j = j + 1
+}
+io.print(big_acc)

@@ -1,0 +1,15 @@
+; Returning functions of incompatible arities from if branches.
+$ f1 = (x) {
+  ^ x + 1
+}
+$ f2 = (x, y) {
+  ^ x + y
+}
+$ pick = (c) {
+  ? c {
+    ^ f1
+  }
+  ^ f2
+}
+$ p = pick(|)
+^ p(1)

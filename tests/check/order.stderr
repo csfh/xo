@@ -1,5 +1,0 @@
-tests/check/order.xo:13:1: error: 'early' is used before its definition
-tests/check/order.xo:14:7: error: 'h' is used before its definition
-tests/check/order.xo:16:9: error: 'early' is used before its definition
-tests/check/order.xo:22:9: error: 'inner' is used before its definition
-tests/check/order.xo:31:5: error: 'LATE' is used before its definition

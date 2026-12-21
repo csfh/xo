@@ -20,11 +20,25 @@ bool ir_type_needs_heap(const ir_module_t *mod, type_id_t tid) {
     return mod != nullptr && type_is_list(mod->types, tid);
 }
 
+static bool is_capturing_fn_type(const ir_module_t *mod, type_id_t tid) {
+    node_id_t fn_node = type_fn_node(mod->types, tid);
+    if (fn_node == NODE_NONE || mod->cap_fn_nodes == nullptr) {
+        return false;
+    }
+    for (uint32_t i = 0; i < mod->n_cap_fn_nodes; i++) {
+        if (mod->cap_fn_nodes[i] == fn_node) {
+            return true;
+        }
+    }
+    return false;
+}
+
 static bool rc_capable_rec(const ir_module_t *mod, type_id_t tid, uint32_t depth) {
     if (mod == nullptr || depth > 64) {
         return false;
     }
-    if (tid == TYPE_STR || type_is_list(mod->types, tid)) {
+    if (tid == TYPE_STR || type_is_list(mod->types, tid) ||
+        type_is_closure(mod->types, tid) || is_capturing_fn_type(mod, tid)) {
         return true;
     }
     if (type_is_shape(mod->types, tid)) {
@@ -39,6 +53,25 @@ static bool rc_capable_rec(const ir_module_t *mod, type_id_t tid, uint32_t depth
             }
         }
     }
+    if (type_is_result(mod->types, tid)) {
+        const result_sig_t *rs = type_result_sig(mod->types, tid);
+        if (rs == nullptr) {
+            return false;
+        }
+        return rc_capable_rec(mod, rs->ok, depth + 1) ||
+               rc_capable_rec(mod, rs->err, depth + 1);
+    }
+    if (type_is_union(mod->types, tid)) {
+        const union_sig_t *us = type_union_sig(mod->types, tid);
+        if (us == nullptr) {
+            return false;
+        }
+        for (uint32_t v = 0; v < us->nvariants; v++) {
+            if (rc_capable_rec(mod, us->variants[v], depth + 1)) {
+                return true;
+            }
+        }
+    }
     return false;
 }
 
@@ -48,7 +81,8 @@ bool ir_type_is_rc_capable(const ir_module_t *mod, type_id_t tid) {
 
 bool ir_inst_allocates(const ir_inst_t *in) {
     return in != nullptr &&
-           (in->op == IR_ALLOC || in->op == IR_LIST_NEW || in->op == IR_STR_BUILD);
+           (in->op == IR_ALLOC || in->op == IR_LIST_NEW || in->op == IR_STR_BUILD ||
+            in->op == IR_CLOSURE_NEW);
 }
 
 ir_alloc_kind_t ir_inst_alloc_kind(const ir_inst_t *in) {
@@ -62,6 +96,8 @@ ir_alloc_kind_t ir_inst_alloc_kind(const ir_inst_t *in) {
         return in->list_new.kind;
     case IR_STR_BUILD:
         return in->str_build.kind;
+    case IR_CLOSURE_NEW:
+        return in->closure_new.kind;
     default:
         return IR_ALLOC_NONE;
     }
@@ -78,6 +114,8 @@ uint32_t ir_inst_alloc_scope(const ir_inst_t *in) {
         return in->list_new.scope_id;
     case IR_STR_BUILD:
         return in->str_build.scope_id;
+    case IR_CLOSURE_NEW:
+        return in->closure_new.scope_id;
     default:
         return UINT32_MAX;
     }
@@ -99,6 +137,10 @@ void ir_inst_set_alloc(ir_inst_t *in, ir_alloc_kind_t kind, uint32_t scope_id) {
     case IR_STR_BUILD:
         in->str_build.kind = kind;
         in->str_build.scope_id = scope_id;
+        break;
+    case IR_CLOSURE_NEW:
+        in->closure_new.kind = kind;
+        in->closure_new.scope_id = scope_id;
         break;
     default:
         break;

@@ -1,0 +1,6 @@
+tests/golden/check/assign_bad.xo:4:3: error: cannot assign to 'x': it is immutable, bound with '$'
+tests/golden/check/assign_bad.xo:6:3: error: cannot assign to 'C': it is a constant bound with '#'
+tests/golden/check/assign_bad.xo:8:5: error: cannot assign f64 to 'n' of type i64
+tests/golden/check/assign_bad.xo:11:7: note: in f(i64), called here
+tests/golden/check/assign_bad.xo:13:3: error: cannot assign f64 to 'y' of type i64
+tests/golden/check/assign_bad.xo:14:3: error: cannot assign bool to 'y' of type i64

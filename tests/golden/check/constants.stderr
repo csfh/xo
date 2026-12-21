@@ -1,0 +1,4 @@
+tests/golden/check/constants.xo:19:3: error: '#' constant name 'bad' must be SCREAMING_SNAKE_CASE
+tests/golden/check/constants.xo:20:15: error: 'v' is not a '#' constant: the value of 'NOT_CONST' must be known at compile time
+tests/golden/check/constants.xo:21:12: error: the value of '#' constant 'CALLED' must be known at compile time (literals, '#' constants, functions, operators, and casts)
+tests/golden/check/constants.xo:22:3: error: '#' constant name 'Lower_Case' must be SCREAMING_SNAKE_CASE

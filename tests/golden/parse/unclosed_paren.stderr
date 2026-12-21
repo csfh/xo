@@ -1,0 +1,1 @@
+tests/golden/parse/unclosed_paren.xo:2:1: error: expected ')'

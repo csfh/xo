@@ -1,0 +1,397 @@
+/*
+ * cli/io.c - Argument parsing, source reading, token/diagnostic formatting,
+ * and AOT executable linking for the `xo` CLI.
+ */
+
+#include "cli/internal.h"
+
+#include <errno.h>
+#include <inttypes.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+#include <sys/stat.h>
+#include <sys/wait.h>
+#include <unistd.h>
+
+#include <llvm-c/Core.h>
+
+#include "base/time.h"
+#include "cache/cache.h"
+#include "ir/hash.h"
+#include "ir/ir.h"
+#include "ir/lower.h"
+#include "ir/region.h"
+#include "llvmgen/hotswap.h"
+#include "llvmgen/llvmgen.h"
+#include "modules/loader.h"
+#include "report.h"
+#include "syntax/lexer.h"
+#include "syntax/parser.h"
+#include "types/check.h"
+#include "xo_rt.h"
+
+/* Prints the command summary to `out`. */
+void xo_cli_print_usage(FILE *out) {
+    fputs("usage: xo <command> [args]\n"
+          "\n"
+          "commands:\n"
+          "  run [-p|--profile] [--json] [--no-cache] [--watch] <file>                compile and run a program\n"
+          "  bench [-n <N>|--iters <N>] [--warmup <W>] [--json] [--no-cache] <file> benchmark a program\n"
+          "  llvm <file>                                                            print verified LLVM IR for a program\n"
+          "  build [-o <out>] [-p|--profile] [--json] [--no-cache] <file>           compile a program to a native executable\n"
+          "  hash <file>                                                            print per-function BLAKE3 content hashes\n"
+          "  cache <stats|clear>                                                    inspect or clear the BLAKE3 compile cache\n"
+          "  ir <file>                                                              print verified typed xo IR for a program\n"
+          "  lex <file>                                                             print tokens for a source file\n"
+          "  parse <file>                                                           print the syntax tree of a source file\n"
+          "  check <file>                                                           infer types and print each function instance\n"
+          "  version                                                                print the xo and LLVM versions\n"
+          "  help                                                                   show this help message\n",
+          out);
+}
+
+bool xo_cli_parse_u64_arg(const char *s, bool allow_zero, uint64_t *out) {
+    if (s == nullptr || s[0] == '\0' || s[0] == '-' || s[0] == '+') {
+        return false;
+    }
+    char *end = nullptr;
+    errno = 0;
+    unsigned long long v = strtoull(s, &end, 10);
+    if (errno != 0 || end == nullptr || *end != '\0') {
+        return false;
+    }
+    if (!allow_zero && v == 0) {
+        return false;
+    }
+    if (v > 100000000ULL) {
+        return false;
+    }
+    *out = (uint64_t)v;
+    return true;
+}
+
+
+/*
+ * Derives the default AOT output path in the current directory from the stem
+ * of `src_path` (e.g. `examples/fib.xo` -> `fib`). Allocated from `arena`.
+ */
+const char *xo_cli_default_output_name(arena_t *arena, const char *src_path) {
+    const char *base = strrchr(src_path, '/');
+    base = base != nullptr ? base + 1 : src_path;
+    size_t len = strlen(base);
+    if (len > 3 && strcmp(base + len - 3, ".xo") == 0) {
+        len -= 3;
+    }
+    if (len == 0 || (len == 1 && base[0] == '.') ||
+        (len == 2 && base[0] == '.' && base[1] == '.')) {
+        return nullptr;
+    }
+    return arena_strndup(arena, base, len);
+}
+
+/*
+ * Links `obj_paths[0..n_objs-1]` and `rt_obj` into `out_path` using `CC` (or `cc`).
+ * Uses fork()/execvp() rather than system() so paths with spaces or shell
+ * metacharacters are passed verbatim.
+ */
+int xo_cli_link_executable(arena_t *arena, const char *const *obj_paths, size_t n_objs,
+                           const char *rt_obj, const char *out_path) {
+    const char *cc = getenv("CC");
+    if (cc == nullptr || cc[0] == '\0') {
+        cc = "cc";
+    }
+    size_t nargs = 3 + n_objs + 2; /* cc -o out objs... rt_obj NULL */
+    char **args = arena_alloc(arena, nargs * sizeof(char *));
+    if (args == nullptr) {
+        fprintf(stderr, "xo build: out of memory\n");
+        return 1;
+    }
+    size_t ai = 0;
+    args[ai++] = (char *)cc;
+    args[ai++] = "-o";
+    args[ai++] = (char *)out_path;
+    for (size_t i = 0; i < n_objs; i++) {
+        args[ai++] = (char *)obj_paths[i];
+    }
+    args[ai++] = (char *)rt_obj;
+    args[ai] = nullptr;
+
+    pid_t pid = fork();
+    if (pid < 0) {
+        fprintf(stderr, "xo build: failed to spawn linker '%s': %s\n", cc, strerror(errno));
+        return 1;
+    }
+    if (pid == 0) {
+        execvp(cc, args);
+        fprintf(stderr, "xo build: failed to execute '%s': %s\n", cc, strerror(errno));
+        _exit(127);
+    }
+    int wstatus = 0;
+    while (waitpid(pid, &wstatus, 0) < 0) {
+        if (errno != EINTR) {
+            fprintf(stderr, "xo build: waitpid failed: %s\n", strerror(errno));
+            return 1;
+        }
+    }
+    if (!WIFEXITED(wstatus) || WEXITSTATUS(wstatus) != 0) {
+        fprintf(stderr, "xo build: linking '%s' failed\n", out_path);
+        return 1;
+    }
+    return 0;
+}
+
+/*
+ * Prints `text` inside double quotes, escaping quotes, backslashes, and
+ * bytes that are not printable ASCII.
+ *
+ * Quotes and backslashes are escaped so the token line has one unambiguous
+ * spelling. Newlines, returns, and tabs are named (`\n`, `\r`, `\t`) so a
+ * newline token does not break the one-token-per-line listing. Every other
+ * non-printable byte is `\xHH`. `text` may be NULL only when `len` is 0.
+ */
+void xo_cli_print_quoted(const char *text, size_t len) {
+    fputc('"', stdout);
+    if (text == NULL) {
+        fputc('"', stdout);
+        return;
+    }
+    for (size_t i = 0; i < len; i++) {
+        unsigned char c = (unsigned char)text[i];
+        if (c == '\\' || c == '"') {
+            fputc('\\', stdout);
+            fputc(c, stdout);
+        } else if (c == '\n') {
+            fputs("\\n", stdout);
+        } else if (c == '\r') {
+            fputs("\\r", stdout);
+        } else if (c == '\t') {
+            fputs("\\t", stdout);
+        } else if (c < 0x20 || c > 0x7e) {
+            fprintf(stdout, "\\x%02x", c);
+        } else {
+            fputc(c, stdout);
+        }
+    }
+    fputc('"', stdout);
+}
+
+/* Prints one token as `<kind> "<text>" <line>:<col>`. */
+void xo_cli_print_token(str_t src, const token_t *tok) {
+    str_t text = token_text(src, tok);
+    printf("%s ", token_kind_name(tok->kind));
+    xo_cli_print_quoted(text.ptr, text.len);
+    printf(" %" PRIu32 ":%" PRIu32 "\n", tok->line, (uint32_t)tok->col);
+}
+
+/*
+ * Reads `path` into `arena` and writes a slice of the file bytes to `out`.
+ *
+ * Reads into a malloc()/realloc() scratch buffer until EOF (never using
+ * fseek()/ftell(), so pipes work and directories fail in fread() with
+ * "cannot read"), stopping immediately if the input exceeds LEX_SOURCE_MAX
+ * bytes, then copies the bytes once into `arena` at their exact size.
+ * The slice aliases arena memory and is valid until the arena is reset or
+ * destroyed. `command` is the xo subcommand name used in error text.
+ *
+ * Returns 0 on success. On failure prints a message to stderr and returns 1.
+ */
+int xo_cli_read_source(arena_t *arena, const char *command, const char *path, str_t *out) {
+    FILE *file = fopen(path, "rb");
+    if (file == NULL) {
+        fprintf(stderr, "xo %s: cannot open '%s': %s\n", command, path, strerror(errno));
+        return 1;
+    }
+
+    size_t cap = 4096;
+    size_t len = 0;
+    char *buf = malloc(cap);
+    if (buf == NULL) {
+        fprintf(stderr, "xo %s: out of memory\n", command);
+        fclose(file);
+        return 1;
+    }
+    for (;;) {
+        if (len == cap) {
+            if (len > LEX_SOURCE_MAX) {
+                fprintf(stderr, "xo %s: '%s' is too large\n", command, path);
+                free(buf);
+                fclose(file);
+                return 1;
+            }
+            size_t next_cap = cap > LEX_SOURCE_MAX / 2 + 1 ? LEX_SOURCE_MAX + 1 : cap * 2;
+            char *grown = realloc(buf, next_cap);
+            if (grown == NULL) {
+                fprintf(stderr, "xo %s: out of memory\n", command);
+                free(buf);
+                fclose(file);
+                return 1;
+            }
+            buf = grown;
+            cap = next_cap;
+        }
+        errno = 0;
+        size_t nread = fread(buf + len, 1, cap - len, file);
+        len += nread;
+        if (ferror(file)) {
+            if (errno != 0) {
+                fprintf(stderr, "xo %s: cannot read '%s': %s\n", command, path, strerror(errno));
+            } else {
+                fprintf(stderr, "xo %s: cannot read '%s'\n", command, path);
+            }
+            free(buf);
+            fclose(file);
+            return 1;
+        }
+        if (len > LEX_SOURCE_MAX) {
+            fprintf(stderr, "xo %s: '%s' is too large\n", command, path);
+            free(buf);
+            fclose(file);
+            return 1;
+        }
+        if (feof(file)) {
+            break;
+        }
+    }
+    fclose(file);
+    if (len == 0) {
+        free(buf);
+        *out = (str_t){ .ptr = "", .len = 0 };
+        return 0;
+    }
+    char *copy = arena_alloc(arena, len);
+    if (copy == NULL) {
+        fprintf(stderr, "xo %s: out of memory\n", command);
+        free(buf);
+        return 1;
+    }
+    memcpy(copy, buf, len);
+    free(buf);
+    *out = (str_t){ .ptr = copy, .len = len };
+    return 0;
+}
+
+/* Prints `diag` as `path:line:col: <kind>: message`, kind "error" or "note". */
+static void print_diag(const char *path, const char *kind, const diag_t *diag) {
+    fprintf(stderr, "%s:%" PRIu32 ":%" PRIu32 ": %s: %s\n", path, diag->line, diag->col, kind,
+            diag->message);
+}
+
+/*
+ * Prints diagnostic `index` of the list, then the notes under it:
+ * `first[index]` up to `first[index + 1]` in `notes` (see xo_cli_print_diags()).
+ * Without `notes` or `first`, the diagnostic alone.
+ */
+static void print_with_notes(const char *path, const diag_t *diag, size_t index,
+                             const check_note_array_t *notes, const size_t *first) {
+    print_diag(path, "error", diag);
+    if (notes == nullptr || first == nullptr) {
+        return;
+    }
+    for (size_t i = first[index]; i < first[index + 1]; i++) {
+        print_diag(path, "note", &notes->items[i].note);
+    }
+}
+
+/* One diagnostic and its index in the list, so a sort can keep ties stable. */
+typedef struct indexed_diag_t {
+    const diag_t *diag;
+    size_t index;
+} indexed_diag_t;
+
+static int compare_by_position(const void *left, const void *right) {
+    const indexed_diag_t *a = left;
+    const indexed_diag_t *b = right;
+    if (a->diag->offset != b->diag->offset) {
+        return a->diag->offset < b->diag->offset ? -1 : 1;
+    }
+    return a->index < b->index ? -1 : (a->index > b->index ? 1 : 0);
+}
+
+/*
+ * Prints every diagnostic as `path:line:col: error: message`, in source
+ * order. The lexer's diagnostics are all in the list before the parser's,
+ * so list order stops being source order once both passes report. A sort
+ * by byte offset, with ties kept in list order, restores it. The offset,
+ * not the column, decides, because columns saturate on very long lines.
+ *
+ * `notes` (NULL for none) are the check's notes, each naming the
+ * diagnostic it follows by its index in the list. They are not sorted with
+ * the diagnostics: each is printed as `path:line:col: note: message` right
+ * under its own, in its own order, wherever the call it names is.
+ *
+ * Returns false when the sort buffers cannot be allocated from `arena`.
+ * The diagnostics are then printed in list order, without the notes, and
+ * the caller reports the allocation failure.
+ */
+void xo_cli_print_loader_diags(const module_graph_t *mods, const char *fallback) {
+    for (size_t i = 0; i < mods->diags.len; i++) {
+        const char *p = (mods->diag_paths != nullptr && mods->diag_paths[i] != nullptr)
+                            ? mods->diag_paths[i]
+                            : fallback;
+        print_diag(p, "error", &mods->diags.items[i]);
+    }
+}
+
+bool xo_cli_print_diags_mods(arena_t *arena, const char *path, const module_graph_t *mods,
+                             const diag_array_t *diags, const check_note_array_t *notes) {
+    indexed_diag_t *sorted = nullptr;
+    if (diags->len > 0 && diags->len <= SIZE_MAX / sizeof *sorted) {
+        sorted = arena_alloc(arena, diags->len * sizeof *sorted);
+    }
+    /* first[i] .. first[i + 1] are the notes under diagnostic i. */
+    size_t *first = nullptr;
+    bool with_notes = notes != nullptr && notes->len > 0;
+    if (sorted != nullptr && with_notes && diags->len < SIZE_MAX / sizeof *first) {
+        first = arena_alloc(arena, (diags->len + 1) * sizeof *first);
+    }
+    if (sorted == nullptr || (with_notes && first == nullptr)) {
+        for (size_t i = 0; i < diags->len; i++) {
+            const char *p = mods != nullptr ? module_path_for_diag(mods, &diags->items[i], path) : path;
+            print_diag(p, "error", &diags->items[i]);
+        }
+        return diags->len == 0;
+    }
+    if (first != nullptr) {
+        size_t note = 0;
+        for (size_t i = 0; i <= diags->len; i++) {
+            while (note < notes->len && notes->items[note].diag < i) {
+                note++;
+            }
+            first[i] = note;
+        }
+    }
+    for (size_t i = 0; i < diags->len; i++) {
+        sorted[i] = (indexed_diag_t){.diag = &diags->items[i], .index = i};
+    }
+    qsort(sorted, diags->len, sizeof *sorted, compare_by_position);
+    for (size_t i = 0; i < diags->len; i++) {
+        const char *p = mods != nullptr ? module_path_for_diag(mods, sorted[i].diag, path) : path;
+        if (mods == nullptr) {
+            print_with_notes(p, sorted[i].diag, sorted[i].index, notes, first);
+        } else {
+            print_diag(p, "error", sorted[i].diag);
+            if (first != nullptr) {
+                for (size_t ni = first[sorted[i].index]; ni < first[sorted[i].index + 1]; ni++) {
+                    const char *np = module_path_for_diag(mods, &notes->items[ni].note, path);
+                    print_diag(np, "note", &notes->items[ni].note);
+                }
+            }
+        }
+    }
+    return true;
+}
+
+bool xo_cli_print_diags(arena_t *arena, const char *path, const diag_array_t *diags,
+                        const check_note_array_t *notes) {
+    return xo_cli_print_diags_mods(arena, path, nullptr, diags, notes);
+}
+
+/*
+ * Lexes one source file and prints every token, including TOK_EOF.
+ *
+ * Diagnostics are written to stderr and tokens to stdout. The process exits 0
+ * when the file lexes cleanly, 1 when it cannot be read, the lexer runs out
+ * of memory, or any diagnostic was produced, and 2 when the arguments are
+ * wrong. Tokens are still printed when there were lexical errors.
+ */

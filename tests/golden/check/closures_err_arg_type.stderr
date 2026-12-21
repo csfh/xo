@@ -1,0 +1,1 @@
+tests/golden/check/closures_err_arg_type.xo:9:3: error: mismatched function argument type: bool, expected i64

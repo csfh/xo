@@ -1,0 +1,6 @@
+len3
+[ok("ok:1"), err("bad:-2")]
+[text_box{ s: "even:0" }, list_box{ xs: [1, 2, 3] }]
+clo:1=42
+err:clo:99
+4999950000

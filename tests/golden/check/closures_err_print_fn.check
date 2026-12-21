@@ -1,0 +1,12 @@
+instance 0 <main>() -> unit
+  #7 bind_item: fn#9 $ sym 4 f slot 2:1
+  #9 function: fn#9
+  #18 field: fn#29
+  #20 call: unit -> instance 1
+  #21 ident: fn#9 sym 4 f
+  #27 bind_item: fn#29 $ sym 1 print slot 0:0
+  #29 function: fn#29
+instance 1 print(fn#9) -> unit
+  #30 ident: fn#9 param sym 2 x slot 1:0
+  #36 call: unit
+  #37 ident: fn#9 sym 2 x

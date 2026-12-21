@@ -1,0 +1,3 @@
+tests/golden/check/conditions.xo:3:3: error: condition must be bool, found i64
+tests/golden/check/conditions.xo:6:3: error: condition must be bool, found i64
+tests/golden/check/conditions.xo:9:3: error: condition must be bool, found i64

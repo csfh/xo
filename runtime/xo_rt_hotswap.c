@@ -28,6 +28,17 @@ static uint32_t fn_slots_len = 0;
 /* Atomic shutdown flag safe to set from SIGINT/SIGTERM handlers. */
 static _Atomic(int) rt_stop_flag = 0;
 
+/* Flag set when `<main>` executes `! expr` (cleared when consumed). */
+static _Atomic(int) rt_err_exit_flag = 0;
+
+void xo_set_err_exit(void) {
+    atomic_store_explicit(&rt_err_exit_flag, 1, memory_order_release);
+}
+
+int xo_take_err_exit(void) {
+    return atomic_exchange_explicit(&rt_err_exit_flag, 0, memory_order_acq_rel);
+}
+
 /* Optional thread-local hook invoked by `xo_sleep_ms()` when stop is requested. */
 static _Thread_local void (*rt_stop_hook)(void) = nullptr;
 

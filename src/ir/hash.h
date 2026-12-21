@@ -29,7 +29,7 @@
 #include "ir/ir.h"
 
 /* Bumped when cache directory layout or hash input format changes. */
-static constexpr uint32_t XO_IR_CACHE_SCHEMA = 8;
+static constexpr uint32_t XO_IR_CACHE_SCHEMA = 10;
 
 /* Version of the per-function PIC object emission ABI/convention. */
 static constexpr uint32_t XO_FN_OBJ_VERSION = 1;
@@ -66,7 +66,7 @@ typedef struct ir_hash_salt_t {
 
 /*
  * Computes hot-swap per-function BLAKE3 digests for indirect-dispatch `.o`
- * files stored under `v8/hs/<hh>/<64-hex>.o`.
+ * files stored under `v9/hs/<hh>/<64-hex>.o`.
  *
  * Unlike `ir_hash_functions()`, each `IR_CALL` encodes only the callee's
  * stable dispatch slot id (`fn_slots[callee]`), NOT the callee's body hash,
