@@ -1,12 +1,12 @@
 #!/bin/sh
-# Golden tests for `xo run` and `xo emit-ir`.
+# Golden tests for `xo run` and `xo llvm`.
 #
 # Each tests/run/<name>.xo is executed with `xo run` using the debug binary.
 # Stdout must match tests/run/<name>.stdout. When tests/run/<name>.stderr
 # exists, stderr must match it and the exit status must be 1. Otherwise stderr
 # must be empty and the exit status must match tests/run/<name>.exit (default 0).
 #
-# Each tests/emit/<name>.xo is compiled with `xo emit-ir`. Stdout must match
+# Each tests/emit/<name>.xo is compiled with `xo llvm`. Stdout must match
 # tests/emit/<name>.ll, stderr must be empty, and exit status must be 0.
 
 set -u
@@ -109,7 +109,7 @@ for src in tests/emit/*.xo; do
         continue
     fi
 
-    "$BIN" emit-ir "$src" >"$tmp_out" 2>"$tmp_err"
+    "$BIN" llvm "$src" >"$tmp_out" 2>"$tmp_err"
     rc=$?
 
     if ! diff -u "$expected" "$tmp_out" >&2; then
@@ -133,8 +133,8 @@ for src in tests/emit/*.xo; do
     fi
 done
 
-# Argument and missing-file errors for `xo run` and `xo emit-ir`.
-for cmd in run emit-ir; do
+# Argument and missing-file errors for `xo run` and `xo llvm`.
+for cmd in run llvm; do
     "$BIN" "$cmd" >"$tmp_out" 2>"$tmp_err"
     rc=$?
     if [ "$rc" -eq 2 ]; then

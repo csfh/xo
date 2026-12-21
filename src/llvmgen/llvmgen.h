@@ -10,7 +10,7 @@
  *
  * Each `ir_fn_t` in `ir->fns` becomes one LLVM function named `xo.<id>`,
  * with `<main>` as `xo.0` in whole-module `llvmgen_emit()` (used by
- * `xo emit-ir`). Per-function cached objects use `xo.h.<64-hex>` symbols.
+ * `xo llvm`). Per-function cached objects use `xo.h.<64-hex>` symbols.
  * Lexical scope markers (`IR_SCOPE_ENTER` / `IR_SCOPE_EXIT`) emit no LLVM IR.
  *
  * Per-function and glue symbol / linkage table
@@ -73,7 +73,7 @@
  *   `mem2reg` does not promote struct allocas, leaving load+extractvalue next
  *   to GEP+store in loops where `instcombine` fails its 1-iteration fixpoint
  *   verification. `default<O2>` runs SROA and full fixpoint iteration, keeps
- *   `xo emit-ir` (pre-optimization) unchanged, and aligns JIT and AOT behavior.
+ *   `xo llvm` (pre-optimization) unchanged, and aligns JIT and AOT behavior.
  */
 
 #ifndef XO_LLVMGEN_LLVMGEN_H
@@ -158,7 +158,7 @@ typedef struct llvmgen_result_t {
  *
  * Returns:
  *   A llvmgen_result_t. On success `mod` has passed LLVMVerifyModule() and
- *   is unoptimized, suitable for `xo emit-ir` or llvmgen_optimize().
+ *   is unoptimized, suitable for `xo llvm` or llvmgen_optimize().
  */
 [[nodiscard]] llvmgen_result_t llvmgen_emit(arena_t *arena, const ir_module_t *ir,
                                             const char *module_name);

@@ -3,7 +3,7 @@
  *
  *   xo run [-p|--profile] [--json] [--no-cache] <file>
  *   xo bench [-n <N>|--iters <N>] [--warmup <W>] [--json] [--no-cache] <file>
- *   xo emit-ir <file>
+ *   xo llvm <file>             print verified LLVM IR for a program
  *   xo build [-o <out>] [-p|--profile] [--json] [--no-cache] <file>
  *   xo hash <file>             print per-function BLAKE3 content hashes
  *   xo cache <stats|clear>     inspect or clear the BLAKE3 compile cache
@@ -52,7 +52,7 @@ static void print_usage(FILE *out) {
           "commands:\n"
           "  run [-p|--profile] [--json] [--no-cache] <file>                        compile and run a program\n"
           "  bench [-n <N>|--iters <N>] [--warmup <W>] [--json] [--no-cache] <file> benchmark a program\n"
-          "  emit-ir <file>                                                         print verified LLVM IR for a program\n"
+          "  llvm <file>                                                            print verified LLVM IR for a program\n"
           "  build [-o <out>] [-p|--profile] [--json] [--no-cache] <file>           compile a program to a native executable\n"
           "  hash <file>                                                            print per-function BLAKE3 content hashes\n"
           "  cache <stats|clear>                                                    inspect or clear the BLAKE3 compile cache\n"
@@ -1043,7 +1043,7 @@ static int cmd_cache(int argc, char **argv) {
 
 /*
  * Shared driver for `xo run [-p|--profile] [--json] [--no-cache] <file>` and
- * `xo emit-ir <file>`.
+ * `xo llvm <file>`.
  *
  * Exit codes: 0 on success, 1 on read error, OOM, diagnostics, or LLVM error,
  * and 2 on wrong arguments.
@@ -1591,8 +1591,8 @@ int main(int argc, char **argv) {
     if (strcmp(command, "cache") == 0) {
         return cmd_cache(rest_argc, rest_argv);
     }
-    if (strcmp(command, "emit-ir") == 0) {
-        return cmd_llvm("emit-ir", false, rest_argc, rest_argv);
+    if (strcmp(command, "llvm") == 0) {
+        return cmd_llvm("llvm", false, rest_argc, rest_argv);
     }
     if (strcmp(command, "build") == 0) {
         return cmd_build(rest_argc, rest_argv);

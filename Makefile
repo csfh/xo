@@ -162,7 +162,7 @@ $(TEST_BINS): $(BUILD)/debug/tests/%: $(BUILD)/debug/tests/%.o $(TEST_LIB_OBJS) 
 	$(CC) $(CFLAGS) $(LDFLAGS) -o $@ $(filter-out Makefile %/.flags,$^) $(LDLIBS)
 
 # Runs every unit-test binary, the CLI smoke tests, and the lexer, parser,
-# checker, IR, run/emit-ir, and build golden tests, all at once (tests/run_suites.sh),
+# checker, IR, run/llvm, and build golden tests, all at once (tests/run_suites.sh),
 # then prints each suite's output in this order. Golden tests use the
 # sanitized binary.
 test: $(TEST_BINS) $(BUILD)/debug/xo $(RT_OBJ)

@@ -10,7 +10,7 @@ The compiler is written in clean-room C23 with arena allocation and LLVM-C as
 the backend. The base library, lexer, parser, checker (`xo check`: name
 resolution and per-specialization type inference into side tables keyed by AST
 node id), typed CFG IR (`xo ir`), and LLVM code generator/ORC LLJIT runner
-(`xo run`, `xo emit-ir`, `xo build`) are in place.
+(`xo run`, `xo llvm`, `xo build`) are in place.
 
 ## Architecture
 
@@ -38,7 +38,7 @@ node id), typed CFG IR (`xo ir`), and LLVM code generator/ORC LLJIT runner
 ```sh
 xo run [-p|--profile] [--json] [--no-cache] <file>                        # compile and run a program via ORC LLJIT
 xo bench [-n <N>|--iters <N>] [--warmup <W>] [--json] [--no-cache] <file> # benchmark a program via ORC LLJIT
-xo emit-ir <file>                                            # print verified LLVM IR for a program
+xo llvm <file>                                               # print verified LLVM IR for a program
 xo build [-o <out>] [-p|--profile] [--json] [--no-cache] <file> # compile a program to a native executable
 xo hash <file>                                               # print per-function BLAKE3 content hashes
 xo cache stats|clear                                         # inspect or empty the BLAKE3 object cache
@@ -112,7 +112,7 @@ uses `std/io/io.xo` embedded via C23 `#embed` and calls the privileged
 `runtime.print_value(x)` intrinsic). Top-level `^` never auto-prints; it infers
 the process exit code: `unit` (no `^` or bare `^`) exits `0`, signed/unsigned
 integers exit with their value (low 8 bits for POSIX status), and any other
-type exits `1` (after releasing any RC-owned return value). `xo emit-ir` prints
+type exits `1` (after releasing any RC-owned return value). `xo llvm` prints
 the verified LLVM IR module before optimization. `xo build` emits a C `main()`
 wrapper calling `xo.0` and returning the same inferred exit code, optimizes with
 `default<O2>`, emits a PIC native object file, and links it with `CC` (default
@@ -279,7 +279,7 @@ If `llvm-config` isn't on your `PATH`, point the build at it:
 ```sh
 make          # release build: build/xo and build/runtime/xo_rt.o
 make debug    # -g -O0 with ASan and UBSan: build/debug/xo and build/runtime/xo_rt.o
-make test     # unit tests, CLI smoke tests, and lexer, parser, checker, IR, run/emit-ir, and build golden tests
+make test     # unit tests, CLI smoke tests, and lexer, parser, checker, IR, run/llvm, and build golden tests
 make clean    # remove build/
 ```
 
