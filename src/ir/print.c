@@ -190,9 +190,10 @@ bool ir_print(const ir_module_t *mod, FILE *out) {
                             (in->flags & IR_F_UNCHECKED) != 0 ? " unchecked" : "");
                     break;
                 case IR_LIST_SET:
-                    fprintf(out, "list.set %s %%%" PRIu32 ", %%%" PRIu32 ", %%%" PRIu32,
+                    fprintf(out, "list.set %s %%%" PRIu32 ", %%%" PRIu32 ", %%%" PRIu32 "%s",
                             type_name(mod->types, in->aux_type, a, sizeof a),
-                            in->list_set.list, in->list_set.index, in->list_set.val);
+                            in->list_set.list, in->list_set.index, in->list_set.val,
+                            (in->flags & IR_F_UNCHECKED) != 0 ? " unchecked" : "");
                     break;
                 case IR_LIST_PUSH:
                     fprintf(out, "list.push %s %%%" PRIu32 ", %%%" PRIu32,

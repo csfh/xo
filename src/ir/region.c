@@ -1207,6 +1207,8 @@ bool ir_infer_regions(ir_module_t *mod) {
     if (!ir_presize_lists(mod)) {
         return false;
     }
-    ir_elim_bounds_checks(mod);
+    if (!ir_elim_bounds_checks(mod)) {
+        return false;
+    }
     return true;
 }
