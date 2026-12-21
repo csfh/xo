@@ -49,8 +49,11 @@ typedef struct xo_profile_t {
     uint64_t llvm_codegen_ns; /* AOT target machine emit */
     uint64_t link_ns;         /* AOT linker invocation */
     uint64_t exec_ns;         /* single run execution time */
+    uint64_t cache_hits;      /* per-function `.o` cache hits */
+    uint64_t cache_misses;    /* per-function `.o` cache misses */
+    char main_hash[65];       /* 64-hex BLAKE3 digest of `<main>`, or "" */
     bool cache_used;
-    bool cache_hit;
+    bool cache_hit;           /* true iff cache_used && cache_misses == 0 */
 } xo_profile_t;
 
 /* Sum of compiler front/middle/back-end durations (excludes exec and link). */

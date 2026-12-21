@@ -1,10 +1,12 @@
 /*
  * main.c - Command-line driver for the `xo` executable.
  *
- *   xo run [-p|--profile] [--json] <file>
- *   xo bench [-n <N>|--iters <N>] [--warmup <W>] [--json] <file>
+ *   xo run [-p|--profile] [--json] [--no-cache] <file>
+ *   xo bench [-n <N>|--iters <N>] [--warmup <W>] [--json] [--no-cache] <file>
  *   xo emit-ir <file>
- *   xo build [-o <out>] [-p|--profile] [--json] <file>
+ *   xo build [-o <out>] [-p|--profile] [--json] [--no-cache] <file>
+ *   xo hash <file>             print per-function BLAKE3 content hashes
+ *   xo cache <stats|clear>     inspect or clear the BLAKE3 compile cache
  *   xo ir <file>               lower, verify, and dump typed xo IR
  *   xo lex <file>              print the tokens of a source file
  *   xo parse <file>            print the syntax tree of a source file
@@ -52,6 +54,7 @@ static void print_usage(FILE *out) {
           "  bench [-n <N>|--iters <N>] [--warmup <W>] [--json] [--no-cache] <file> benchmark a program\n"
           "  emit-ir <file>                                                         print verified LLVM IR for a program\n"
           "  build [-o <out>] [-p|--profile] [--json] [--no-cache] <file>           compile a program to a native executable\n"
+          "  hash <file>                                                            print per-function BLAKE3 content hashes\n"
           "  cache <stats|clear>                                                    inspect or clear the BLAKE3 compile cache\n"
           "  ir <file>                                                              print verified typed xo IR for a program\n"
           "  lex <file>                                                             print tokens for a source file\n"
@@ -103,23 +106,38 @@ static const char *default_output_name(arena_t *arena, const char *src_path) {
 }
 
 /*
- * Links `obj_path` and `rt_obj` into `out_path` using `CC` (or `cc`).
+ * Links `obj_paths[0..n_objs-1]` and `rt_obj` into `out_path` using `CC` (or `cc`).
  * Uses fork()/execvp() rather than system() so paths with spaces or shell
  * metacharacters are passed verbatim.
  */
-static int link_executable(const char *obj_path, const char *rt_obj, const char *out_path) {
+static int link_executable(arena_t *arena, const char *const *obj_paths, size_t n_objs,
+                           const char *rt_obj, const char *out_path) {
     const char *cc = getenv("CC");
     if (cc == nullptr || cc[0] == '\0') {
         cc = "cc";
     }
+    size_t nargs = 3 + n_objs + 2; /* cc -o out objs... rt_obj NULL */
+    char **args = arena_alloc(arena, nargs * sizeof(char *));
+    if (args == nullptr) {
+        fprintf(stderr, "xo build: out of memory\n");
+        return 1;
+    }
+    size_t ai = 0;
+    args[ai++] = (char *)cc;
+    args[ai++] = "-o";
+    args[ai++] = (char *)out_path;
+    for (size_t i = 0; i < n_objs; i++) {
+        args[ai++] = (char *)obj_paths[i];
+    }
+    args[ai++] = (char *)rt_obj;
+    args[ai] = nullptr;
+
     pid_t pid = fork();
     if (pid < 0) {
         fprintf(stderr, "xo build: failed to spawn linker '%s': %s\n", cc, strerror(errno));
         return 1;
     }
     if (pid == 0) {
-        char *args[] = {(char *)cc, "-o", (char *)out_path, (char *)obj_path, (char *)rt_obj,
-                        nullptr};
         execvp(cc, args);
         fprintf(stderr, "xo build: failed to execute '%s': %s\n", cc, strerror(errno));
         _exit(127);
@@ -743,80 +761,245 @@ static int cmd_ir(int argc, char **argv) {
     return status;
 }
 
-/*
- * Looks up (or compiles and caches) a native PIC object file for `ir`.
- * `mode` is 'J' (JIT run), 'B' (JIT bench), or 'A' (AOT executable).
- */
-static int compile_or_load_object(arena_t *arena, const char *command, const char *path,
-                                  const ir_module_t *ir, char mode, bool use_cache,
-                                  xo_cache_entry_t *out_entry, xo_profile_t *prof) {
-    uint8_t key[XO_BLAKE3_OUT_LEN];
-    if (use_cache) {
-        uint64_t t_h0 = prof != nullptr ? xo_now_ns() : 0;
-        unsigned major = 0, minor = 0, patch = 0;
-        LLVMGetVersion(&major, &minor, &patch);
-        char comp_id[64];
-        snprintf(comp_id, sizeof comp_id, "xo %s LLVM %u.%u.%u", XO_VERSION, major, minor, patch);
-        const char *triple = nullptr, *cpu = nullptr, *features = nullptr;
-        bool hashed = llvmgen_host_info(arena, &triple, &cpu, &features) &&
-                      ir_hash_module_key(arena, ir, mode, comp_id, triple, cpu, features,
-                                         "default<O2>", key);
-        if (hashed && xo_cache_get(arena, key, out_entry)) {
-            if (prof != nullptr) {
-                prof->hash_ns = xo_now_ns() - t_h0;
-                prof->cache_used = true;
-                prof->cache_hit = true;
-            }
-            return 0;
-        }
-        if (prof != nullptr) {
-            prof->hash_ns = xo_now_ns() - t_h0;
-            prof->cache_used = hashed;
-            prof->cache_hit = false;
-        }
-        use_cache = hashed;
+static bool build_hash_salt(arena_t *arena, ir_hash_salt_t *out) {
+    unsigned major = 0, minor = 0, patch = 0;
+    LLVMGetVersion(&major, &minor, &patch);
+    char llvm_ver[48];
+    snprintf(llvm_ver, sizeof llvm_ver, "%u.%u.%u", major, minor, patch);
+    const char *triple = nullptr, *cpu = nullptr, *features = nullptr;
+    if (!llvmgen_host_info(arena, &triple, &cpu, &features)) {
+        return false;
     }
+    const char *llvm_copy = arena_strndup(arena, llvm_ver, strlen(llvm_ver));
+    if (llvm_copy == nullptr) {
+        return false;
+    }
+    uint16_t endian_probe = 1;
+    uint8_t is_big = (*(const uint8_t *)&endian_probe == 0) ? 1u : 0u;
+    *out = (ir_hash_salt_t){
+        .xo_version = XO_VERSION,
+        .llvm_version = llvm_copy,
+        .target_triple = triple,
+        .cpu = cpu,
+        .features = features,
+        .opt_pipeline = "default<O2>",
+        .ptr_bits = (uint32_t)(sizeof(void *) * 8u),
+        .endianness = is_big,
+    };
+    return true;
+}
 
-    uint64_t t_emit0 = prof != nullptr ? xo_now_ns() : 0;
-    llvmgen_result_t gen = llvmgen_emit(arena, ir, path);
-    if (!gen.ok) {
-        if (gen.oom) {
-            fprintf(stderr, "xo %s: out of memory\n", command);
-        } else {
-            fprintf(stderr, "xo %s: %s\n", command, gen.error != nullptr ? gen.error : "LLVM error");
+static bool compute_fn_hashes(arena_t *arena, const ir_module_t *ir,
+                              uint8_t (**out_hashes)[XO_BLAKE3_OUT_LEN]) {
+    ir_hash_salt_t salt = {0};
+    if (!build_hash_salt(arena, &salt)) {
+        return false;
+    }
+    size_t nfns = ir->fns.len;
+    uint8_t (*hashes)[XO_BLAKE3_OUT_LEN] = arena_alloc(arena, nfns * XO_BLAKE3_OUT_LEN);
+    if (hashes == nullptr) {
+        return false;
+    }
+    if (!ir_hash_functions(arena, ir, &salt, hashes)) {
+        return false;
+    }
+    *out_hashes = hashes;
+    return true;
+}
+
+/*
+ * Discovers all function indices reachable from `<main>` (fn 0) via `IR_CALL`.
+ */
+static bool collect_reachable_fns(arena_t *arena, const ir_module_t *ir,
+                                  uint32_t **out_ids, size_t *out_n) {
+    size_t nfns = ir->fns.len;
+    bool *seen = arena_alloc_zeroed(arena, nfns * sizeof(bool));
+    uint32_t *order = arena_alloc(arena, nfns * sizeof(uint32_t));
+    if (seen == nullptr || order == nullptr) {
+        return false;
+    }
+    size_t qlen = 0;
+    seen[0] = true;
+    order[qlen++] = 0;
+    for (size_t qi = 0; qi < qlen; qi++) {
+        const ir_fn_t *fn = &ir->fns.items[order[qi]];
+        for (size_t i = 0; i < fn->insts.len; i++) {
+            const ir_inst_t *in = &fn->insts.items[i];
+            if (in->op == IR_CALL && in->call.target < nfns && !seen[in->call.target]) {
+                seen[in->call.target] = true;
+                order[qlen++] = in->call.target;
+            }
         }
+    }
+    *out_ids = order;
+    *out_n = qlen;
+    return true;
+}
+
+typedef struct fn_obj_bundle_t {
+    uint8_t (*all_hashes)[XO_BLAKE3_OUT_LEN];
+    llvmgen_obj_t *objs;
+    uint32_t *fn_indices;
+    bool *was_hit;
+    size_t n_objs;
+} fn_obj_bundle_t;
+
+/*
+ * Hashes all functions in `ir`, deduplicates reachable functions by hash,
+ * fetches valid `.o` entries from the cache when enabled, and compiles any
+ * misses into PIC `.o` buffers (atomically storing them when cache is enabled).
+ */
+static int compile_reachable_objects(arena_t *arena, const char *command,
+                                     const ir_module_t *ir, bool use_cache,
+                                     fn_obj_bundle_t *out, xo_profile_t *prof) {
+    memset(out, 0, sizeof *out);
+    bool cache_enabled = use_cache && xo_cache_dir(arena) != nullptr;
+
+    uint64_t t_h0 = prof != nullptr ? xo_now_ns() : 0;
+    if (!compute_fn_hashes(arena, ir, &out->all_hashes)) {
+        fprintf(stderr, "xo %s: failed to compute per-function hashes\n", command);
         return 1;
     }
     if (prof != nullptr) {
-        prof->llvm_emit_ns = xo_now_ns() - t_emit0;
+        xo_blake3_hex(out->all_hashes[0], prof->main_hash);
     }
 
-    bool for_jit = mode != 'A';
-    bool with_bench = mode == 'B';
-    const uint8_t *obj_bytes = nullptr;
-    size_t obj_size = 0;
-    bool uses_wrapper = false;
-    bool ok = llvmgen_emit_object_bytes(arena, &gen, for_jit, with_bench, &obj_bytes, &obj_size,
-                                        &uses_wrapper, prof);
-    if (!ok) {
-        if (gen.oom) {
-            fprintf(stderr, "xo %s: out of memory\n", command);
-        } else {
-            fprintf(stderr, "xo %s: %s\n", command, gen.error != nullptr ? gen.error : "LLVM error");
-        }
-        llvmgen_dispose(&gen);
+    uint32_t *reach = nullptr;
+    size_t n_reach = 0;
+    if (!collect_reachable_fns(arena, ir, &reach, &n_reach)) {
+        fprintf(stderr, "xo %s: out of memory\n", command);
         return 1;
     }
 
-    out_entry->main_return_type = gen.main_return_type;
-    out_entry->main_uses_wrapper = uses_wrapper;
-    out_entry->obj_bytes = obj_bytes;
-    out_entry->obj_size = obj_size;
-    llvmgen_dispose(&gen);
-
-    if (use_cache) {
-        (void)xo_cache_put(arena, key, out_entry);
+    /* Deduplicate reachable functions by their 32-byte BLAKE3 hash. */
+    uint32_t *uniq = arena_alloc(arena, n_reach * sizeof(uint32_t));
+    out->objs = arena_alloc_zeroed(arena, (n_reach + 1) * sizeof(llvmgen_obj_t));
+    out->fn_indices = arena_alloc_zeroed(arena, (n_reach + 1) * sizeof(uint32_t));
+    out->was_hit = arena_alloc_zeroed(arena, (n_reach + 1) * sizeof(bool));
+    if (uniq == nullptr || out->objs == nullptr || out->fn_indices == nullptr ||
+        out->was_hit == nullptr) {
+        fprintf(stderr, "xo %s: out of memory\n", command);
+        return 1;
     }
+    size_t n_uniq = 0;
+    for (size_t i = 0; i < n_reach; i++) {
+        uint32_t fi = reach[i];
+        bool dup = false;
+        for (size_t j = 0; j < n_uniq; j++) {
+            if (memcmp(out->all_hashes[fi], out->all_hashes[uniq[j]], XO_BLAKE3_OUT_LEN) == 0) {
+                dup = true;
+                break;
+            }
+        }
+        if (!dup) {
+            uniq[n_uniq++] = fi;
+        }
+    }
+
+    uint64_t hits = 0;
+    uint64_t misses = 0;
+    for (size_t i = 0; i < n_uniq; i++) {
+        uint32_t fi = uniq[i];
+        const uint8_t *hash = out->all_hashes[fi];
+        out->fn_indices[i] = fi;
+        if (cache_enabled) {
+            const char *cpath = nullptr;
+            const uint8_t *cbytes = nullptr;
+            size_t csize = 0;
+            if (xo_cache_get_fn(arena, hash, &cpath, &cbytes, &csize) &&
+                llvmgen_validate_object(cbytes, csize)) {
+                out->objs[i] = (llvmgen_obj_t){
+                    .bytes = cbytes,
+                    .size = csize,
+                    .path = cpath,
+                    .name = cpath,
+                };
+                out->was_hit[i] = true;
+                hits++;
+                continue;
+            }
+        }
+        misses++;
+    }
+    if (prof != nullptr) {
+        prof->hash_ns = xo_now_ns() - t_h0;
+        prof->cache_used = cache_enabled;
+        prof->cache_hits = hits;
+        prof->cache_misses = misses;
+        prof->cache_hit = cache_enabled && misses == 0;
+    }
+
+    for (size_t i = 0; i < n_uniq; i++) {
+        if (out->was_hit[i]) {
+            continue;
+        }
+        uint32_t fi = uniq[i];
+        const uint8_t *obj_bytes = nullptr;
+        size_t obj_size = 0;
+        const char *err = nullptr;
+        if (!llvmgen_emit_fn_object(arena, ir, fi, out->all_hashes,
+                                    &obj_bytes, &obj_size, &err, prof)) {
+            fprintf(stderr, "xo %s: %s\n", command, err != nullptr ? err : "LLVM codegen error");
+            return 1;
+        }
+        char *label = arena_alloc(arena, 70);
+        if (label != nullptr) {
+            llvmgen_fn_symbol(out->all_hashes[fi], label);
+        }
+        out->objs[i] = (llvmgen_obj_t){
+            .bytes = obj_bytes,
+            .size = obj_size,
+            .path = nullptr,
+            .name = label,
+        };
+        if (cache_enabled) {
+            (void)xo_cache_put_fn(arena, out->all_hashes[fi], obj_bytes, obj_size);
+        }
+    }
+    out->n_objs = n_uniq;
+    return 0;
+}
+
+/*
+ * Prints one line per specialized function in `ir_fn_t` order:
+ *   fn <id> <name> <64-hex>
+ * using `<main>` for fn 0.
+ */
+static int cmd_hash(int argc, char **argv) {
+    if (argc != 1) {
+        fprintf(stderr, "xo hash: expected exactly one <file>\n\n");
+        print_usage(stderr);
+        return 2;
+    }
+    arena_t *arena = arena_create(64 * 1024);
+    if (arena == nullptr) {
+        fprintf(stderr, "xo hash: out of memory\n");
+        return 1;
+    }
+    ir_module_t ir = {0};
+    if (compile_to_ir(arena, "hash", argv[0], &ir, nullptr) != 0) {
+        arena_destroy(arena);
+        return 1;
+    }
+    uint8_t (*hashes)[XO_BLAKE3_OUT_LEN] = nullptr;
+    if (!compute_fn_hashes(arena, &ir, &hashes)) {
+        fprintf(stderr, "xo hash: failed to compute per-function hashes\n");
+        arena_destroy(arena);
+        return 1;
+    }
+    for (size_t i = 0; i < ir.fns.len; i++) {
+        const ir_fn_t *fn = &ir.fns.items[i];
+        char hex[65];
+        xo_blake3_hex(hashes[i], hex);
+        if (fn->id == 0) {
+            printf("fn %" PRIu32 " <main> %s\n", fn->id, hex);
+        } else if (fn->name.len > 0 && fn->name.ptr != nullptr) {
+            printf("fn %" PRIu32 " %.*s %s\n", fn->id, (int)fn->name.len, fn->name.ptr, hex);
+        } else {
+            printf("fn %" PRIu32 " <fn> %s\n", fn->id, hex);
+        }
+    }
+    arena_destroy(arena);
     return 0;
 }
 
@@ -838,6 +1021,10 @@ static int cmd_cache(int argc, char **argv) {
         } else {
             printf("cache: %s\n  entries  %" PRIu64 "\n  bytes    %" PRIu64 "\n",
                    st.dir, st.entries, st.bytes);
+            if (st.legacy_entries > 0) {
+                printf("  legacy   %" PRIu64 " (%" PRIu64 " bytes)\n",
+                       st.legacy_entries, st.legacy_bytes);
+            }
         }
         arena_destroy(arena);
         return 0;
@@ -861,6 +1048,74 @@ static int cmd_cache(int argc, char **argv) {
  * Exit codes: 0 on success, 1 on read error, OOM, diagnostics, or LLVM error,
  * and 2 on wrong arguments.
  */
+/*
+ * Runs compiled per-function objects (+ optional glue) through ORC LLJIT.
+ * If loading a cached object fails, recompiles that function, rewrites its
+ * cache entry atomically, updates cache hit/miss stats, and retries.
+ */
+static bool run_jit_with_fallback(arena_t *arena, const ir_module_t *ir,
+                                  fn_obj_bundle_t *bundle, bool with_bench,
+                                  bool use_cache, llvmgen_run_opts_t *opts,
+                                  llvmgen_bench_t *bench_out, xo_profile_t *prof,
+                                  const char **err_out) {
+    const uint8_t *glue_bytes = nullptr;
+    size_t glue_size = 0;
+    bool uses_wrapper = false;
+    if (!llvmgen_emit_glue_object(arena, ir, bundle->all_hashes[0], true, with_bench,
+                                  &glue_bytes, &glue_size, &uses_wrapper, err_out, prof)) {
+        return false;
+    }
+    size_t total_objs = bundle->n_objs;
+    if (glue_bytes != nullptr && glue_size > 0) {
+        bundle->objs[total_objs] = (llvmgen_obj_t){
+            .bytes = glue_bytes,
+            .size = glue_size,
+            .path = nullptr,
+            .name = "xo.glue",
+        };
+        bundle->was_hit[total_objs] = false;
+        total_objs++;
+    }
+
+    size_t max_retries = bundle->n_objs + 1;
+    bool cache_enabled = use_cache && xo_cache_dir(arena) != nullptr;
+    for (size_t attempt = 0; attempt < max_retries; attempt++) {
+        size_t failed_idx = SIZE_MAX;
+        if (llvmgen_jit_run_objects(arena, bundle->objs, total_objs, bundle->all_hashes[0],
+                                    ir->fns.items[0].return_type, uses_wrapper,
+                                    stdout, opts, bench_out, &failed_idx, err_out)) {
+            return true;
+        }
+        if (failed_idx == SIZE_MAX || failed_idx >= bundle->n_objs ||
+            !bundle->was_hit[failed_idx]) {
+            return false;
+        }
+        uint32_t fi = bundle->fn_indices[failed_idx];
+        const uint8_t *fresh_bytes = nullptr;
+        size_t fresh_size = 0;
+        if (!llvmgen_emit_fn_object(arena, ir, fi, bundle->all_hashes,
+                                    &fresh_bytes, &fresh_size, err_out, prof)) {
+            return false;
+        }
+        bundle->objs[failed_idx] = (llvmgen_obj_t){
+            .bytes = fresh_bytes,
+            .size = fresh_size,
+            .path = nullptr,
+            .name = "xo.recompiled",
+        };
+        bundle->was_hit[failed_idx] = false;
+        if (prof != nullptr && prof->cache_used && prof->cache_hits > 0) {
+            prof->cache_hits--;
+            prof->cache_misses++;
+            prof->cache_hit = false;
+        }
+        if (cache_enabled) {
+            (void)xo_cache_put_fn(arena, bundle->all_hashes[fi], fresh_bytes, fresh_size);
+        }
+    }
+    return false;
+}
+
 static int cmd_llvm(const char *command, bool run, int argc, char **argv) {
     const char *src_path = nullptr;
     bool profile = false;
@@ -928,43 +1183,21 @@ static int cmd_llvm(const char *command, bool run, int argc, char **argv) {
             .exit_code_out = &exit_code,
         };
         const char *err = nullptr;
-        if (use_cache && xo_cache_dir(arena) != nullptr) {
-            xo_cache_entry_t entry = {0};
-            if (compile_or_load_object(arena, command, src_path, &ir, 'J', true, &entry,
-                                       profile ? &prof : nullptr) != 0) {
-                arena_destroy(arena);
-                return 1;
-            }
-            if (!llvmgen_jit_run_object(arena, entry.obj_bytes, entry.obj_size,
-                                        entry.main_return_type, entry.main_uses_wrapper,
-                                        stdout, &opts, nullptr, &err)) {
-                fprintf(stderr, "xo %s: %s\n", command, err != nullptr ? err : "LLVM JIT error");
-                status = 1;
-            } else {
-                if (profile) {
-                    print_profile_report(stderr, src_path, &prof, &rt_stats, false, json);
-                }
-                status = exit_code;
-            }
+        fn_obj_bundle_t bundle = {0};
+        if (compile_reachable_objects(arena, command, &ir, use_cache, &bundle,
+                                      profile ? &prof : nullptr) != 0) {
+            arena_destroy(arena);
+            return 1;
+        }
+        if (!run_jit_with_fallback(arena, &ir, &bundle, false, use_cache, &opts, nullptr,
+                                   profile ? &prof : nullptr, &err)) {
+            fprintf(stderr, "xo %s: %s\n", command, err != nullptr ? err : "LLVM JIT error");
+            status = 1;
         } else {
-            uint64_t t_emit0 = profile ? xo_now_ns() : 0;
-            llvmgen_result_t gen = llvmgen_emit(arena, &ir, src_path);
-            if (!gen.ok) {
-                fprintf(stderr, "xo %s: %s\n", command,
-                        gen.oom ? "out of memory" : (gen.error != nullptr ? gen.error : "LLVM error"));
-                arena_destroy(arena);
-                return 1;
+            if (profile) {
+                print_profile_report(stderr, src_path, &prof, &rt_stats, false, json);
             }
-            if (profile) prof.llvm_emit_ns = xo_now_ns() - t_emit0;
-            if (!llvmgen_jit_run_ex(arena, &gen, stdout, &opts, nullptr, &err)) {
-                fprintf(stderr, "xo %s: %s\n", command, err != nullptr ? err : "LLVM JIT error");
-                status = 1;
-            } else {
-                if (profile) {
-                    print_profile_report(stderr, src_path, &prof, &rt_stats, false, json);
-                }
-                status = exit_code;
-            }
+            status = exit_code;
         }
     } else {
         llvmgen_result_t gen = {0};
@@ -1074,36 +1307,16 @@ static int cmd_bench(int argc, char **argv) {
     llvmgen_bench_t bench = {0};
     const char *err = nullptr;
     int status = 0;
-    if (use_cache && xo_cache_dir(arena) != nullptr) {
-        xo_cache_entry_t entry = {0};
-        if (compile_or_load_object(arena, "bench", src_path, &ir, 'B', true, &entry, &prof) != 0) {
-            arena_destroy(arena);
-            return 1;
-        }
-        if (!llvmgen_jit_run_object(arena, entry.obj_bytes, entry.obj_size,
-                                    entry.main_return_type, entry.main_uses_wrapper,
-                                    stdout, &opts, &bench, &err)) {
-            fprintf(stderr, "xo bench: %s\n", err != nullptr ? err : "LLVM JIT error");
-            status = 1;
-        } else {
-            print_bench_report(json ? stdout : stderr, src_path, &bench, &prof, json);
-        }
+    fn_obj_bundle_t bundle = {0};
+    if (compile_reachable_objects(arena, "bench", &ir, use_cache, &bundle, &prof) != 0) {
+        arena_destroy(arena);
+        return 1;
+    }
+    if (!run_jit_with_fallback(arena, &ir, &bundle, true, use_cache, &opts, &bench, &prof, &err)) {
+        fprintf(stderr, "xo bench: %s\n", err != nullptr ? err : "LLVM JIT error");
+        status = 1;
     } else {
-        uint64_t t_emit0 = xo_now_ns();
-        llvmgen_result_t gen = llvmgen_emit(arena, &ir, src_path);
-        if (!gen.ok) {
-            fprintf(stderr, "xo bench: %s\n",
-                    gen.oom ? "out of memory" : (gen.error != nullptr ? gen.error : "LLVM error"));
-            arena_destroy(arena);
-            return 1;
-        }
-        prof.llvm_emit_ns = xo_now_ns() - t_emit0;
-        if (!llvmgen_jit_run_ex(arena, &gen, stdout, &opts, &bench, &err)) {
-            fprintf(stderr, "xo bench: %s\n", err != nullptr ? err : "LLVM JIT error");
-            status = 1;
-        } else {
-            print_bench_report(json ? stdout : stderr, src_path, &bench, &prof, json);
-        }
+        print_bench_report(json ? stdout : stderr, src_path, &bench, &prof, json);
     }
 
     arena_destroy(arena);
@@ -1198,10 +1411,20 @@ static int cmd_build(int argc, char **argv) {
         return 1;
     }
 
-    xo_cache_entry_t entry = {0};
-    if (compile_or_load_object(arena, "build", src_path, &ir, 'A',
-                               use_cache && xo_cache_dir(arena) != nullptr,
-                               &entry, profile ? &prof : nullptr) != 0) {
+    fn_obj_bundle_t bundle = {0};
+    if (compile_reachable_objects(arena, "build", &ir, use_cache, &bundle,
+                                  profile ? &prof : nullptr) != 0) {
+        arena_destroy(arena);
+        return 1;
+    }
+
+    const uint8_t *glue_bytes = nullptr;
+    size_t glue_size = 0;
+    const char *glue_err = nullptr;
+    if (!llvmgen_emit_glue_object(arena, &ir, bundle.all_hashes[0], false, false,
+                                  &glue_bytes, &glue_size, nullptr, &glue_err,
+                                  profile ? &prof : nullptr)) {
+        fprintf(stderr, "xo build: %s\n", glue_err != nullptr ? glue_err : "LLVM glue error");
         arena_destroy(arena);
         return 1;
     }
@@ -1210,38 +1433,135 @@ static int cmd_build(int argc, char **argv) {
     if (tmpdir == nullptr || tmpdir[0] == '\0') {
         tmpdir = "/tmp";
     }
-    size_t tmpl_len = strlen(tmpdir) + strlen("/xo_XXXXXX.o") + 1;
-    char *tmp_obj = arena_alloc(arena, tmpl_len);
-    if (tmp_obj == nullptr) {
+    size_t dir_tmpl_len = strlen(tmpdir) + strlen("/xo_build_XXXXXX") + 1;
+    char *work_dir = arena_alloc(arena, dir_tmpl_len);
+    if (work_dir == nullptr) {
         fprintf(stderr, "xo build: out of memory\n");
         arena_destroy(arena);
         return 1;
     }
-    snprintf(tmp_obj, tmpl_len, "%s/xo_XXXXXX.o", tmpdir);
-    int fd = mkstemps(tmp_obj, 2);
-    if (fd < 0) {
-        fprintf(stderr, "xo build: cannot create temporary object file: %s\n", strerror(errno));
+    snprintf(work_dir, dir_tmpl_len, "%s/xo_build_XXXXXX", tmpdir);
+    if (mkdtemp(work_dir) == nullptr) {
+        fprintf(stderr, "xo build: cannot create temporary build directory: %s\n", strerror(errno));
         arena_destroy(arena);
         return 1;
     }
-    FILE *fp = fdopen(fd, "wb");
+
+    size_t total_objs = bundle.n_objs + 1;
+    const char **obj_paths = arena_alloc_zeroed(arena, total_objs * sizeof(const char *));
+    const char **temp_paths = arena_alloc_zeroed(arena, total_objs * sizeof(const char *));
+    size_t n_temps = 0;
     int status = 0;
-    if (fp == nullptr ||
-        fwrite(entry.obj_bytes, 1, entry.obj_size, fp) != entry.obj_size ||
-        fclose(fp) != 0) {
-        if (fp == nullptr) close(fd);
-        fprintf(stderr, "xo build: failed to write temporary object file\n");
+    if (obj_paths == nullptr || temp_paths == nullptr) {
+        fprintf(stderr, "xo build: out of memory\n");
         status = 1;
+    }
+
+    for (size_t i = 0; i < total_objs && status == 0; i++) {
+        bool is_glue = i == bundle.n_objs;
+        if (!is_glue && bundle.objs[i].path != nullptr) {
+            obj_paths[i] = bundle.objs[i].path;
+            continue;
+        }
+        const uint8_t *bytes = is_glue ? glue_bytes : bundle.objs[i].bytes;
+        size_t size = is_glue ? glue_size : bundle.objs[i].size;
+        size_t pn = strlen(work_dir) + 32;
+        char *tpath = arena_alloc(arena, pn);
+        if (tpath == nullptr) {
+            fprintf(stderr, "xo build: out of memory\n");
+            status = 1;
+            break;
+        }
+        if (is_glue) {
+            snprintf(tpath, pn, "%s/glue.o", work_dir);
+        } else {
+            snprintf(tpath, pn, "%s/fn_%zu.o", work_dir, i);
+        }
+        FILE *fp = fopen(tpath, "wb");
+        if (fp == nullptr || fwrite(bytes, 1, size, fp) != size || fclose(fp) != 0) {
+            fprintf(stderr, "xo build: failed to write temporary object file\n");
+            status = 1;
+            break;
+        }
+        obj_paths[i] = tpath;
+        temp_paths[n_temps++] = tpath;
     }
 
     if (status == 0) {
         uint64_t t_link0 = profile ? xo_now_ns() : 0;
-        status = link_executable(tmp_obj, rt_obj, out_path);
+        status = link_executable(arena, obj_paths, total_objs, rt_obj, out_path);
+        /*
+         * Belt-and-suspenders recovery: if `cc` rejects a cached `.o` that
+         * still parsed as a valid binary, recompile all cache-hit objects,
+         * rewrite them atomically, and retry linking once.
+         */
+        if (status != 0) {
+            bool any_hit = false;
+            for (size_t i = 0; i < bundle.n_objs; i++) {
+                if (bundle.was_hit[i]) {
+                    any_hit = true;
+                    break;
+                }
+            }
+            if (any_hit) {
+                bool cache_enabled = use_cache && xo_cache_dir(arena) != nullptr;
+                bool rebuilt = true;
+                for (size_t i = 0; i < bundle.n_objs; i++) {
+                    if (!bundle.was_hit[i]) {
+                        continue;
+                    }
+                    uint32_t fi = bundle.fn_indices[i];
+                    const uint8_t *fresh_bytes = nullptr;
+                    size_t fresh_size = 0;
+                    const char *err = nullptr;
+                    if (!llvmgen_emit_fn_object(arena, &ir, fi, bundle.all_hashes,
+                                                &fresh_bytes, &fresh_size, &err,
+                                                profile ? &prof : nullptr)) {
+                        fprintf(stderr, "xo build: %s\n",
+                                err != nullptr ? err : "LLVM codegen error");
+                        rebuilt = false;
+                        break;
+                    }
+                    size_t pn = strlen(work_dir) + 32;
+                    char *tpath = arena_alloc(arena, pn);
+                    if (tpath == nullptr) {
+                        fprintf(stderr, "xo build: out of memory\n");
+                        rebuilt = false;
+                        break;
+                    }
+                    snprintf(tpath, pn, "%s/fn_%zu.o", work_dir, i);
+                    FILE *fp = fopen(tpath, "wb");
+                    if (fp == nullptr || fwrite(fresh_bytes, 1, fresh_size, fp) != fresh_size ||
+                        fclose(fp) != 0) {
+                        fprintf(stderr, "xo build: failed to write temporary object file\n");
+                        rebuilt = false;
+                        break;
+                    }
+                    obj_paths[i] = tpath;
+                    temp_paths[n_temps++] = tpath;
+                    bundle.was_hit[i] = false;
+                    if (profile && prof.cache_used && prof.cache_hits > 0) {
+                        prof.cache_hits--;
+                        prof.cache_misses++;
+                        prof.cache_hit = false;
+                    }
+                    if (cache_enabled) {
+                        (void)xo_cache_put_fn(arena, bundle.all_hashes[fi], fresh_bytes, fresh_size);
+                    }
+                }
+                if (rebuilt) {
+                    status = link_executable(arena, obj_paths, total_objs, rt_obj, out_path);
+                }
+            }
+        }
         if (profile) {
             prof.link_ns = xo_now_ns() - t_link0;
         }
     }
-    remove(tmp_obj);
+    for (size_t i = 0; i < n_temps; i++) {
+        (void)remove(temp_paths[i]);
+    }
+    (void)rmdir(work_dir);
     if (status == 0 && profile) {
         print_profile_report(stderr, src_path, &prof, nullptr, true, json);
     }
@@ -1264,6 +1584,9 @@ int main(int argc, char **argv) {
     }
     if (strcmp(command, "bench") == 0) {
         return cmd_bench(rest_argc, rest_argv);
+    }
+    if (strcmp(command, "hash") == 0) {
+        return cmd_hash(rest_argc, rest_argv);
     }
     if (strcmp(command, "cache") == 0) {
         return cmd_cache(rest_argc, rest_argv);

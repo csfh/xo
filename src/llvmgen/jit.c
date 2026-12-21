@@ -11,6 +11,7 @@
 #include <unistd.h>
 
 #include <llvm-c/LLJIT.h>
+#include <llvm-c/Object.h>
 #include <llvm-c/Orc.h>
 #include <llvm-c/Target.h>
 
@@ -298,15 +299,16 @@ static bool create_jit_with_rt(arena_t *arena, LLVMOrcLLJITRef *jit_out,
     return true;
 }
 
-static bool run_jit_loaded(arena_t *arena, LLVMOrcLLJITRef jit, type_id_t main_return_type,
-                           bool main_uses_wrapper, uint64_t t_jit0, FILE *out,
+static bool run_jit_loaded(arena_t *arena, LLVMOrcLLJITRef jit, const char *main_symbol,
+                           type_id_t main_return_type, bool main_uses_wrapper,
+                           uint64_t t_jit0, FILE *out,
                            const llvmgen_run_opts_t *opts, llvmgen_bench_t *bench_out,
                            const char **err_out) {
     bool do_profile = opts != nullptr && opts->profile;
     bool do_bench = opts != nullptr && opts->bench;
     xo_profile_t *prof = opts != nullptr ? opts->prof : nullptr;
 
-    const char *entry_name = main_uses_wrapper ? "xo.main_print" : "xo.0";
+    const char *entry_name = main_uses_wrapper ? "xo.main_print" : main_symbol;
     LLVMOrcExecutorAddress addr = 0;
     LLVMErrorRef err = LLVMOrcLLJITLookup(jit, &addr, entry_name);
     if (err != nullptr) {
@@ -481,12 +483,42 @@ static bool run_jit_loaded(arena_t *arena, LLVMOrcLLJITRef jit, type_id_t main_r
     return true;
 }
 
-bool llvmgen_jit_run_object(arena_t *arena, const uint8_t *obj_bytes, size_t obj_size,
-                            type_id_t main_return_type, bool main_uses_wrapper, FILE *out,
-                            const llvmgen_run_opts_t *opts, llvmgen_bench_t *bench_out,
-                            const char **err_out) {
+bool llvmgen_validate_object(const uint8_t *obj_bytes, size_t obj_size) {
     if (obj_bytes == nullptr || obj_size == 0) {
-        if (err_out != nullptr) *err_out = "empty cached object buffer";
+        return false;
+    }
+    LLVMMemoryBufferRef mb = LLVMCreateMemoryBufferWithMemoryRange(
+        (const char *)obj_bytes, obj_size, "xo.check", /*RequiresNullTerminator=*/0);
+    if (mb == nullptr) {
+        return false;
+    }
+    char *msg = nullptr;
+    LLVMBinaryRef bin = LLVMCreateBinary(mb, nullptr, &msg);
+    bool ok = bin != nullptr;
+    if (bin != nullptr) {
+        LLVMDisposeBinary(bin);
+    }
+    if (msg != nullptr) {
+        LLVMDisposeMessage(msg);
+    }
+    LLVMDisposeMemoryBuffer(mb);
+    return ok;
+}
+
+bool llvmgen_jit_run_objects(arena_t *arena,
+                             const llvmgen_obj_t *objs, size_t n_objs,
+                             const uint8_t main_hash[XO_BLAKE3_OUT_LEN],
+                             type_id_t main_return_type,
+                             bool main_uses_wrapper, FILE *out,
+                             const llvmgen_run_opts_t *opts,
+                             llvmgen_bench_t *bench_out,
+                             size_t *failed_obj_index,
+                             const char **err_out) {
+    if (failed_obj_index != nullptr) {
+        *failed_obj_index = SIZE_MAX;
+    }
+    if (objs == nullptr || n_objs == 0 || main_hash == nullptr) {
+        if (err_out != nullptr) *err_out = "no object buffers to load into ORC LLJIT";
         return false;
     }
     xo_profile_t *prof = opts != nullptr ? opts->prof : nullptr;
@@ -497,20 +529,52 @@ bool llvmgen_jit_run_object(arena_t *arena, const uint8_t *obj_bytes, size_t obj
     if (!create_jit_with_rt(arena, &jit, &jd, err_out)) {
         return false;
     }
-    LLVMMemoryBufferRef mb =
-        LLVMCreateMemoryBufferWithMemoryRangeCopy((const char *)obj_bytes, obj_size, "xo.cached");
-    LLVMErrorRef err = LLVMOrcLLJITAddObjectFile(jit, jd, mb);
-    if (err != nullptr) {
-        if (err_out != nullptr) {
-            *err_out = lg_take_llvm_error(arena, err, "failed to load cached object into ORC LLJIT");
+
+    for (size_t i = 0; i < n_objs; i++) {
+        LLVMMemoryBufferRef mb = nullptr;
+        char *buf_err = nullptr;
+        if (objs[i].path != nullptr) {
+            if (LLVMCreateMemoryBufferWithContentsOfFile(objs[i].path, &mb, &buf_err) != 0) {
+                if (failed_obj_index != nullptr) *failed_obj_index = i;
+                if (err_out != nullptr) {
+                    *err_out = lg_fmt_error(arena, "failed to read object '%s': %s",
+                                            objs[i].path,
+                                            buf_err != nullptr ? buf_err : "unknown error");
+                }
+                if (buf_err != nullptr) LLVMDisposeMessage(buf_err);
+                LLVMErrorRef disp_err = LLVMOrcDisposeLLJIT(jit);
+                if (disp_err != nullptr) LLVMConsumeError(disp_err);
+                return false;
+            }
         } else {
-            LLVMConsumeError(err);
+            if (objs[i].bytes == nullptr || objs[i].size == 0) {
+                if (failed_obj_index != nullptr) *failed_obj_index = i;
+                if (err_out != nullptr) *err_out = "empty object buffer";
+                LLVMErrorRef disp_err = LLVMOrcDisposeLLJIT(jit);
+                if (disp_err != nullptr) LLVMConsumeError(disp_err);
+                return false;
+            }
+            const char *name = objs[i].name != nullptr ? objs[i].name : "xo.obj";
+            mb = LLVMCreateMemoryBufferWithMemoryRangeCopy((const char *)objs[i].bytes,
+                                                           objs[i].size, name);
         }
-        LLVMErrorRef disp_err = LLVMOrcDisposeLLJIT(jit);
-        if (disp_err != nullptr) LLVMConsumeError(disp_err);
-        return false;
+        LLVMErrorRef err = LLVMOrcLLJITAddObjectFile(jit, jd, mb);
+        if (err != nullptr) {
+            if (failed_obj_index != nullptr) *failed_obj_index = i;
+            if (err_out != nullptr) {
+                *err_out = lg_take_llvm_error(arena, err, "failed to load object into ORC LLJIT");
+            } else {
+                LLVMConsumeError(err);
+            }
+            LLVMErrorRef disp_err = LLVMOrcDisposeLLJIT(jit);
+            if (disp_err != nullptr) LLVMConsumeError(disp_err);
+            return false;
+        }
     }
-    return run_jit_loaded(arena, jit, main_return_type, main_uses_wrapper, t_jit0, out,
+
+    char main_sym[70];
+    llvmgen_fn_symbol(main_hash, main_sym);
+    return run_jit_loaded(arena, jit, main_sym, main_return_type, main_uses_wrapper, t_jit0, out,
                           opts, bench_out, err_out);
 }
 
@@ -528,12 +592,12 @@ bool llvmgen_jit_run_ex(arena_t *arena, llvmgen_result_t *res, FILE *out,
     bool main_uses_wrapper = res->main_shape_id != UINT32_MAX ||
                              res->main_return_type == TYPE_STR || res->main_is_list;
     if (main_uses_wrapper) {
-        if (!lg_emit_main_value_printer(arena, res, "xo.main_print", false, false)) {
+        if (!lg_emit_main_value_printer(arena, res, "xo.0", "xo.main_print", false, false)) {
             if (err_out != nullptr) *err_out = res->error;
             llvmgen_dispose(res);
             return false;
         }
-        if (do_bench && !lg_emit_main_value_printer(arena, res, "xo.main_bench", false, false)) {
+        if (do_bench && !lg_emit_main_value_printer(arena, res, "xo.0", "xo.main_bench", false, false)) {
             if (err_out != nullptr) *err_out = res->error;
             llvmgen_dispose(res);
             return false;
@@ -575,7 +639,7 @@ bool llvmgen_jit_run_ex(arena_t *arena, llvmgen_result_t *res, FILE *out,
         if (disp_err != nullptr) LLVMConsumeError(disp_err);
         return false;
     }
-    return run_jit_loaded(arena, jit, res->main_return_type, main_uses_wrapper, t_jit0, out,
+    return run_jit_loaded(arena, jit, "xo.0", res->main_return_type, main_uses_wrapper, t_jit0, out,
                           opts, bench_out, err_out);
 }
 

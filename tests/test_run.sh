@@ -18,7 +18,9 @@ found=0
 
 tmp_out=$(mktemp)
 tmp_err=$(mktemp)
-trap 'rm -f "$tmp_out" "$tmp_err"' EXIT
+tmp_cache=$(mktemp -d)
+export XO_CACHE_DIR="$tmp_cache"
+trap 'rm -rf "$tmp_out" "$tmp_err" "$tmp_cache"' EXIT
 
 pass() {
     printf '  ok   %s\n' "$1"

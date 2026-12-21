@@ -9,8 +9,38 @@
  * mutating `ast_t` or `check_t`. It runs only when `ir->ok && !ir->oom`.
  *
  * Each `ir_fn_t` in `ir->fns` becomes one LLVM function named `xo.<id>`,
- * with `<main>` as `xo.0`. Calls target the specialized function id directly;
- * lexical scope markers (`IR_SCOPE_ENTER` / `IR_SCOPE_EXIT`) emit no LLVM IR.
+ * with `<main>` as `xo.0` in whole-module `llvmgen_emit()` (used by
+ * `xo emit-ir`). Per-function cached objects use `xo.h.<64-hex>` symbols.
+ * Lexical scope markers (`IR_SCOPE_ENTER` / `IR_SCOPE_EXIT`) emit no LLVM IR.
+ *
+ * Per-function and glue symbol / linkage table
+ * --------------------------------------------
+ * Cached per-function `.o` (llvmgen_emit_fn_object):
+ *   xo.h.<64-hex>       ExternalLinkage, default visibility — defined function
+ *                       (and external declarations for callees; never inlined
+ *                       across objects by default<O2>)
+ *   xo.print.<sid>      InternalLinkage — shape stdout printer (on demand)
+ *   xo.print.list.<tid> InternalLinkage — list stdout printer (on demand)
+ *   xo.fmt.shape.<sid>  InternalLinkage — shape strbuf formatter (on demand)
+ *   xo.fmt.list.<tid>   InternalLinkage — list strbuf formatter (on demand)
+ *   xo.list.drop.<tid>  InternalLinkage — RC list element destructor (on demand)
+ *   xo.eq.<tid>         InternalLinkage — deep list equality helper (on demand)
+ *   .str.<n> / str      PrivateLinkage unnamed_addr — string literal bytes
+ *   xo_* / xo_rt_stats_enabled
+ *                       ExternalLinkage declarations resolved by ORC LLJIT
+ *                       symbol table or linked build/runtime/xo_rt.o
+ *   llvm.trap / llvm.fptosi.sat.* / llvm.fptoui.sat.*
+ *                       LLVM intrinsics
+ *
+ * Per-invocation glue `.o` (llvmgen_emit_glue_object):
+ *   xo.main_print       ExternalLinkage (JIT only, when <main> returns str/list/shape)
+ *   xo.main_bench       ExternalLinkage (JIT bench only, when <main> returns str/list/shape)
+ *   main                ExternalLinkage (AOT only: i32 main(void))
+ *   xo.h.<main_hex>     ExternalLinkage declaration
+ *
+ * Helpers emitted into each per-function `.o` use internal/private linkage so
+ * they never collide across objects at JIT or AOT link time. The tradeoff is
+ * small helper duplication across objects that use the same printer/drop/eq.
  *
  * Type mapping
  * ------------
@@ -54,6 +84,7 @@
 #include <llvm-c/Core.h>
 
 #include "base/arena.h"
+#include "base/blake3.h"
 #include "base/time.h"
 #include "ir/ir.h"
 #include "xo_rt.h"
@@ -221,28 +252,71 @@ typedef struct llvmgen_bench_t {
 bool llvmgen_host_info(arena_t *arena, const char **triple_out,
                        const char **cpu_out, const char **features_out);
 
-/*
- * Loads a precompiled PIC native object file (from the BLAKE3 compile cache)
- * into ORC LLJIT and runs/profiles/benchmarks it identically to
- * llvmgen_jit_run_ex().
- */
-[[nodiscard]] bool llvmgen_jit_run_object(arena_t *arena, const uint8_t *obj_bytes,
-                                          size_t obj_size, type_id_t main_return_type,
-                                          bool main_uses_wrapper, FILE *out,
-                                          const llvmgen_run_opts_t *opts,
-                                          llvmgen_bench_t *bench_out, const char **err);
+/* One PIC object file passed to llvmgen_jit_run_objects(). */
+typedef struct llvmgen_obj_t {
+    const uint8_t *bytes; /* in-memory bytes (used when `path` is NULL) */
+    size_t size;
+    const char *path;     /* cached file path (loaded via ContentsOfFile when non-NULL) */
+    const char *name;     /* diagnostic label */
+} llvmgen_obj_t;
+
+/* Formats `hash` as the external symbol name `xo.h.<64-hex>` (`buf` >= 70). */
+void llvmgen_fn_symbol(const uint8_t hash[XO_BLAKE3_OUT_LEN], char buf[70]);
 
 /*
- * Emits a verified, optimized (`default<O2>`) PIC native object into `arena`.
- * When `for_jit` is true, emits `xo.main_print` (and `xo.main_bench` when
- * `with_bench` is true) instead of C `main()`.
- *
- * Ownership of `res->mod` and `res->ctx` remains with the caller.
+ * Returns true when `obj_bytes[0..obj_size)` parses as a valid LLVM binary
+ * object file (catches truncated or corrupted cache entries).
  */
-[[nodiscard]] bool llvmgen_emit_object_bytes(arena_t *arena, llvmgen_result_t *res,
-                                             bool for_jit, bool with_bench,
-                                             const uint8_t **out_bytes, size_t *out_size,
-                                             bool *out_uses_wrapper, xo_profile_t *prof);
+[[nodiscard]] bool llvmgen_validate_object(const uint8_t *obj_bytes, size_t obj_size);
+
+/*
+ * Compiles a single function (`mod->fns.items[fn_index]`) into a standalone
+ * PIC relocatable object file in `arena`.
+ *
+ * The defined symbol is `xo.h.<hex of fn_hashes[fn_index]>` with external
+ * linkage; direct calls to other xo functions reference `xo.h.<callee_hex>`
+ * as external declarations so `default<O2>` cannot inline across objects.
+ * Helpers (printers, formatters, drop, eq, string constants) are emitted with
+ * internal or private linkage into the same object.
+ */
+[[nodiscard]] bool llvmgen_emit_fn_object(arena_t *arena, const ir_module_t *mod,
+                                          uint32_t fn_index,
+                                          const uint8_t (*fn_hashes)[XO_BLAKE3_OUT_LEN],
+                                          const uint8_t **out_obj, size_t *out_size,
+                                          const char **err_out, xo_profile_t *prof);
+
+/*
+ * Emits a tiny per-invocation glue PIC object calling `xo.h.<main_hex>`:
+ *   - `for_jit == true`: emits `xo.main_print` (and `xo.main_bench` when
+ *     `with_bench`) only when `<main>` returns `str`, `[T]`, or a shape
+ *     (otherwise sets `*out_obj = NULL`, `*out_size = 0`, `*out_uses_wrapper = false`).
+ *   - `for_jit == false`: always emits C `main(void) -> i32` returning the
+ *     inferred exit code and releasing any RC-owned return value.
+ */
+[[nodiscard]] bool llvmgen_emit_glue_object(arena_t *arena, const ir_module_t *mod,
+                                            const uint8_t main_hash[XO_BLAKE3_OUT_LEN],
+                                            bool for_jit, bool with_bench,
+                                            const uint8_t **out_obj, size_t *out_size,
+                                            bool *out_uses_wrapper,
+                                            const char **err_out, xo_profile_t *prof);
+
+/*
+ * Loads one or more PIC native object files (cached per-function `.o` files
+ * plus optional glue `.o`) into ORC LLJIT and runs/profiles/benchmarks `<main>`
+ * (`xo.h.<main_hex>`, or `xo.main_print` when `main_uses_wrapper` is true).
+ *
+ * If adding object `i` fails, sets `*failed_obj_index = i` (otherwise
+ * `SIZE_MAX`) so the caller can recompile a corrupt cached object and retry.
+ */
+[[nodiscard]] bool llvmgen_jit_run_objects(arena_t *arena,
+                                           const llvmgen_obj_t *objs, size_t n_objs,
+                                           const uint8_t main_hash[XO_BLAKE3_OUT_LEN],
+                                           type_id_t main_return_type,
+                                           bool main_uses_wrapper, FILE *out,
+                                           const llvmgen_run_opts_t *opts,
+                                           llvmgen_bench_t *bench_out,
+                                           size_t *failed_obj_index,
+                                           const char **err_out);
 
 /* Disposes `res->mod` and `res->ctx` if still owned, and nulls both fields. */
 void llvmgen_dispose(llvmgen_result_t *res);

@@ -1,12 +1,15 @@
 /*
- * cache/cache.h - Content-addressed on-disk object cache keyed by BLAKE3.
+ * cache/cache.h - Per-function content-addressed on-disk object cache.
  *
- * Stores compiled native PIC object files under:
- *   $XO_CACHE_DIR/v1/<hh>/<64-hex-blake3>.xoc
+ * Stores raw relocatable PIC object files (`.o`) shared by `xo run`,
+ * `xo bench`, and `xo build` under:
+ *   $XO_CACHE_DIR/v<schema>/fn/<hh>/<64-hex-blake3>.o
  * (falling back to $XDG_CACHE_HOME/xo, then $HOME/.cache/xo).
  *
- * Writes are atomic (`tmp.<pid>` + `rename()`). Any missing, unwritable, or
- * corrupt entry gracefully degrades to a cache miss.
+ * Writes are atomic (`<path>.tmp.<pid>` in the same directory + `rename()`).
+ * Any missing, unreadable, unwritable, empty, or corrupt entry gracefully
+ * degrades to a cache miss. `xo cache stats` and `xo cache clear` also handle
+ * leftover legacy whole-module `v1/<hh>/<hex>.xoc` entries.
  */
 
 #ifndef XO_CACHE_CACHE_H
@@ -17,37 +20,42 @@
 
 #include "base/arena.h"
 #include "base/blake3.h"
-#include "types/types.h"
-
-typedef struct xo_cache_entry_t {
-    type_id_t main_return_type;
-    bool main_uses_wrapper;
-    const uint8_t *obj_bytes;
-    size_t obj_size;
-} xo_cache_entry_t;
 
 typedef struct xo_cache_stats_t {
     const char *dir;
-    uint64_t entries;
+    uint64_t entries;        /* v<schema>/fn/ .o entries */
     uint64_t bytes;
+    uint64_t legacy_entries; /* leftover v1/ .xoc entries */
+    uint64_t legacy_bytes;
     bool available;
 } xo_cache_stats_t;
 
 /* Returns the resolved cache directory in `arena`, or NULL if disabled/unavailable. */
 const char *xo_cache_dir(arena_t *arena);
 
-/* Looks up `key` in the cache. Copies the object bytes into `arena` on hit. */
-bool xo_cache_get(arena_t *arena, const uint8_t key[XO_BLAKE3_OUT_LEN],
-                  xo_cache_entry_t *out);
+/*
+ * Looks up a per-function `.o` for `key`. On hit:
+ *   - writes the full path (in `arena`) to `*path_out` if non-NULL;
+ *   - when `bytes_out` is non-NULL, reads and copies the raw `.o` bytes into
+ *     `arena` and sets `*size_out`;
+ *   - when `bytes_out` is NULL, checks readability and non-zero regular-file
+ *     size via `stat()` and sets `*size_out` if non-NULL.
+ */
+bool xo_cache_get_fn(arena_t *arena, const uint8_t key[XO_BLAKE3_OUT_LEN],
+                     const char **path_out, const uint8_t **bytes_out,
+                     size_t *size_out);
 
-/* Atomically stores `entry` under `key`. Returns false only on error (non-fatal). */
-bool xo_cache_put(arena_t *arena, const uint8_t key[XO_BLAKE3_OUT_LEN],
-                  const xo_cache_entry_t *entry);
+/*
+ * Atomically stores raw `.o` bytes under `key`. Returns false on any error
+ * (non-fatal; caller continues with its in-memory object).
+ */
+bool xo_cache_put_fn(arena_t *arena, const uint8_t key[XO_BLAKE3_OUT_LEN],
+                     const uint8_t *obj_bytes, size_t obj_size);
 
-/* Counts cached entries and total bytes on disk. */
+/* Counts cached `.o` entries and leftover legacy `.xoc` entries on disk. */
 xo_cache_stats_t xo_cache_stats(arena_t *arena);
 
-/* Removes all cached `.xoc` entries; returns number of removed files. */
+/* Removes all `.o` entries and leftover legacy `.xoc` entries; returns count. */
 uint64_t xo_cache_clear(arena_t *arena);
 
 #endif

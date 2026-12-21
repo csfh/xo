@@ -22,12 +22,16 @@ node id), typed CFG IR (`xo ir`), and LLVM code generator/ORC LLJIT runner
   `xo build` (ahead-of-time object emission linked with `cc`/`lld`).
 - **Pipeline:**
   - **Current:** `lex` → `parse` → `check` → `ir` → `region` → `verify` →
-    `cache` (BLAKE3 content-addressed `.xoc` object cache) → `llvmgen`
+    `cache` (per-function BLAKE3 content-addressed PIC `.o` cache with
+    `xo.h.<hex>` symbols and a tiny per-invocation glue object) → `llvmgen`
     straight to LLVM-C (typed non-SSA CFG with lexical scope markers, region
     inference/escape analysis, per-scope bump arenas, refcount fallback with
-    explicit `retain`/`release`, lists, ranges, `for-in`, and interpolated
-    strings connected through `ir_type_needs_heap()` and `ir_inst_allocates()`).
-  - **Later:** Erlang-style live hot swap through a function-pointer table.
+    explicit `retain`/`release`, lists, ranges, `for-in`, interpolated
+    strings, range-fill pre-sizing, IR leaf inlining, and bounds-check
+    elimination).
+  - **Later:** Erlang-style live hot swap through a function-pointer table
+    (the `xo.h.<64-hex>` symbols give each specialized function a stable
+    per-function identity to slot into that table).
 
 ## Usage
 
@@ -36,6 +40,7 @@ xo run [-p|--profile] [--json] [--no-cache] <file>                        # comp
 xo bench [-n <N>|--iters <N>] [--warmup <W>] [--json] [--no-cache] <file> # benchmark a program via ORC LLJIT
 xo emit-ir <file>                                            # print verified LLVM IR for a program
 xo build [-o <out>] [-p|--profile] [--json] [--no-cache] <file> # compile a program to a native executable
+xo hash <file>                                               # print per-function BLAKE3 content hashes
 xo cache stats|clear                                         # inspect or empty the BLAKE3 object cache
 xo ir <file>                                                 # lower, verify, and dump typed xo IR
 xo lex <file>                                                # print tokens for a source file
@@ -51,15 +56,45 @@ runs one normal unmuted execution (muted under `--json`), warms up, and runs
 auto-calibrated (or `-n <N>`) batched iterations to report `min`, `median`,
 `mean`, `p95`, `max`, `runs/s`, compile total, and per-run allocation counters.
 `--json` emits single-line JSON (`stderr` for `-p`, `stdout` for `xo bench`).
-`xo run`, `xo bench`, and `xo build` cache compiled native PIC object files
-keyed by a canonical BLAKE3 hash of the verified `xo IR` (plus compiler/LLVM
-version, target triple, CPU, features, and mode). Renaming locals, parameters,
-or functions, reformatting, adding comments, or moving a file still hits the
-cache. Entries live under `$XO_CACHE_DIR` (default `$XDG_CACHE_HOME/xo` or
-`$HOME/.cache/xo`). Pass `--no-cache` or set `XO_NO_CACHE=1` to bypass the
-cache. `xo run -p` / `xo build -p` report `cache hit/miss`, and `--json`
-includes `"hash"` and `"cache_hit"`. Use the release binary (`build/xo`, `-O2`)
-rather than the sanitized debug binary (`build/debug/xo`) for realistic timings.
+`xo run`, `xo bench`, and `xo build` share a Unison-style per-function compile
+cache of relocatable PIC `.o` files keyed by a canonical 32-byte BLAKE3 hash of
+each verified function's normalized `xo IR` (signature without function name,
+structural types including shape names and field names/types/order, canonical
+slots/values/blocks/scopes, region/RC placement, instruction flags, float bit
+patterns preserving NaN payloads, string literal bytes, and callee hashes) plus
+the compiler/target salt (schema version, object format version, `xo` and LLVM
+versions, target triple, CPU, features, `default<O2>`, pointer width, and
+endianness — intentionally excluding JIT/AOT mode). Source paths, comments,
+formatting, local/parameter/function names, import aliases, and unrelated
+functions are ignored.
+
+Direct and mutual recursion are handled by decomposing the call graph into
+Tarjan SCCs in reverse topological order. Multi-function SCCs order their
+members deterministically by preliminary digest with bounded neighbor-rank
+refinement; every member hash includes the SCC-wide sorted external callee
+hashes and a shared SCC digest over all ordered member signatures, so editing
+any member (or an external callee of any member) invalidates the entire SCC and
+its transitive callers while unrelated and unchanged imported `std/` functions
+remain cache hits.
+
+Each cached object defines `xo.h.<64-hex>` with external linkage, calls other
+xo functions as external `xo.h.<callee_hex>` declarations (preventing
+cross-object inlining under `default<O2>`), and keeps printers, formatters,
+list drop/eq helpers, and string globals internal/private so objects never
+collide at link or JIT time. A small uncached per-invocation glue object emits
+`xo.main_print`/`xo.main_bench` (JIT, only when `<main>` returns `str`, `[T]`,
+or a shape) or C `main()` (AOT).
+
+Entries live at `$XO_CACHE_DIR/v8/fn/<hh>/<64-hex>.o` (default
+`$XDG_CACHE_HOME/xo` or `$HOME/.cache/xo`). Pass `--no-cache` or set
+`XO_NO_CACHE=1` to bypass the cache. `xo cache stats` reports both new `.o`
+entries and any leftover legacy `v1/*.xoc` files; `xo cache clear` deletes
+both. `xo hash <file>` prints `fn <id> <name> <64-hex>` for every specialized
+function (`<main>` for fn 0). `xo run -p` / `xo build -p` report
+`cache <H> hit, <M> miss`, and `--json` includes `"hash"` (`<main>` digest),
+`"cache_hits"`, `"cache_misses"`, and `"cache_hit"` (true when every needed
+object was a hit). Use the release binary (`build/xo`, `-O2`) rather than the
+sanitized debug binary (`build/debug/xo`) for realistic timings.
 
 `xo ir` runs `lex` -> `parse` -> `check` -> `ir_lower` -> `ir_infer_regions` ->
 `ir_verify` and
@@ -267,7 +302,7 @@ just run version   # build, then run build/xo with the given arguments
 src/main.c     command-line driver
 src/report.c   human-readable and JSON printers for profiling and `xo bench`
 src/base/      arena allocator, string slices, growable arrays, hash map, BLAKE3 (`blake3`), monotonic timer (`time.h`)
-src/cache/     content-addressed on-disk `.xoc` object cache (`cache`)
+src/cache/     per-function content-addressed on-disk `.o` cache (`cache`)
 src/modules/   module loader, directory/cycle resolution, AST bundling (`loader`), and C23 `#embed` stdlib (`std_embed`)
 std/           versioned xo standard library (`std/io/io.xo`, `std/str/str.xo`)
 src/syntax/    lexer, parser, and AST helpers

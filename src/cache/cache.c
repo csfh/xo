@@ -1,30 +1,21 @@
 /*
- * cache/cache.c - Content-addressed on-disk object cache keyed by BLAKE3.
+ * cache/cache.c - Per-function content-addressed on-disk `.o` cache.
  */
 
 #include "cache/cache.h"
 
 #include <dirent.h>
 #include <errno.h>
+#include <inttypes.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 #include <sys/stat.h>
 #include <unistd.h>
 
-static constexpr uint32_t XOC_MAGIC = 0x31434F58u; /* "XOC1" LE */
-static constexpr uint32_t XOC_VERSION = 7u;
+#include "ir/hash.h"
 
-typedef struct xoc_header_t {
-    uint32_t magic;
-    uint32_t version;
-    uint32_t main_return_type;
-    uint8_t main_uses_wrapper;
-    uint8_t pad[3];
-    uint64_t obj_size;
-} xoc_header_t;
-
-static_assert(sizeof(xoc_header_t) == 24, "unexpected xoc_header_t size");
+static constexpr size_t MAX_OBJ_BYTES = 64u << 20; /* 64 MiB sanity cap */
 
 const char *xo_cache_dir(arena_t *arena) {
     const char *no_cache = getenv("XO_NO_CACHE");
@@ -73,64 +64,87 @@ static bool mkdir_p(const char *path) {
     return mkdir(tmp, 0755) == 0 || errno == EEXIST;
 }
 
-static const char *entry_paths(arena_t *arena, const char *root,
-                               const uint8_t key[XO_BLAKE3_OUT_LEN],
-                               const char **subdir_out) {
+static const char *fn_dir_root(arena_t *arena, const char *root) {
+    size_t n = strlen(root) + 32;
+    char *buf = arena_alloc(arena, n);
+    if (buf == nullptr) return nullptr;
+    snprintf(buf, n, "%s/v%" PRIu32 "/fn", root, XO_IR_CACHE_SCHEMA);
+    return buf;
+}
+
+static const char *schema_dir_root(arena_t *arena, const char *root) {
+    size_t n = strlen(root) + 24;
+    char *buf = arena_alloc(arena, n);
+    if (buf == nullptr) return nullptr;
+    snprintf(buf, n, "%s/v%" PRIu32, root, XO_IR_CACHE_SCHEMA);
+    return buf;
+}
+
+static const char *fn_entry_paths(arena_t *arena, const char *root,
+                                  const uint8_t key[XO_BLAKE3_OUT_LEN],
+                                  const char **subdir_out) {
+    const char *base = fn_dir_root(arena, root);
+    if (base == nullptr) return nullptr;
     char hex[65];
     xo_blake3_hex(key, hex);
-    size_t sub_n = strlen(root) + 7; /* "/v1/xx\0" */
+
+    size_t sub_n = strlen(base) + 4; /* "/xx\0" */
     char *sub = arena_alloc(arena, sub_n);
     if (sub == nullptr) return nullptr;
-    snprintf(sub, sub_n, "%s/v1/%.2s", root, hex);
+    snprintf(sub, sub_n, "%s/%.2s", base, hex);
     if (subdir_out != nullptr) *subdir_out = sub;
 
-    size_t path_n = sub_n + 1 + 64 + 4; /* "/<64>.xoc" */
+    size_t path_n = sub_n + 1 + 64 + 2; /* "/<64>.o" */
     char *path = arena_alloc(arena, path_n);
     if (path == nullptr) return nullptr;
-    snprintf(path, path_n, "%s/%s.xoc", sub, hex);
+    snprintf(path, path_n, "%s/%s.o", sub, hex);
     return path;
 }
 
-bool xo_cache_get(arena_t *arena, const uint8_t key[XO_BLAKE3_OUT_LEN],
-                  xo_cache_entry_t *out) {
+bool xo_cache_get_fn(arena_t *arena, const uint8_t key[XO_BLAKE3_OUT_LEN],
+                     const char **path_out, const uint8_t **bytes_out,
+                     size_t *size_out) {
     const char *root = xo_cache_dir(arena);
     if (root == nullptr) {
         return false;
     }
-    const char *path = entry_paths(arena, root, key, nullptr);
+    const char *path = fn_entry_paths(arena, root, key, nullptr);
     if (path == nullptr) {
         return false;
     }
-    FILE *fp = fopen(path, "rb");
-    if (fp == nullptr) {
+    struct stat sb;
+    if (stat(path, &sb) != 0 || !S_ISREG(sb.st_mode) ||
+        sb.st_size <= 0 || (uint64_t)sb.st_size > MAX_OBJ_BYTES) {
         return false;
     }
-    xoc_header_t hdr = {0};
-    if (fread(&hdr, sizeof hdr, 1, fp) != 1 || hdr.magic != XOC_MAGIC ||
-        hdr.version != XOC_VERSION || hdr.obj_size == 0 || hdr.obj_size > (64u << 20)) {
+    size_t sz = (size_t)sb.st_size;
+    if (bytes_out != nullptr) {
+        FILE *fp = fopen(path, "rb");
+        if (fp == nullptr) {
+            return false;
+        }
+        uint8_t *buf = arena_alloc(arena, sz);
+        if (buf == nullptr) {
+            fclose(fp);
+            return false;
+        }
+        bool ok = fread(buf, 1, sz, fp) == sz;
         fclose(fp);
+        if (!ok) {
+            return false;
+        }
+        *bytes_out = buf;
+    } else if (access(path, R_OK) != 0) {
         return false;
     }
-    uint8_t *buf = arena_alloc(arena, (size_t)hdr.obj_size);
-    if (buf == nullptr) {
-        fclose(fp);
-        return false;
-    }
-    bool ok = fread(buf, 1, (size_t)hdr.obj_size, fp) == (size_t)hdr.obj_size;
-    fclose(fp);
-    if (!ok) {
-        return false;
-    }
-    out->main_return_type = (type_id_t)hdr.main_return_type;
-    out->main_uses_wrapper = hdr.main_uses_wrapper != 0;
-    out->obj_bytes = buf;
-    out->obj_size = (size_t)hdr.obj_size;
+    if (path_out != nullptr) *path_out = path;
+    if (size_out != nullptr) *size_out = sz;
     return true;
 }
 
-bool xo_cache_put(arena_t *arena, const uint8_t key[XO_BLAKE3_OUT_LEN],
-                  const xo_cache_entry_t *entry) {
-    if (entry == nullptr || entry->obj_bytes == nullptr || entry->obj_size == 0) {
+bool xo_cache_put_fn(arena_t *arena, const uint8_t key[XO_BLAKE3_OUT_LEN],
+                     const uint8_t *obj_bytes, size_t obj_size) {
+    if (obj_bytes == nullptr || obj_size == 0 || obj_size > MAX_OBJ_BYTES) {
         return false;
     }
     const char *root = xo_cache_dir(arena);
@@ -138,7 +152,7 @@ bool xo_cache_put(arena_t *arena, const uint8_t key[XO_BLAKE3_OUT_LEN],
         return false;
     }
     const char *subdir = nullptr;
-    const char *path = entry_paths(arena, root, key, &subdir);
+    const char *path = fn_entry_paths(arena, root, key, &subdir);
     if (path == nullptr || subdir == nullptr || !mkdir_p(subdir)) {
         return false;
     }
@@ -152,16 +166,7 @@ bool xo_cache_put(arena_t *arena, const uint8_t key[XO_BLAKE3_OUT_LEN],
     if (fp == nullptr) {
         return false;
     }
-    xoc_header_t hdr = {
-        .magic = XOC_MAGIC,
-        .version = XOC_VERSION,
-        .main_return_type = (uint32_t)entry->main_return_type,
-        .main_uses_wrapper = entry->main_uses_wrapper ? 1u : 0u,
-        .obj_size = (uint64_t)entry->obj_size,
-    };
-    bool ok = fwrite(&hdr, sizeof hdr, 1, fp) == 1 &&
-              fwrite(entry->obj_bytes, 1, entry->obj_size, fp) == entry->obj_size &&
-              fflush(fp) == 0;
+    bool ok = fwrite(obj_bytes, 1, obj_size, fp) == obj_size && fflush(fp) == 0;
     if (fclose(fp) != 0) {
         ok = false;
     }
@@ -172,9 +177,87 @@ bool xo_cache_put(arena_t *arena, const uint8_t key[XO_BLAKE3_OUT_LEN],
     return true;
 }
 
-static bool has_xoc_ext(const char *name) {
+static bool has_ext(const char *name, const char *ext) {
     size_t n = strlen(name);
-    return n > 4 && strcmp(name + n - 4, ".xoc") == 0;
+    size_t el = strlen(ext);
+    return n > el && strcmp(name + n - el, ext) == 0;
+}
+
+static bool is_entry_or_tmp(const char *name, const char *ext) {
+    if (has_ext(name, ext)) {
+        return true;
+    }
+    char marker[16];
+    snprintf(marker, sizeof marker, "%s.tmp.", ext);
+    const char *p = strstr(name, marker);
+    return p != nullptr && p != name;
+}
+
+static void stat_bucket_dir(arena_t *arena, const char *base, const char *ext,
+                            uint64_t *entries_out, uint64_t *bytes_out) {
+    DIR *root = opendir(base);
+    if (root == nullptr) {
+        return;
+    }
+    struct dirent *de;
+    while ((de = readdir(root)) != nullptr) {
+        if (de->d_name[0] == '.') continue;
+        size_t sn = strlen(base) + strlen(de->d_name) + 2;
+        char *sub = arena_alloc(arena, sn);
+        if (sub == nullptr) break;
+        snprintf(sub, sn, "%s/%s", base, de->d_name);
+        DIR *sd = opendir(sub);
+        if (sd == nullptr) continue;
+        struct dirent *fe;
+        while ((fe = readdir(sd)) != nullptr) {
+            if (!has_ext(fe->d_name, ext)) continue;
+            size_t fn = sn + strlen(fe->d_name) + 2;
+            char *fpath = arena_alloc(arena, fn);
+            if (fpath == nullptr) break;
+            snprintf(fpath, fn, "%s/%s", sub, fe->d_name);
+            struct stat sb;
+            if (stat(fpath, &sb) == 0 && S_ISREG(sb.st_mode)) {
+                (*entries_out)++;
+                *bytes_out += (uint64_t)sb.st_size;
+            }
+        }
+        closedir(sd);
+    }
+    closedir(root);
+}
+
+static uint64_t clear_bucket_dir(arena_t *arena, const char *base, const char *ext) {
+    DIR *root = opendir(base);
+    if (root == nullptr) {
+        return 0;
+    }
+    uint64_t removed = 0;
+    struct dirent *de;
+    while ((de = readdir(root)) != nullptr) {
+        if (de->d_name[0] == '.') continue;
+        size_t sn = strlen(base) + strlen(de->d_name) + 2;
+        char *sub = arena_alloc(arena, sn);
+        if (sub == nullptr) break;
+        snprintf(sub, sn, "%s/%s", base, de->d_name);
+        DIR *sd = opendir(sub);
+        if (sd == nullptr) continue;
+        struct dirent *fe;
+        while ((fe = readdir(sd)) != nullptr) {
+            if (!is_entry_or_tmp(fe->d_name, ext)) continue;
+            size_t fn = sn + strlen(fe->d_name) + 2;
+            char *fpath = arena_alloc(arena, fn);
+            if (fpath == nullptr) break;
+            snprintf(fpath, fn, "%s/%s", sub, fe->d_name);
+            if (unlink(fpath) == 0 && has_ext(fe->d_name, ext)) {
+                removed++;
+            }
+        }
+        closedir(sd);
+        (void)rmdir(sub);
+    }
+    closedir(root);
+    (void)rmdir(base);
+    return removed;
 }
 
 xo_cache_stats_t xo_cache_stats(arena_t *arena) {
@@ -184,39 +267,16 @@ xo_cache_stats_t xo_cache_stats(arena_t *arena) {
         return st;
     }
     st.available = true;
+    const char *fn_dir = fn_dir_root(arena, st.dir);
+    if (fn_dir != nullptr) {
+        stat_bucket_dir(arena, fn_dir, ".o", &st.entries, &st.bytes);
+    }
     size_t v1_n = strlen(st.dir) + 4;
     char *v1 = arena_alloc(arena, v1_n);
-    if (v1 == nullptr) return st;
-    snprintf(v1, v1_n, "%s/v1", st.dir);
-    DIR *root = opendir(v1);
-    if (root == nullptr) {
-        return st;
+    if (v1 != nullptr) {
+        snprintf(v1, v1_n, "%s/v1", st.dir);
+        stat_bucket_dir(arena, v1, ".xoc", &st.legacy_entries, &st.legacy_bytes);
     }
-    struct dirent *de;
-    while ((de = readdir(root)) != nullptr) {
-        if (de->d_name[0] == '.') continue;
-        size_t sn = v1_n + strlen(de->d_name) + 2;
-        char *sub = arena_alloc(arena, sn);
-        if (sub == nullptr) break;
-        snprintf(sub, sn, "%s/%s", v1, de->d_name);
-        DIR *sd = opendir(sub);
-        if (sd == nullptr) continue;
-        struct dirent *fe;
-        while ((fe = readdir(sd)) != nullptr) {
-            if (!has_xoc_ext(fe->d_name)) continue;
-            size_t fn = sn + strlen(fe->d_name) + 2;
-            char *fpath = arena_alloc(arena, fn);
-            if (fpath == nullptr) break;
-            snprintf(fpath, fn, "%s/%s", sub, fe->d_name);
-            struct stat sb;
-            if (stat(fpath, &sb) == 0 && S_ISREG(sb.st_mode)) {
-                st.entries++;
-                st.bytes += (uint64_t)sb.st_size;
-            }
-        }
-        closedir(sd);
-    }
-    closedir(root);
     return st;
 }
 
@@ -225,39 +285,20 @@ uint64_t xo_cache_clear(arena_t *arena) {
     if (dir == nullptr) {
         return 0;
     }
+    uint64_t removed = 0;
+    const char *fn_dir = fn_dir_root(arena, dir);
+    if (fn_dir != nullptr) {
+        removed += clear_bucket_dir(arena, fn_dir, ".o");
+    }
+    const char *v_dir = schema_dir_root(arena, dir);
+    if (v_dir != nullptr) {
+        (void)rmdir(v_dir);
+    }
     size_t v1_n = strlen(dir) + 4;
     char *v1 = arena_alloc(arena, v1_n);
-    if (v1 == nullptr) return 0;
-    snprintf(v1, v1_n, "%s/v1", dir);
-    DIR *root = opendir(v1);
-    if (root == nullptr) {
-        return 0;
+    if (v1 != nullptr) {
+        snprintf(v1, v1_n, "%s/v1", dir);
+        removed += clear_bucket_dir(arena, v1, ".xoc");
     }
-    uint64_t removed = 0;
-    struct dirent *de;
-    while ((de = readdir(root)) != nullptr) {
-        if (de->d_name[0] == '.') continue;
-        size_t sn = v1_n + strlen(de->d_name) + 2;
-        char *sub = arena_alloc(arena, sn);
-        if (sub == nullptr) break;
-        snprintf(sub, sn, "%s/%s", v1, de->d_name);
-        DIR *sd = opendir(sub);
-        if (sd == nullptr) continue;
-        struct dirent *fe;
-        while ((fe = readdir(sd)) != nullptr) {
-            if (!has_xoc_ext(fe->d_name)) continue;
-            size_t fn = sn + strlen(fe->d_name) + 2;
-            char *fpath = arena_alloc(arena, fn);
-            if (fpath == nullptr) break;
-            snprintf(fpath, fn, "%s/%s", sub, fe->d_name);
-            if (unlink(fpath) == 0) {
-                removed++;
-            }
-        }
-        closedir(sd);
-        (void)rmdir(sub);
-    }
-    closedir(root);
-    (void)rmdir(v1);
     return removed;
 }

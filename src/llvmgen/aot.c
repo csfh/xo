@@ -30,11 +30,8 @@ bool llvmgen_host_info(arena_t *arena, const char **triple_out,
            (features_out == nullptr || *features_out != nullptr);
 }
 
-static bool prepare_target_and_opt(arena_t *arena, llvmgen_result_t *res,
-                                   bool for_jit, bool with_bench,
-                                   bool *uses_wrapper_out,
-                                   LLVMTargetMachineRef *tm_out,
-                                   xo_profile_t *prof) {
+bool lg_create_host_tm(arena_t *arena, LLVMTargetMachineRef *tm_out,
+                       char **triple_out, const char **err_out) {
     LLVMInitializeNativeTarget();
     LLVMInitializeNativeAsmPrinter();
 
@@ -45,18 +42,18 @@ static bool prepare_target_and_opt(arena_t *arena, llvmgen_result_t *res,
     char *msg = nullptr;
 
     if (LLVMGetTargetFromTriple(triple, &target, &msg) != 0) {
-        res->error = lg_fmt_error(arena, "failed to get target for '%s': %s", triple,
-                                  msg != nullptr ? msg : "unknown error");
+        if (err_out != nullptr) {
+            *err_out = lg_fmt_error(arena, "failed to get target for '%s': %s", triple,
+                                    msg != nullptr ? msg : "unknown error");
+        }
         if (msg != nullptr) LLVMDisposeMessage(msg);
         LLVMDisposeMessage(features);
         LLVMDisposeMessage(cpu);
         LLVMDisposeMessage(triple);
-        res->ok = false;
         return false;
     }
     if (msg != nullptr) {
         LLVMDisposeMessage(msg);
-        msg = nullptr;
     }
 
     LLVMTargetMachineRef tm = LLVMCreateTargetMachine(
@@ -65,12 +62,27 @@ static bool prepare_target_and_opt(arena_t *arena, llvmgen_result_t *res,
     LLVMDisposeMessage(features);
     LLVMDisposeMessage(cpu);
     if (tm == nullptr) {
-        res->error = lg_fmt_error(arena, "failed to create target machine for '%s'", triple);
+        if (err_out != nullptr) {
+            *err_out = lg_fmt_error(arena, "failed to create target machine for '%s'", triple);
+        }
         LLVMDisposeMessage(triple);
+        return false;
+    }
+    *tm_out = tm;
+    *triple_out = triple;
+    return true;
+}
+
+bool lg_emit_module_to_bytes(arena_t *arena, llvmgen_result_t *res,
+                             const char *pipeline,
+                             const uint8_t **out_bytes, size_t *out_size,
+                             xo_profile_t *prof) {
+    LLVMTargetMachineRef tm = nullptr;
+    char *triple = nullptr;
+    if (!lg_create_host_tm(arena, &tm, &triple, &res->error)) {
         res->ok = false;
         return false;
     }
-
     LLVMSetTarget(res->mod, triple);
     LLVMDisposeMessage(triple);
 
@@ -78,69 +90,15 @@ static bool prepare_target_and_opt(arena_t *arena, llvmgen_result_t *res,
     LLVMSetModuleDataLayout(res->mod, dl);
     LLVMDisposeTargetData(dl);
 
-    bool uses_wrapper = res->main_shape_id != UINT32_MAX ||
-                        res->main_return_type == TYPE_STR || res->main_is_list;
-    if (uses_wrapper_out != nullptr) {
-        *uses_wrapper_out = uses_wrapper;
-    }
-    if (for_jit) {
-        if (uses_wrapper) {
-            if (!lg_emit_main_value_printer(arena, res, "xo.main_print", false, false)) {
-                LLVMDisposeTargetMachine(tm);
-                return false;
-            }
-            if (with_bench &&
-                !lg_emit_main_value_printer(arena, res, "xo.main_bench", false, false)) {
-                LLVMDisposeTargetMachine(tm);
-                return false;
-            }
-        }
-    } else if (!emit_c_main(arena, res)) {
-        LLVMDisposeTargetMachine(tm);
-        return false;
-    }
-
-    if (LLVMVerifyModule(res->mod, LLVMReturnStatusAction, &msg) != 0) {
-        res->error = lg_fmt_error(arena, "LLVM module verification failed: %s",
-                                  msg != nullptr ? msg : "unknown error");
-        if (msg != nullptr) LLVMDisposeMessage(msg);
-        LLVMDisposeTargetMachine(tm);
-        res->ok = false;
-        return false;
-    }
-    if (msg != nullptr) {
-        LLVMDisposeMessage(msg);
-        msg = nullptr;
-    }
-
     uint64_t t_opt0 = prof != nullptr ? xo_now_ns() : 0;
-    if (!lg_run_passes(arena, res, AOT_OPT_PIPELINE, tm)) {
+    if (!lg_run_passes(arena, res, pipeline, tm)) {
         LLVMDisposeTargetMachine(tm);
         return false;
     }
     if (prof != nullptr) {
-        prof->llvm_opt_ns = xo_now_ns() - t_opt0;
+        prof->llvm_opt_ns += xo_now_ns() - t_opt0;
     }
 
-    *tm_out = tm;
-    return true;
-}
-
-bool llvmgen_emit_object_bytes(arena_t *arena, llvmgen_result_t *res,
-                               bool for_jit, bool with_bench,
-                               const uint8_t **out_bytes, size_t *out_size,
-                               bool *out_uses_wrapper, xo_profile_t *prof) {
-    if (res == nullptr || !res->ok || res->mod == nullptr || res->ctx == nullptr) {
-        if (res != nullptr) {
-            res->error = lg_fmt_error(arena, "no verified LLVM module to emit");
-            res->ok = false;
-        }
-        return false;
-    }
-    LLVMTargetMachineRef tm = nullptr;
-    if (!prepare_target_and_opt(arena, res, for_jit, with_bench, out_uses_wrapper, &tm, prof)) {
-        return false;
-    }
     char *msg = nullptr;
     LLVMMemoryBufferRef mb = nullptr;
     uint64_t t_cg0 = prof != nullptr ? xo_now_ns() : 0;
@@ -153,7 +111,7 @@ bool llvmgen_emit_object_bytes(arena_t *arena, llvmgen_result_t *res,
         return false;
     }
     if (prof != nullptr) {
-        prof->llvm_codegen_ns = xo_now_ns() - t_cg0;
+        prof->llvm_codegen_ns += xo_now_ns() - t_cg0;
     }
     if (msg != nullptr) LLVMDisposeMessage(msg);
     LLVMDisposeTargetMachine(tm);
@@ -177,7 +135,7 @@ bool llvmgen_emit_object_bytes(arena_t *arena, llvmgen_result_t *res,
 static bool emit_c_main(arena_t *arena, llvmgen_result_t *res) {
     if (res->main_shape_id != UINT32_MAX || res->main_return_type == TYPE_STR ||
         res->main_is_list) {
-        return lg_emit_main_value_printer(arena, res, "main", true, false);
+        return lg_emit_main_value_printer(arena, res, "xo.0", "main", true, false);
     }
     LLVMValueRef xo_main = LLVMGetNamedFunction(res->mod, "xo.0");
     if (xo_main == nullptr) {
