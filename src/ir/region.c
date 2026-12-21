@@ -5,6 +5,7 @@
  */
 
 #include "ir/borrow.h"
+#include "ir/presize.h"
 #include "ir/rc.h"
 #include "ir/region.h"
 
@@ -1200,6 +1201,9 @@ bool ir_infer_regions(ir_module_t *mod) {
         return false;
     }
     if (!ir_insert_rc(mod->arena, mod, (const bool *const *)param_borrowed)) {
+        return false;
+    }
+    if (!ir_presize_lists(mod)) {
         return false;
     }
     return true;

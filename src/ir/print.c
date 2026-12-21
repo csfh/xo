@@ -198,6 +198,11 @@ bool ir_print(const ir_module_t *mod, FILE *out) {
                             type_name(mod->types, in->aux_type, a, sizeof a),
                             in->binop.lhs, in->binop.rhs);
                     break;
+                case IR_LIST_RESERVE:
+                    fprintf(out, "list.reserve %s %%%" PRIu32 ", %%%" PRIu32,
+                            type_name(mod->types, in->aux_type, a, sizeof a),
+                            in->binop.lhs, in->binop.rhs);
+                    break;
                 case IR_STR_BUILD:
                     fprintf(out, "%%%" PRIu32 " = str.build(", in->result);
                     for (uint32_t k = 0; k < in->str_build.part_count; k++) {

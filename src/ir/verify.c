@@ -313,6 +313,20 @@ static bool verify_fn(const ir_module_t *mod, const ir_fn_t *fn, diag_array_t *d
                     ok = false;
                 }
                 break;
+            case IR_LIST_RESERVE:
+                produces_val = false;
+                if (in->binop.lhs >= fn->nvalues || def_bb[in->binop.lhs] != b ||
+                    !type_is_list(mod->types, val_ty[in->binop.lhs]) ||
+                    type_list_elem(mod->types, val_ty[in->binop.lhs]) != in->aux_type) {
+                    ir_report(mod->arena, diags, "ir verify: fn %" PRIu32
+                              " list.reserve invalid list or element type", fn->id);
+                    ok = false;
+                }
+                if (!check_val_use(mod, fn, b, def_bb, val_ty, in->binop.rhs, TYPE_I64, diags,
+                                   "list.reserve cap")) {
+                    ok = false;
+                }
+                break;
             case IR_STR_BUILD: {
                 if (in->type != TYPE_STR ||
                     !verify_alloc_placement(in->str_build.kind, in->str_build.scope_id) ||

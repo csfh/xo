@@ -53,6 +53,7 @@
  *       %<val> = list.get <T> %<xs>, %<i>
  *       list.set <T> %<xs>, %<i>, %<v>
  *       list.push <T> %<xs>, %<v>
+ *       list.reserve <T> %<xs>, %<cap>
  *       %<val> = str.build(<part>, ...) [region <scope_id> | rc]
  *       retain <type> %<val>
  *       release <type> %<val>
@@ -145,6 +146,7 @@ typedef enum : uint8_t {
     IR_LIST_GET,
     IR_LIST_SET,
     IR_LIST_PUSH,
+    IR_LIST_RESERVE,
     /*
      * Builds an interpolated (computed) `str` from literal string-pool pieces
      * and formatted hole expressions (`ir_inst_allocates()` returns true).

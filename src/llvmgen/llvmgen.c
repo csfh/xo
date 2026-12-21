@@ -695,6 +695,31 @@ static void emit_ir_inst(gen_t *g, const ir_inst_t *in) {
         LLVMBuildStore(g->builder, g->vals[in->list_set.val], ep);
         return;
     }
+    case IR_LIST_RESERVE: {
+        LLVMTypeRef elem_llvm_ty = lg_llvm_type_of(g, in->aux_type);
+        LLVMTargetDataRef dl = get_alloc_datalayout(g);
+        if (elem_llvm_ty == nullptr || dl == nullptr) {
+            return;
+        }
+        uint64_t elem_size = LLVMABISizeOfType(dl, elem_llvm_ty);
+        uint64_t elem_align = LLVMABIAlignmentOfType(dl, elem_llvm_ty);
+        if (elem_align == 0) {
+            elem_align = 1;
+        }
+        LLVMTypeRef ptr_ty = LLVMPointerTypeInContext(g->ctx, 0);
+        LLVMTypeRef i64_ty = LLVMInt64TypeInContext(g->ctx);
+        LLVMTypeRef rparams[4] = {ptr_ty, i64_ty, i64_ty, i64_ty};
+        LLVMTypeRef rty = nullptr;
+        LLVMValueRef rfn = lg_get_rt_helper(g->mod, g->ctx, "xo_list_reserve", rparams, 4, &rty);
+        LLVMValueRef rargs[4] = {
+            g->vals[in->binop.lhs],
+            g->vals[in->binop.rhs],
+            LLVMConstInt(i64_ty, elem_size, 0),
+            LLVMConstInt(i64_ty, elem_align, 0),
+        };
+        LLVMBuildCall2(g->builder, rty, rfn, rargs, 4, "");
+        return;
+    }
     case IR_LIST_PUSH: {
         LLVMTypeRef elem_llvm_ty = lg_llvm_type_of(g, in->aux_type);
         LLVMTargetDataRef dl = get_alloc_datalayout(g);
