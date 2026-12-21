@@ -16,6 +16,10 @@ static const uint8_t std_str_src[] = {
 #embed "../../std/str/str.xo"
 };
 
+static const uint8_t std_time_src[] = {
+#embed "../../std/time/mod.xo"
+};
+
 static const std_file_t std_files[] = {
     {
         .module_name = "std/io",
@@ -28,6 +32,12 @@ static const std_file_t std_files[] = {
         .rel_path = "std/str/str.xo",
         .data = std_str_src,
         .len = sizeof std_str_src,
+    },
+    {
+        .module_name = "std/time",
+        .rel_path = "std/time/mod.xo",
+        .data = std_time_src,
+        .len = sizeof std_time_src,
     },
 };
 

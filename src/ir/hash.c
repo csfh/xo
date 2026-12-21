@@ -181,6 +181,7 @@ typedef enum : uint8_t {
     CALL_ENC_PENDING, /* prelim SCC round: intra-SCC target omitted */
     CALL_ENC_RANK,    /* refinement round: intra-SCC target encoded by prev rank */
     CALL_ENC_FINAL,   /* final signature: intra-SCC target encoded by local_idx */
+    CALL_ENC_SLOT,    /* hot-swap mode: callee encoded by stable dispatch slot id */
 } call_enc_mode_t;
 
 typedef struct call_enc_ctx_t {
@@ -188,6 +189,7 @@ typedef struct call_enc_ctx_t {
     uint32_t scc_id;
     const uint32_t *fn_scc;
     const uint32_t *fn_local_or_rank;
+    const uint32_t *fn_slots;
     uint8_t (*fn_hashes)[XO_BLAKE3_OUT_LEN];
     size_t nfns;
 } call_enc_ctx_t;
@@ -196,6 +198,11 @@ static void hash_call_target(xo_blake3_t *h, const call_enc_ctx_t *cc, uint32_t 
     if (tgt >= cc->nfns) {
         xo_blake3_u8(h, 'U');
         xo_blake3_u32(h, tgt);
+        return;
+    }
+    if (cc->mode == CALL_ENC_SLOT) {
+        xo_blake3_u8(h, 'S');
+        xo_blake3_u32(h, cc->fn_slots[tgt]);
         return;
     }
     if (cc->fn_scc[tgt] != cc->scc_id) {
@@ -214,6 +221,10 @@ static void hash_call_target(xo_blake3_t *h, const call_enc_ctx_t *cc, uint32_t 
     case CALL_ENC_FINAL:
         xo_blake3_u8(h, 'L');
         xo_blake3_u32(h, cc->fn_local_or_rank[tgt]);
+        break;
+    case CALL_ENC_SLOT:
+        xo_blake3_u8(h, 'S');
+        xo_blake3_u32(h, cc->fn_slots[tgt]);
         break;
     }
 }
@@ -381,7 +392,10 @@ static void hash_fn_stream(arena_t *arena, xo_blake3_t *h, const ir_module_t *mo
             case IR_UNOP:
             case IR_CAST:
             case IR_PRINT:
+            case IR_SLEEP_MS:
                 xo_blake3_u32(h, canon_id(&vals, in->unop.operand));
+                break;
+            case IR_NOW_MS:
                 break;
             case IR_LIST_GET:
             case IR_LIST_PUSH:
@@ -819,5 +833,35 @@ bool ir_hash_functions(arena_t *arena, const ir_module_t *mod,
         }
     }
 
+    return true;
+}
+
+bool ir_hash_functions_hotswap(arena_t *arena, const ir_module_t *mod,
+                               const ir_hash_salt_t *salt,
+                               const uint32_t *fn_slots,
+                               uint8_t (*out)[XO_BLAKE3_OUT_LEN]) {
+    if (arena == nullptr || mod == nullptr || salt == nullptr ||
+        fn_slots == nullptr || out == nullptr) {
+        return false;
+    }
+    size_t nfns = mod->fns.len;
+    call_enc_ctx_t cc = {
+        .mode = CALL_ENC_SLOT,
+        .fn_slots = fn_slots,
+        .nfns = nfns,
+    };
+    for (size_t f = 0; f < nfns; f++) {
+        xo_blake3_t h;
+        xo_blake3_init(&h);
+        xo_blake3_bytes(&h, "XO_HS_V1", 8);
+        xo_blake3_u8(&h, 1u); /* dispatch_mode = 1 (indirect slot dispatch) */
+        hash_salt(&h, salt);
+        bool ok = true;
+        hash_fn_stream(arena, &h, mod, &mod->fns.items[f], &cc, &ok);
+        if (!ok) {
+            return false;
+        }
+        xo_blake3_final(&h, out[f]);
+    }
     return true;
 }

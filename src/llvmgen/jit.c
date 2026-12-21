@@ -212,8 +212,8 @@ bool llvmgen_jit_run(arena_t *arena, llvmgen_result_t *res, FILE *out, const cha
     return llvmgen_jit_run_ex(arena, res, out, nullptr, nullptr, err_out);
 }
 
-static bool create_jit_with_rt(arena_t *arena, LLVMOrcLLJITRef *jit_out,
-                               LLVMOrcJITDylibRef *jd_out, const char **err_out) {
+bool lg_create_jit_with_rt(arena_t *arena, LLVMOrcLLJITRef *jit_out,
+                           LLVMOrcJITDylibRef *jd_out, const char **err_out) {
     LLVMInitializeNativeTarget();
     LLVMInitializeNativeAsmPrinter();
 
@@ -273,6 +273,8 @@ static bool create_jit_with_rt(arena_t *arena, LLVMOrcLLJITRef *jit_out,
         {"xo_strbuf_finish_rc", (void (*)(void))(uintptr_t)&xo_strbuf_finish_rc},
         {"xo_strbuf_destroy", (void (*)(void))(uintptr_t)&xo_strbuf_destroy},
         {"xo_rt_stats_enabled", (void (*)(void))(uintptr_t)&xo_rt_stats_enabled},
+        {"xo_sleep_ms", (void (*)(void))(uintptr_t)&xo_sleep_ms},
+        {"xo_now_ms", (void (*)(void))(uintptr_t)&xo_now_ms},
     };
     constexpr size_t nrt = sizeof rt_syms / sizeof rt_syms[0];
     LLVMOrcCSymbolMapPair pairs[nrt];
@@ -526,7 +528,7 @@ bool llvmgen_jit_run_objects(arena_t *arena,
 
     LLVMOrcLLJITRef jit = nullptr;
     LLVMOrcJITDylibRef jd = nullptr;
-    if (!create_jit_with_rt(arena, &jit, &jd, err_out)) {
+    if (!lg_create_jit_with_rt(arena, &jit, &jd, err_out)) {
         return false;
     }
 
@@ -617,7 +619,7 @@ bool llvmgen_jit_run_ex(arena_t *arena, llvmgen_result_t *res, FILE *out,
     uint64_t t_jit0 = prof != nullptr ? xo_now_ns() : 0;
     LLVMOrcLLJITRef jit = nullptr;
     LLVMOrcJITDylibRef jd = nullptr;
-    if (!create_jit_with_rt(arena, &jit, &jd, err_out)) {
+    if (!lg_create_jit_with_rt(arena, &jit, &jd, err_out)) {
         llvmgen_dispose(res);
         return false;
     }

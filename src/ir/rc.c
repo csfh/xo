@@ -161,6 +161,7 @@ static bool inst_uses_val(const ir_fn_t *fn, const ir_inst_t *in, ir_val_t v) {
         return false;
     case IR_LIST_LEN:
     case IR_PRINT:
+    case IR_SLEEP_MS:
         return in->unop.operand == v;
     case IR_LIST_GET:
     case IR_LIST_PUSH:
@@ -429,6 +430,7 @@ static bool insert_rc_for_fn(arena_t *arena, const ir_module_t *mod, ir_fn_t *fn
                 break;
             case IR_LIST_LEN:
             case IR_PRINT:
+            case IR_SLEEP_MS:
                 if (in->unop.operand < fn->nvalues) total_uses[in->unop.operand]++;
                 break;
             case IR_LIST_GET:
@@ -587,6 +589,7 @@ static bool insert_rc_for_fn(arena_t *arena, const ir_module_t *mod, ir_fn_t *fn
             /* Release non-elided borrowed operands after non-transferring consumers. */
             switch (in.op) {
             case IR_PRINT:
+            case IR_SLEEP_MS:
             case IR_LIST_LEN:
                 if (in.unop.operand < fn->nvalues && val_rc[in.unop.operand] &&
                     !elided_borrow[in.unop.operand]) {

@@ -1176,7 +1176,7 @@ static bool infer_fn(arena_t *arena, ir_module_t *mod, ir_fn_t *fn,
     return true;
 }
 
-bool ir_infer_regions(ir_module_t *mod) {
+bool ir_infer_regions_ex(ir_module_t *mod, bool allow_inline) {
     if (mod == nullptr || !mod->ok || mod->oom || mod->arena == nullptr) {
         if (mod != nullptr && !mod->oom && mod->error == nullptr) {
             mod->error = "cannot run region inference on invalid IR module";
@@ -1208,11 +1208,15 @@ bool ir_infer_regions(ir_module_t *mod) {
     if (!ir_presize_lists(mod)) {
         return false;
     }
-    if (!ir_inline_leaves(mod)) {
+    if (allow_inline && !ir_inline_leaves(mod)) {
         return false;
     }
     if (!ir_elim_bounds_checks(mod)) {
         return false;
     }
     return true;
+}
+
+bool ir_infer_regions(ir_module_t *mod) {
+    return ir_infer_regions_ex(mod, true);
 }

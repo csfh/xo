@@ -52,6 +52,16 @@ bool xo_cache_get_fn(arena_t *arena, const uint8_t key[XO_BLAKE3_OUT_LEN],
 bool xo_cache_put_fn(arena_t *arena, const uint8_t key[XO_BLAKE3_OUT_LEN],
                      const uint8_t *obj_bytes, size_t obj_size);
 
+/*
+ * Hot-swap indirect-dispatch cache namespace (`v<schema>/hs/<hh>/<64-hex>.o`),
+ * kept strictly separate from direct-call `v<schema>/fn/`.
+ */
+bool xo_cache_get_hs(arena_t *arena, const uint8_t key[XO_BLAKE3_OUT_LEN],
+                     const char **path_out, const uint8_t **bytes_out,
+                     size_t *size_out);
+bool xo_cache_put_hs(arena_t *arena, const uint8_t key[XO_BLAKE3_OUT_LEN],
+                     const uint8_t *obj_bytes, size_t obj_size);
+
 /* Counts cached `.o` entries and leftover legacy `.xoc` entries on disk. */
 xo_cache_stats_t xo_cache_stats(arena_t *arena);
 

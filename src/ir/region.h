@@ -40,4 +40,10 @@
  */
 [[nodiscard]] bool ir_infer_regions(ir_module_t *mod);
 
+/*
+ * Variant allowing callers (notably hot-swap mode) to disable IR leaf inlining
+ * so every user function call crosses a real dispatch-table swap boundary.
+ */
+[[nodiscard]] bool ir_infer_regions_ex(ir_module_t *mod, bool allow_inline);
+
 #endif

@@ -83,7 +83,7 @@ typedef struct checker_t {
     uint32_t *main_member_of;
     uint32_t *main_scope_of;
     interp_info_t **main_interp_of;
-    uint8_t *main_flags;
+    uint16_t *main_flags;
     bool in_hole;
 } checker_t;
 

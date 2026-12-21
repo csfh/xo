@@ -30,7 +30,7 @@ ir_val_t lw_lower_interp_string(lower_t *l, node_id_t id) {
         const ast_t *saved_ast = l->hole_ast;
         const symbol_id_t *saved_sym = l->hole_symbols;
         const shape_id_t *saved_shape = l->hole_shapes;
-        const uint8_t *saved_flags = l->hole_flags;
+        const uint16_t *saved_flags = l->hole_flags;
         const type_id_t *saved_types = l->hole_types;
         const instance_id_t *saved_targets = l->hole_targets;
         uint32_t saved_count = l->hole_count;

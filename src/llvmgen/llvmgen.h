@@ -286,6 +286,19 @@ void llvmgen_fn_symbol(const uint8_t hash[XO_BLAKE3_OUT_LEN], char buf[70]);
                                           const char **err_out, xo_profile_t *prof);
 
 /*
+ * Hot-swap variant of llvmgen_emit_fn_object(): defines `xo.h.<64-hex>` with
+ * external linkage and lowers every `IR_CALL` (including self/mutual
+ * recursion) as an atomic acquire load from external global `@xo.slot.<slot_id>`
+ * followed by an indirect call with the callee's exact LLVM signature.
+ */
+[[nodiscard]] bool llvmgen_emit_fn_object_hotswap(arena_t *arena, const ir_module_t *mod,
+                                                  uint32_t fn_index,
+                                                  const uint8_t (*fn_hashes)[XO_BLAKE3_OUT_LEN],
+                                                  const uint32_t *fn_slots,
+                                                  const uint8_t **out_obj, size_t *out_size,
+                                                  const char **err_out, xo_profile_t *prof);
+
+/*
  * Emits a tiny per-invocation glue PIC object calling `xo.h.<main_hex>`:
  *   - `for_jit == true`: emits `xo.main_print` (and `xo.main_bench` when
  *     `with_bench`) only when `<main>` returns `str`, `[T]`, or a shape

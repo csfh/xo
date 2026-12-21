@@ -63,7 +63,7 @@ type_id_t ck_check_interp_string(checker_t *k, node_id_t id) {
         uint32_t *saved_mem = k->c->names.member_of;
         uint32_t *saved_scope = k->c->names.scope_of;
         interp_info_t **saved_interp = k->c->names.interp_of;
-        uint8_t *saved_flags = k->c->names.flags;
+        uint16_t *saved_flags = k->c->names.flags;
         node_id_t saved_lo = inst->lo;
         uint32_t saved_count = inst->count;
         type_id_t *saved_types = inst->types;

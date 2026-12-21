@@ -484,30 +484,37 @@ void llvmgen_fn_symbol(const uint8_t hash[XO_BLAKE3_OUT_LEN], char buf[70]) {
     xo_blake3_hex(hash, buf + 5);
 }
 
-static bool declare_fn(gen_t *g, const ir_fn_t *fn) {
-    if (g->fn_vals[fn->id] != nullptr) {
-        return true;
-    }
+static LLVMTypeRef build_fn_type(gen_t *g, const ir_fn_t *fn) {
     LLVMTypeRef ret_ty = lg_llvm_type_of(g, fn->return_type);
     if (ret_ty == nullptr) {
-        return false;
+        return nullptr;
     }
     LLVMTypeRef *param_tys = nullptr;
     if (fn->nparams > 0) {
         param_tys = arena_alloc(g->arena, (size_t)fn->nparams * sizeof *param_tys);
         if (param_tys == nullptr) {
             g->oom = true;
-            return false;
+            return nullptr;
         }
         for (uint32_t i = 0; i < fn->nparams; i++) {
             type_id_t pt = fn->slots.items[fn->params[i]].type;
             param_tys[i] = lg_llvm_type_of(g, pt);
             if (param_tys[i] == nullptr) {
-                return false;
+                return nullptr;
             }
         }
     }
-    LLVMTypeRef fn_ty = LLVMFunctionType(ret_ty, param_tys, fn->nparams, /*IsVarArg=*/0);
+    return LLVMFunctionType(ret_ty, param_tys, fn->nparams, /*IsVarArg=*/0);
+}
+
+static bool declare_fn(gen_t *g, const ir_fn_t *fn) {
+    if (g->fn_vals[fn->id] != nullptr) {
+        return true;
+    }
+    LLVMTypeRef fn_ty = build_fn_type(g, fn);
+    if (fn_ty == nullptr) {
+        return false;
+    }
     char name[70];
     if (g->per_fn_mode) {
         llvmgen_fn_symbol(g->fn_hashes[fn->id], name);
@@ -954,11 +961,6 @@ static void emit_ir_inst(gen_t *g, const ir_inst_t *in) {
         out = lg_emit_cast(g, g->vals[in->unop.operand], in->aux_type, in->type);
         break;
     case IR_CALL: {
-        if (g->per_fn_mode && in->call.target < g->ir->fns.len) {
-            if (!declare_fn(g, &g->ir->fns.items[in->call.target])) {
-                return;
-            }
-        }
         LLVMValueRef *args = nullptr;
         if (in->call.arg_count > 0) {
             args = arena_alloc(g->arena, (size_t)in->call.arg_count * sizeof *args);
@@ -971,6 +973,39 @@ static void emit_ir_inst(gen_t *g, const ir_inst_t *in) {
             }
         }
         const char *name = in->type == TYPE_UNIT ? "" : "call";
+        if (g->hotswap_mode) {
+            if (in->call.target >= g->ir->fns.len || g->fn_slots == nullptr) {
+                lg_fail(g, "invalid hot-swap call target %" PRIu32, in->call.target);
+                return;
+            }
+            LLVMTypeRef callee_ty = g->fn_types[in->call.target];
+            if (callee_ty == nullptr) {
+                callee_ty = build_fn_type(g, &g->ir->fns.items[in->call.target]);
+                if (callee_ty == nullptr) {
+                    return;
+                }
+                g->fn_types[in->call.target] = callee_ty;
+            }
+            uint32_t slot_id = g->fn_slots[in->call.target];
+            char slot_name[32];
+            snprintf(slot_name, sizeof slot_name, "xo.slot.%" PRIu32, slot_id);
+            LLVMTypeRef ptr_ty = LLVMPointerTypeInContext(g->ctx, 0);
+            LLVMValueRef slot_gv = LLVMGetNamedGlobal(g->mod, slot_name);
+            if (slot_gv == nullptr) {
+                slot_gv = LLVMAddGlobal(g->mod, ptr_ty, slot_name);
+                LLVMSetLinkage(slot_gv, LLVMExternalLinkage);
+            }
+            LLVMValueRef fp = LLVMBuildLoad2(g->builder, ptr_ty, slot_gv, "slotfn");
+            LLVMSetOrdering(fp, LLVMAtomicOrderingAcquire);
+            LLVMSetAlignment(fp, (unsigned)sizeof(void *));
+            out = LLVMBuildCall2(g->builder, callee_ty, fp, args, in->call.arg_count, name);
+            break;
+        }
+        if (g->per_fn_mode && in->call.target < g->ir->fns.len) {
+            if (!declare_fn(g, &g->ir->fns.items[in->call.target])) {
+                return;
+            }
+        }
         out = LLVMBuildCall2(g->builder, g->fn_types[in->call.target], g->fn_vals[in->call.target],
                              args, in->call.arg_count, name);
         break;
@@ -980,6 +1015,21 @@ static void emit_ir_inst(gen_t *g, const ir_inst_t *in) {
                          g->nshape_descs, in->aux_type, g->vals[in->unop.operand],
                          &g->error, &g->oom);
         return;
+    case IR_SLEEP_MS: {
+        LLVMTypeRef i64_ty = LLVMInt64TypeInContext(g->ctx);
+        LLVMTypeRef fn_ty = nullptr;
+        LLVMValueRef sfn = lg_get_rt_helper(g->mod, g->ctx, "xo_sleep_ms", &i64_ty, 1, &fn_ty);
+        LLVMValueRef arg = g->vals[in->unop.operand];
+        LLVMBuildCall2(g->builder, fn_ty, sfn, &arg, 1, "");
+        return;
+    }
+    case IR_NOW_MS: {
+        LLVMTypeRef i64_ty = LLVMInt64TypeInContext(g->ctx);
+        LLVMTypeRef fn_ty = nullptr;
+        LLVMValueRef nfn = lg_get_rt_fn(g->mod, g->ctx, "xo_now_ms", i64_ty, nullptr, 0, &fn_ty);
+        out = LLVMBuildCall2(g->builder, fn_ty, nfn, nullptr, 0, "nowms");
+        break;
+    }
     case IR_SCOPE_ENTER:
     case IR_SCOPE_EXIT:
         return;
@@ -1375,13 +1425,15 @@ llvmgen_result_t llvmgen_emit(arena_t *arena, const ir_module_t *ir, const char 
     return res;
 }
 
-bool llvmgen_emit_fn_object(arena_t *arena, const ir_module_t *mod_ir,
-                            uint32_t fn_index,
-                            const uint8_t (*fn_hashes)[XO_BLAKE3_OUT_LEN],
-                            const uint8_t **out_obj, size_t *out_size,
-                            const char **err_out, xo_profile_t *prof) {
+static bool emit_fn_object_impl(arena_t *arena, const ir_module_t *mod_ir,
+                                uint32_t fn_index,
+                                const uint8_t (*fn_hashes)[XO_BLAKE3_OUT_LEN],
+                                bool hotswap_mode, const uint32_t *fn_slots,
+                                const uint8_t **out_obj, size_t *out_size,
+                                const char **err_out, xo_profile_t *prof) {
     if (arena == nullptr || mod_ir == nullptr || !mod_ir->ok || mod_ir->oom ||
         fn_hashes == nullptr || fn_index >= mod_ir->fns.len ||
+        (hotswap_mode && fn_slots == nullptr) ||
         out_obj == nullptr || out_size == nullptr) {
         if (err_out != nullptr) *err_out = "invalid arguments to llvmgen_emit_fn_object";
         return false;
@@ -1421,7 +1473,9 @@ bool llvmgen_emit_fn_object(arena_t *arena, const ir_module_t *mod_ir,
                                    : nullptr,
         .str_vals = nstrs > 0 ? arena_alloc_zeroed(arena, nstrs * sizeof *g.str_vals) : nullptr,
         .per_fn_mode = true,
+        .hotswap_mode = hotswap_mode,
         .fn_hashes = fn_hashes,
+        .fn_slots = fn_slots,
     };
     if (g.fn_vals == nullptr || g.fn_types == nullptr ||
         (nshapes > 0 && g.shape_types == nullptr) || (nstrs > 0 && g.str_vals == nullptr)) {
@@ -1473,6 +1527,25 @@ bool llvmgen_emit_fn_object(arena_t *arena, const ir_module_t *mod_ir,
     }
     llvmgen_dispose(&tmp);
     return ok;
+}
+
+bool llvmgen_emit_fn_object(arena_t *arena, const ir_module_t *mod_ir,
+                            uint32_t fn_index,
+                            const uint8_t (*fn_hashes)[XO_BLAKE3_OUT_LEN],
+                            const uint8_t **out_obj, size_t *out_size,
+                            const char **err_out, xo_profile_t *prof) {
+    return emit_fn_object_impl(arena, mod_ir, fn_index, fn_hashes, false, nullptr,
+                               out_obj, out_size, err_out, prof);
+}
+
+bool llvmgen_emit_fn_object_hotswap(arena_t *arena, const ir_module_t *mod_ir,
+                                    uint32_t fn_index,
+                                    const uint8_t (*fn_hashes)[XO_BLAKE3_OUT_LEN],
+                                    const uint32_t *fn_slots,
+                                    const uint8_t **out_obj, size_t *out_size,
+                                    const char **err_out, xo_profile_t *prof) {
+    return emit_fn_object_impl(arena, mod_ir, fn_index, fn_hashes, true, fn_slots,
+                               out_obj, out_size, err_out, prof);
 }
 
 bool llvmgen_emit_glue_object(arena_t *arena, const ir_module_t *mod_ir,

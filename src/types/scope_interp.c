@@ -148,7 +148,7 @@ void sc_resolve_interp_string(resolver_t *r, node_id_t id) {
         uint32_t *saved_mem = r->out->member_of;
         uint32_t *saved_scope = r->out->scope_of;
         interp_info_t **saved_interp = r->out->interp_of;
-        uint8_t *saved_flags = r->out->flags;
+        uint16_t *saved_flags = r->out->flags;
 
         interp_info_t **hinterp = arena_alloc_zeroed(r->arena, hn * sizeof *hinterp);
         if (hinterp == nullptr) {

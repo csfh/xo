@@ -1,0 +1,12 @@
+; std/time - Monotonic clock and interruptible sleep via runtime.
+/ runtime
+
+$ sleep_ms = (ms) {
+  runtime.sleep_ms(ms)
+}
+
+$ now_ms = () {
+  ^ runtime.now_ms()
+}
+
+\ sleep_ms, now_ms

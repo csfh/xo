@@ -178,6 +178,8 @@ typedef enum : uint8_t {
     IR_CAST,
     IR_CALL,
     IR_PRINT,
+    IR_SLEEP_MS,
+    IR_NOW_MS,
     IR_SCOPE_ENTER,
     IR_SCOPE_EXIT,
     IR_REGION_ENTER,

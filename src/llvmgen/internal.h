@@ -11,6 +11,8 @@
 
 #include <llvm-c/Core.h>
 #include <llvm-c/Error.h>
+#include <llvm-c/LLJIT.h>
+#include <llvm-c/Orc.h>
 #include <llvm-c/TargetMachine.h>
 
 #include "base/arena.h"
@@ -71,7 +73,9 @@ typedef struct gen_t {
 
     /* Per-function object emission mode (uses `xo.h.<hex>` symbols, omits `main.exit`). */
     bool per_fn_mode;
+    bool hotswap_mode;
     const uint8_t (*fn_hashes)[XO_BLAKE3_OUT_LEN];
+    const uint32_t *fn_slots;
 
     /* Failure state. */
     bool oom;
@@ -108,6 +112,8 @@ void lg_emit_rc_op_raw(LLVMContextRef ctx, LLVMModuleRef mod, LLVMBuilderRef bui
                        bool is_retain);
 bool lg_create_host_tm(arena_t *arena, LLVMTargetMachineRef *tm_out,
                        char **triple_out, const char **err_out);
+bool lg_create_jit_with_rt(arena_t *arena, LLVMOrcLLJITRef *jit_out,
+                           LLVMOrcJITDylibRef *jd_out, const char **err_out);
 bool lg_emit_module_to_bytes(arena_t *arena, llvmgen_result_t *res,
                              const char *pipeline,
                              const uint8_t **out_bytes, size_t *out_size,

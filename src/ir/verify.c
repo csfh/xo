@@ -604,6 +604,20 @@ static bool verify_fn(const ir_module_t *mod, const ir_fn_t *fn, diag_array_t *d
                 }
                 break;
             }
+            case IR_SLEEP_MS:
+                produces_val = false;
+                if (!check_val_use(mod, fn, b, def_bb, val_ty, in->unop.operand, TYPE_I64,
+                                   diags, "sleep_ms")) {
+                    ok = false;
+                }
+                break;
+            case IR_NOW_MS:
+                if (in->type != TYPE_I64) {
+                    ir_report(mod->arena, diags, "ir verify: fn %" PRIu32
+                              " now_ms must have type i64", fn->id);
+                    ok = false;
+                }
+                break;
             case IR_SCOPE_ENTER:
             case IR_SCOPE_EXIT:
             case IR_REGION_ENTER:

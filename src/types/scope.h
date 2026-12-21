@@ -285,7 +285,7 @@ typedef struct fn_info_t {
 typedef array_t(fn_info_t) fn_info_array_t;
 
 /* Bits in `resolve_t.flags`. */
-enum : uint8_t {
+enum : uint16_t {
     /*
      * bind_item: a `~` item that reassigns an existing binding.
      * ident: the target of an AST_ASSIGN that assigns its symbol.
@@ -330,6 +330,13 @@ enum : uint8_t {
      * exported symbol in `symbol_of[node]`.
      */
     RESOLVE_F_MOD_REF = 1u << 6,
+
+    /*
+     * Call node: direct calls to privileged `runtime.sleep_ms(ms)` and
+     * `runtime.now_ms()`.
+     */
+    RESOLVE_F_SLEEP_MS = 1u << 7,
+    RESOLVE_F_NOW_MS = 1u << 8,
 };
 
 /*
@@ -347,7 +354,7 @@ typedef struct interp_piece_t {
     shape_id_t *shape_of;
     uint32_t *member_of;
     uint32_t *scope_of;
-    uint8_t *flags;
+    uint16_t *flags;
 
     /* Source offset/line/col of the hole expression for diagnostic adjustment. */
     size_t offset;
@@ -413,7 +420,7 @@ typedef struct resolve_t {
     interp_info_t **interp_of;
 
     /* Per node. RESOLVE_F_* bits. */
-    uint8_t *flags;
+    uint16_t *flags;
 
     /* Number of lexical scopes created, the file scope included. */
     uint32_t nscopes;

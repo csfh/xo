@@ -165,7 +165,7 @@ type_id_t ck_constant_type(checker_t *k, symbol_id_t symbol) {
     uint32_t *saved_mem = c->names.member_of;
     uint32_t *saved_scope = c->names.scope_of;
     interp_info_t **saved_interp = c->names.interp_of;
-    uint8_t *saved_flags = c->names.flags;
+    uint16_t *saved_flags = c->names.flags;
     bool saved_in_hole = k->in_hole;
     if (saved_in_hole) {
         c->ast = k->main_ast;
@@ -705,6 +705,30 @@ static type_id_t check_call_at(checker_t *k, node_id_t id, const ast_node_t *nod
             }
         }
         return TYPE_UNIT;
+    }
+    if ((k->c->names.flags[id] & RESOLVE_F_SLEEP_MS) != 0) {
+        node_list_t args = ast_kids(k->c->ast, id);
+        for (uint32_t i = 0; i < args.len; i++) {
+            type_id_t aty = ck_check_expr(k, args.items[i]);
+            if (args.len != 1) {
+                continue;
+            }
+            if (aty == TYPE_UNKNOWN) {
+                ck_saw_unknown(k);
+            } else if (aty != TYPE_ERROR && aty != TYPE_I64) {
+                char buf[32];
+                REPORT(k, args.items[i], "'runtime.sleep_ms' expects i64, got %s",
+                       ck_tname(k, aty, buf));
+            }
+        }
+        return TYPE_UNIT;
+    }
+    if ((k->c->names.flags[id] & RESOLVE_F_NOW_MS) != 0) {
+        node_list_t args = ast_kids(k->c->ast, id);
+        for (uint32_t i = 0; i < args.len; i++) {
+            (void)ck_check_expr(k, args.items[i]);
+        }
+        return TYPE_I64;
     }
     const ast_node_t *callee_node = ast_get(k->c->ast, node->a);
     if (callee_node != nullptr &&
@@ -1601,7 +1625,7 @@ fn_instance_t *ck_specialize(checker_t *k, node_id_t at, node_id_t fn, const typ
         uint32_t *saved_mem = k->c->names.member_of;
         uint32_t *saved_scope = k->c->names.scope_of;
         interp_info_t **saved_interp = k->c->names.interp_of;
-        uint8_t *saved_flags = k->c->names.flags;
+        uint16_t *saved_flags = k->c->names.flags;
         bool saved_in_hole = k->in_hole;
         if (saved_in_hole) {
             k->c->ast = k->main_ast;

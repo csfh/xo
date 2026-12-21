@@ -1,0 +1,15 @@
+; hotswap.xo - Run with `xo run --watch examples/hotswap.xo` and edit step()
+; while the loop keeps running without losing its tick counter.
+/ std/io
+/ std/time
+
+$ step = (tick) {
+  ^ "v1 tick={tick}"
+}
+
+~ tick = 0
+* {
+  io.print(step(tick))
+  ~ tick = tick + 1
+  time.sleep_ms(250)
+}

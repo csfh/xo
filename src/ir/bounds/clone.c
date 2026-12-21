@@ -245,7 +245,10 @@ bool bounds_clone_loop_unchecked(arena_t *arena, ir_fn_t *fn,
             case IR_UNOP:
             case IR_CAST:
             case IR_PRINT:
+            case IR_SLEEP_MS:
                 in.unop.operand = RM(in.unop.operand);
+                break;
+            case IR_NOW_MS:
                 break;
             case IR_LIST_GET:
             case IR_LIST_PUSH:

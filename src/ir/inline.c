@@ -62,6 +62,8 @@ static bool analyze_leaf(arena_t *arena, const ir_fn_t *fn, leaf_info_t *out, bo
         case IR_LIST_NEW:
         case IR_STR_BUILD:
         case IR_PRINT:
+        case IR_SLEEP_MS:
+        case IR_NOW_MS:
         case IR_RETAIN:
         case IR_RELEASE:
         case IR_RELEASE_SLOT:
@@ -134,7 +136,10 @@ static bool emit_remapped(arena_t *arena, ir_fn_t *caller, ir_inst_t in,
     case IR_UNOP:
     case IR_CAST:
     case IR_PRINT:
+    case IR_SLEEP_MS:
         in.unop.operand = RM(in.unop.operand);
+        break;
+    case IR_NOW_MS:
         break;
     case IR_LIST_GET:
     case IR_LIST_PUSH:
@@ -516,7 +521,10 @@ static bool compact_values(arena_t *arena, ir_fn_t *fn, bool *oom) {
             case IR_UNOP:
             case IR_CAST:
             case IR_PRINT:
+            case IR_SLEEP_MS:
                 in->unop.operand = RM(in->unop.operand);
+                break;
+            case IR_NOW_MS:
                 break;
             case IR_LIST_GET:
             case IR_LIST_PUSH:

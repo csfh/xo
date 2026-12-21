@@ -1,0 +1,36 @@
+; live_counter.xo - Interactive hot-swap demo.
+;
+; Run in one terminal:
+;   ./build/xo run --watch examples/live_counter.xo
+;
+; Edit `delta`, `render`, or add a helper while it runs — `tick` and `total`
+; keep advancing without restarting.
+/ std/io
+/ std/time
+
+% Counter {
+  ~ tick = 0
+  ~ total = 0
+}
+
+; Try changing `^ 1` to `^ 10` or `^ tick` while running.
+$ delta = (tick) {
+  ^ 1
+}
+
+; Try changing the format string or adding a threshold check.
+$ render = (c, step) {
+  ? step > 5 {
+    ^ "[BIG] tick={c.tick}  +{step}  total={c.total}"
+  }
+  ^ "      tick={c.tick}  +{step}  total={c.total}"
+}
+
+~ state = Counter{}
+* {
+  $ step = delta(state.tick)
+  ~ state.tick = state.tick + 1
+  ~ state.total = state.total + step
+  io.print(render(state, step))
+  time.sleep_ms(300)
+}

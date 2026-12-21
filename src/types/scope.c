@@ -919,6 +919,18 @@ void sc_resolve_expr(resolver_t *r, node_id_t id) {
                                 REPORT(r, id, "'runtime.print_value' takes 1 argument, but %" PRIu32 " %s given",
                                        args.len, args.len == 1 ? "was" : "were");
                             }
+                        } else if (str_eq_cstr(mname, "sleep_ms")) {
+                            r->out->flags[id] |= RESOLVE_F_SLEEP_MS;
+                            if (args.len != 1) {
+                                REPORT(r, id, "'runtime.sleep_ms' takes 1 argument, but %" PRIu32 " %s given",
+                                       args.len, args.len == 1 ? "was" : "were");
+                            }
+                        } else if (str_eq_cstr(mname, "now_ms")) {
+                            r->out->flags[id] |= RESOLVE_F_NOW_MS;
+                            if (args.len != 0) {
+                                REPORT(r, id, "'runtime.now_ms' takes 0 arguments, but %" PRIu32 " %s given",
+                                       args.len, args.len == 1 ? "was" : "were");
+                            }
                         } else {
                             REPORT(r, callee->b, "module 'runtime' has no function '%.*s'",
                                    STR_ARG(mname));

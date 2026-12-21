@@ -169,6 +169,7 @@ test: $(TEST_BINS) $(BUILD)/debug/xo $(RT_OBJ)
 	@./tests/run_suites.sh $(TEST_BINS) \
 		'./tests/test_cli.sh $(BUILD)/debug/xo' \
 		'./tests/test_cache.sh $(BUILD)/debug/xo' \
+		'./tests/test_watch.sh $(BUILD)/debug/xo' \
 		'./tests/test_lex.sh $(BUILD)/debug/xo' \
 		'./tests/test_parse.sh $(BUILD)/debug/xo' \
 		'./tests/test_check.sh $(BUILD)/debug/xo' \

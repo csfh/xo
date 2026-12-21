@@ -330,6 +330,12 @@ bool ir_print(const ir_module_t *mod, FILE *out) {
                     fprintf(out, "print %s %%%" PRIu32,
                             type_name(mod->types, in->aux_type, a, sizeof a), in->unop.operand);
                     break;
+                case IR_SLEEP_MS:
+                    fprintf(out, "sleep_ms %%%" PRIu32, in->unop.operand);
+                    break;
+                case IR_NOW_MS:
+                    fprintf(out, "%%%" PRIu32 " = now_ms", in->result);
+                    break;
                 case IR_SCOPE_ENTER:
                     fprintf(out, "scope.enter %" PRIu32, in->scope_id);
                     break;

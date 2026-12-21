@@ -238,4 +238,37 @@ extern uint8_t xo_rt_stats_enabled;
 void xo_rt_stats_reset(bool enable);
 xo_rt_stats_t xo_rt_stats_get(void);
 
+/*
+ * Thread-safe, address-stable indirect function-pointer dispatch table for
+ * Erlang-style hot code swapping (`xo run --watch` and `xo_hotswap_t`).
+ *
+ * Slots are allocated in fixed-size heap chunks (`XO_FN_SLOT_CHUNK` entries
+ * per chunk) that never move or realloc, so `&slot` pointers returned by
+ * `xo_fn_slot_addr()` remain valid for the lifetime of the table (until
+ * `xo_fn_table_reset()`).
+ *
+ * Zero overhead on normal `xo run` / `xo bench` / `xo build`, which call
+ * `xo.h.<hex>` directly and never reference the dispatch table.
+ */
+static constexpr uint32_t XO_FN_SLOT_CHUNK = 1024;
+static constexpr uint32_t XO_FN_SLOT_NONE = UINT32_MAX;
+
+uint32_t xo_fn_slot_alloc(void *initial_fn);
+_Atomic(void *) *xo_fn_slot_addr(uint32_t slot_id);
+void xo_fn_slot_store(uint32_t slot_id, void *fn);
+void *xo_fn_slot_load(uint32_t slot_id);
+void xo_fn_table_reset(void);
+
+/*
+ * Shutdown coordination and monotonic time helpers backing `std/time`.
+ * `xo_sleep_ms()` sleeps up to `ms` milliseconds, returning early when a
+ * shutdown signal requests stop (`xo_rt_request_stop()`).
+ */
+void xo_rt_request_stop(void);
+void xo_rt_clear_stop(void);
+int xo_rt_stop_requested(void);
+void xo_rt_set_stop_hook(void (*hook)(void));
+void xo_sleep_ms(int64_t ms);
+int64_t xo_now_ms(void);
+
 #endif

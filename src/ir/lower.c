@@ -357,7 +357,7 @@ shape_id_t lw_cur_shape_of(const lower_t *l, node_id_t id) {
     return l->check->names.shape_of[id];
 }
 
-uint8_t lw_cur_flags_of(const lower_t *l, node_id_t id) {
+uint16_t lw_cur_flags_of(const lower_t *l, node_id_t id) {
     if (l->hole_ast != nullptr) {
         return id < l->hole_count ? l->hole_flags[id] : 0;
     }
@@ -684,6 +684,35 @@ ir_val_t lw_lower_expr(lower_t *l, node_id_t id) {
             };
             (void)lw_emit_inst(l, in, false);
             return IR_VAL_NONE;
+        }
+        if ((lw_cur_flags_of(l, id) & RESOLVE_F_SLEEP_MS) != 0) {
+            node_list_t arg_nodes = ast_kids(ast, id);
+            if (arg_nodes.len != 1) {
+                lw_fail(l, "invalid arity for runtime.sleep_ms");
+                return IR_VAL_NONE;
+            }
+            ir_val_t arg = lw_lower_expr(l, arg_nodes.items[0]);
+            if (l->oom || l->error != nullptr) {
+                return IR_VAL_NONE;
+            }
+            ir_inst_t in = {
+                .op = IR_SLEEP_MS,
+                .tok_op = TOK_EOF,
+                .type = TYPE_UNIT,
+                .aux_type = TYPE_I64,
+                .unop = {.operand = arg},
+            };
+            (void)lw_emit_inst(l, in, false);
+            return IR_VAL_NONE;
+        }
+        if ((lw_cur_flags_of(l, id) & RESOLVE_F_NOW_MS) != 0) {
+            ir_inst_t in = {
+                .op = IR_NOW_MS,
+                .tok_op = TOK_EOF,
+                .type = TYPE_I64,
+                .aux_type = TYPE_NONE,
+            };
+            return lw_emit_inst(l, in, true);
         }
         instance_id_t target = lw_cur_call_target(l, id);
         if (target == INSTANCE_NONE || target >= l->check->instances.len) {

@@ -64,4 +64,18 @@ typedef struct ir_hash_salt_t {
                                      const ir_hash_salt_t *salt,
                                      uint8_t (*out)[XO_BLAKE3_OUT_LEN]);
 
+/*
+ * Computes hot-swap per-function BLAKE3 digests for indirect-dispatch `.o`
+ * files stored under `v8/hs/<hh>/<64-hex>.o`.
+ *
+ * Unlike `ir_hash_functions()`, each `IR_CALL` encodes only the callee's
+ * stable dispatch slot id (`fn_slots[callee]`), NOT the callee's body hash,
+ * and mixes `dispatch_mode = 1` into the salt. Editing a callee without
+ * changing its signature leaves all callers' hot-swap hashes unchanged.
+ */
+[[nodiscard]] bool ir_hash_functions_hotswap(arena_t *arena, const ir_module_t *mod,
+                                             const ir_hash_salt_t *salt,
+                                             const uint32_t *fn_slots,
+                                             uint8_t (*out)[XO_BLAKE3_OUT_LEN]);
+
 #endif

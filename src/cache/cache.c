@@ -64,11 +64,11 @@ static bool mkdir_p(const char *path) {
     return mkdir(tmp, 0755) == 0 || errno == EEXIST;
 }
 
-static const char *fn_dir_root(arena_t *arena, const char *root) {
-    size_t n = strlen(root) + 32;
+static const char *ns_dir_root(arena_t *arena, const char *root, const char *ns) {
+    size_t n = strlen(root) + strlen(ns) + 32;
     char *buf = arena_alloc(arena, n);
     if (buf == nullptr) return nullptr;
-    snprintf(buf, n, "%s/v%" PRIu32 "/fn", root, XO_IR_CACHE_SCHEMA);
+    snprintf(buf, n, "%s/v%" PRIu32 "/%s", root, XO_IR_CACHE_SCHEMA, ns);
     return buf;
 }
 
@@ -80,10 +80,10 @@ static const char *schema_dir_root(arena_t *arena, const char *root) {
     return buf;
 }
 
-static const char *fn_entry_paths(arena_t *arena, const char *root,
+static const char *ns_entry_paths(arena_t *arena, const char *root, const char *ns,
                                   const uint8_t key[XO_BLAKE3_OUT_LEN],
                                   const char **subdir_out) {
-    const char *base = fn_dir_root(arena, root);
+    const char *base = ns_dir_root(arena, root, ns);
     if (base == nullptr) return nullptr;
     char hex[65];
     xo_blake3_hex(key, hex);
@@ -101,14 +101,15 @@ static const char *fn_entry_paths(arena_t *arena, const char *root,
     return path;
 }
 
-bool xo_cache_get_fn(arena_t *arena, const uint8_t key[XO_BLAKE3_OUT_LEN],
-                     const char **path_out, const uint8_t **bytes_out,
-                     size_t *size_out) {
+static bool cache_get_ns(arena_t *arena, const char *ns,
+                         const uint8_t key[XO_BLAKE3_OUT_LEN],
+                         const char **path_out, const uint8_t **bytes_out,
+                         size_t *size_out) {
     const char *root = xo_cache_dir(arena);
     if (root == nullptr) {
         return false;
     }
-    const char *path = fn_entry_paths(arena, root, key, nullptr);
+    const char *path = ns_entry_paths(arena, root, ns, key, nullptr);
     if (path == nullptr) {
         return false;
     }
@@ -142,8 +143,9 @@ bool xo_cache_get_fn(arena_t *arena, const uint8_t key[XO_BLAKE3_OUT_LEN],
     return true;
 }
 
-bool xo_cache_put_fn(arena_t *arena, const uint8_t key[XO_BLAKE3_OUT_LEN],
-                     const uint8_t *obj_bytes, size_t obj_size) {
+static bool cache_put_ns(arena_t *arena, const char *ns,
+                         const uint8_t key[XO_BLAKE3_OUT_LEN],
+                         const uint8_t *obj_bytes, size_t obj_size) {
     if (obj_bytes == nullptr || obj_size == 0 || obj_size > MAX_OBJ_BYTES) {
         return false;
     }
@@ -152,7 +154,7 @@ bool xo_cache_put_fn(arena_t *arena, const uint8_t key[XO_BLAKE3_OUT_LEN],
         return false;
     }
     const char *subdir = nullptr;
-    const char *path = fn_entry_paths(arena, root, key, &subdir);
+    const char *path = ns_entry_paths(arena, root, ns, key, &subdir);
     if (path == nullptr || subdir == nullptr || !mkdir_p(subdir)) {
         return false;
     }
@@ -175,6 +177,28 @@ bool xo_cache_put_fn(arena_t *arena, const uint8_t key[XO_BLAKE3_OUT_LEN],
         return false;
     }
     return true;
+}
+
+bool xo_cache_get_fn(arena_t *arena, const uint8_t key[XO_BLAKE3_OUT_LEN],
+                     const char **path_out, const uint8_t **bytes_out,
+                     size_t *size_out) {
+    return cache_get_ns(arena, "fn", key, path_out, bytes_out, size_out);
+}
+
+bool xo_cache_put_fn(arena_t *arena, const uint8_t key[XO_BLAKE3_OUT_LEN],
+                     const uint8_t *obj_bytes, size_t obj_size) {
+    return cache_put_ns(arena, "fn", key, obj_bytes, obj_size);
+}
+
+bool xo_cache_get_hs(arena_t *arena, const uint8_t key[XO_BLAKE3_OUT_LEN],
+                     const char **path_out, const uint8_t **bytes_out,
+                     size_t *size_out) {
+    return cache_get_ns(arena, "hs", key, path_out, bytes_out, size_out);
+}
+
+bool xo_cache_put_hs(arena_t *arena, const uint8_t key[XO_BLAKE3_OUT_LEN],
+                     const uint8_t *obj_bytes, size_t obj_size) {
+    return cache_put_ns(arena, "hs", key, obj_bytes, obj_size);
 }
 
 static bool has_ext(const char *name, const char *ext) {
@@ -267,9 +291,13 @@ xo_cache_stats_t xo_cache_stats(arena_t *arena) {
         return st;
     }
     st.available = true;
-    const char *fn_dir = fn_dir_root(arena, st.dir);
+    const char *fn_dir = ns_dir_root(arena, st.dir, "fn");
     if (fn_dir != nullptr) {
         stat_bucket_dir(arena, fn_dir, ".o", &st.entries, &st.bytes);
+    }
+    const char *hs_dir = ns_dir_root(arena, st.dir, "hs");
+    if (hs_dir != nullptr) {
+        stat_bucket_dir(arena, hs_dir, ".o", &st.entries, &st.bytes);
     }
     size_t v1_n = strlen(st.dir) + 4;
     char *v1 = arena_alloc(arena, v1_n);
@@ -286,9 +314,13 @@ uint64_t xo_cache_clear(arena_t *arena) {
         return 0;
     }
     uint64_t removed = 0;
-    const char *fn_dir = fn_dir_root(arena, dir);
+    const char *fn_dir = ns_dir_root(arena, dir, "fn");
     if (fn_dir != nullptr) {
         removed += clear_bucket_dir(arena, fn_dir, ".o");
+    }
+    const char *hs_dir = ns_dir_root(arena, dir, "hs");
+    if (hs_dir != nullptr) {
+        removed += clear_bucket_dir(arena, hs_dir, ".o");
     }
     const char *v_dir = schema_dir_root(arena, dir);
     if (v_dir != nullptr) {
