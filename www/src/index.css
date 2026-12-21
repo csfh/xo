@@ -1,0 +1,135 @@
+@import "tailwindcss";
+
+@theme {
+  --font-sans: Inter, system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+  --font-display:
+    "Space Grotesk", Inter, system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+  --font-mono:
+    "Geist Mono", ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, "Liberation Mono",
+    "Courier New", monospace;
+}
+
+@utility scrollbar-nice {
+  scrollbar-width: thin;
+  scrollbar-color: --alpha(var(--color-slate-500) / 45%) white;
+
+  &::-webkit-scrollbar {
+    width: 14px;
+    height: 14px;
+  }
+
+  &::-webkit-scrollbar-track {
+    background: white;
+  }
+
+  &::-webkit-scrollbar-button {
+    -webkit-appearance: none;
+    appearance: none;
+    display: none;
+    width: 0;
+    height: 0;
+    background: transparent;
+  }
+
+  &::-webkit-scrollbar-thumb {
+    background-color: --alpha(var(--color-slate-500) / 35%);
+    border: 2px solid white;
+    border-inline-width: 4px;
+    border-radius: 9999px;
+    background-clip: content-box;
+  }
+
+  &::-webkit-scrollbar-thumb:hover {
+    background-color: --alpha(var(--color-slate-500) / 60%);
+  }
+
+  &::-webkit-scrollbar-corner {
+    background: white;
+  }
+}
+
+html {
+  scrollbar-width: thin;
+  scrollbar-color: --alpha(var(--color-slate-500) / 45%) white;
+  scrollbar-gutter: stable both-edges;
+}
+
+body {
+  background: white;
+  text-rendering: optimizeLegibility;
+}
+
+.docs-on-this-page-links {
+  view-transition-name: docs-on-this-page-links;
+  contain: layout;
+}
+
+.docs-primary-nav-train {
+  view-transition-name: docs-primary-nav-train;
+  contain: layout;
+}
+
+.docs-on-this-page-train {
+  view-transition-name: docs-on-this-page-train;
+  contain: layout;
+}
+
+.docs-logo-gradient-rail {
+  background-image: linear-gradient(180deg, #a855f7 0%, #6366f1 38%, #0ea5e9 68%, #06b6d4 100%);
+}
+
+.install-snippet-pre,
+.xo-code,
+.xo-code-body {
+  font-family: var(--font-mono);
+  font-variant-ligatures: none;
+  font-feature-settings:
+    "liga" 0,
+    "clig" 0,
+    "dlig" 0,
+    "calt" 0;
+  letter-spacing: normal;
+  word-spacing: normal;
+}
+
+/* xo token colors matching csfh/echo */
+.xo-code .tok-comment {
+  color: #64748b;
+  font-style: italic;
+}
+.xo-code .tok-keyword {
+  color: #7c3aed;
+  font-weight: 600;
+}
+.xo-code .tok-variable {
+  color: #0f172a;
+}
+.xo-code .tok-property {
+  color: #0369a1;
+}
+.xo-code .tok-type {
+  color: #c2410c;
+  font-weight: 600;
+}
+.xo-code .tok-function {
+  color: #1d4ed8;
+}
+.xo-code .tok-namespace {
+  color: #0f766e;
+}
+.xo-code .tok-number {
+  color: #b45309;
+}
+.xo-code .tok-string {
+  color: #15803d;
+}
+.xo-code .tok-constant-builtin {
+  color: #a21caf;
+  font-weight: 600;
+}
+.xo-code .tok-operator {
+  color: #475569;
+}
+.xo-code .tok-punctuation {
+  color: #94a3b8;
+}
