@@ -20,6 +20,7 @@
 #include <pthread.h>
 #include <setjmp.h>
 #include <signal.h>
+#include <stdatomic.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -1126,6 +1127,8 @@ static bool run_jit_with_fallback(arena_t *arena, const ir_module_t *ir,
 /* ---- `xo run --watch` live-reload watcher thread (Linux inotify + stat debounce) ---- */
 
 static sigjmp_buf watch_stop_jmp;
+static _Atomic(int) watch_stop_sig = 0;
+static _Atomic(int) watch_main_done = 0;
 
 static void watch_stop_unwind(void) {
     xo_rt_set_stop_hook(nullptr);
@@ -1133,7 +1136,13 @@ static void watch_stop_unwind(void) {
 }
 
 static void watch_sig_handler(int sig) {
-    (void)sig;
+    /* On a second signal, restore default disposition and re-raise immediately. */
+    if (atomic_load_explicit(&watch_stop_sig, memory_order_acquire) != 0) {
+        (void)signal(sig, SIG_DFL);
+        (void)raise(sig);
+        return;
+    }
+    atomic_store_explicit(&watch_stop_sig, sig, memory_order_release);
     xo_rt_request_stop();
 }
 
@@ -1369,6 +1378,25 @@ static void *watch_thread_main(void *arg) {
     }
     free(wds);
     free_watched_files(files, nfiles);
+
+    /*
+     * If shutdown came from SIGINT/SIGTERM and <main> never hits `xo_sleep_ms()`
+     * (e.g. a tight compute loop), give the clean unwind path a 200 ms grace
+     * window before terminating so signals are never ignored until SIGKILL.
+     */
+    int sig = atomic_load_explicit(&watch_stop_sig, memory_order_acquire);
+    if (sig != 0) {
+        for (int i = 0; i < 20; i++) {
+            if (atomic_load_explicit(&watch_main_done, memory_order_acquire) != 0) {
+                return nullptr;
+            }
+            struct timespec ts = {.tv_sec = 0, .tv_nsec = 10000000L};
+            (void)nanosleep(&ts, nullptr);
+        }
+        if (atomic_load_explicit(&watch_main_done, memory_order_acquire) == 0) {
+            _exit(128 + sig);
+        }
+    }
     return nullptr;
 }
 
@@ -1376,6 +1404,8 @@ static int cmd_run_watch(const char *src_path, bool use_cache) {
     /* Flush every printed line promptly even when stdout is piped or redirected. */
     (void)setvbuf(stdout, nullptr, _IOLBF, 0);
     xo_rt_clear_stop();
+    atomic_store_explicit(&watch_stop_sig, 0, memory_order_release);
+    atomic_store_explicit(&watch_main_done, 0, memory_order_release);
     struct sigaction sa = {0};
     sa.sa_handler = watch_sig_handler;
     sigemptyset(&sa.sa_mask);
@@ -1416,6 +1446,7 @@ static int cmd_run_watch(const char *src_path, bool use_cache) {
         fflush(stdout);
         exit_code = 0;
     }
+    atomic_store_explicit(&watch_main_done, 1, memory_order_release);
     xo_rt_request_stop();
     if (have_thread) {
         (void)pthread_join(watcher, nullptr);

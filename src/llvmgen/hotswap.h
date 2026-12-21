@@ -46,12 +46,10 @@ typedef struct xo_hotswap_stats_t {
 } xo_hotswap_stats_t;
 
 /*
- * Creates a hot-swap session and compiles generation 0 from `entry_path` /
- * `entry_src`. When `entry_src.ptr == NULL`, reads `entry_path` from disk.
- * Returns NULL on failure (writing a malloc'd message to `*err_out` if set,
- * or static string; caller does not need to free `*err_out` when using
- * `xo_hotswap_reload`, and should free `*err_out` only if specified — here
- * we write into `char err_buf[512]` via helper or return `xo_hotswap_create`).
+ * Creates a hot-swap session and compiles generation 0 from `entry_path`.
+ * When `entry_src.ptr == NULL`, reads `entry_path` from disk.
+ * Returns NULL on failure and writes a diagnostic into `err_buf` (up to
+ * `err_cap` bytes, when non-NULL and `err_cap > 0`).
  */
 xo_hotswap_t *xo_hotswap_create(const char *entry_path, str_t entry_src,
                                 bool use_cache, xo_hotswap_stats_t *stats_out,

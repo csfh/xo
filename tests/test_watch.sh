@@ -141,6 +141,33 @@ else
     fail "watch_hs_cache_stats_and_clear: hs_count=$hs_count rem=$rem"
 fi
 
+# Tight loop without time.sleep_ms() must still exit promptly on SIGTERM (not hang).
+busy="$tmp_dir/busy.xo"
+cat <<'EOF' >"$busy"
+~ x = 0
+* {
+  ~ x = x + 1
+}
+EOF
+XO_CACHE_DIR="$tmp_cache" "$BIN" run --watch "$busy" >"$tmp_out" 2>"$tmp_err" &
+bpid=$!
+waited=0
+while [ "$waited" -lt 100 ]; do
+    if grep -q '\[watch\] gen 0:' "$tmp_err" 2>/dev/null; then
+        break
+    fi
+    sleep 0.05
+    waited=$((waited + 1))
+done
+kill -TERM "$bpid" 2>/dev/null
+wait "$bpid"
+brc=$?
+if [ "$brc" -eq 143 ]; then
+    pass watch_busy_loop_sigterm_exits
+else
+    fail "watch_busy_loop_sigterm_exits: rc=$brc err=$(cat "$tmp_err")"
+fi
+
 if [ "$failures" -ne 0 ]; then
     printf '%d watch test(s) failed\n' "$failures" >&2
     exit 1

@@ -803,7 +803,56 @@ static bool load_generation(xo_hotswap_t *hs, str_t entry_src, bool is_initial,
         }
     }
 
+    /* Pre-grow persistent metadata arrays BEFORE committing any slot flips so
+     * OOM cannot silently drop a new entry or desync live slots from metadata. */
+    size_t n_new_entries = 0;
+    size_t n_new_loaded = 0;
+    if (ok) {
+        for (size_t f = 0; f < nfns; f++) {
+            if (!need_compile[f]) continue;
+            if (is_new_fn[f]) n_new_entries++;
+            if (!hash_is_loaded(hs, hashes[f])) n_new_loaded++;
+        }
+        if (hs->entries_len + n_new_entries > hs->entries_cap) {
+            size_t next = hs->entries_cap == 0 ? 16 : hs->entries_cap;
+            while (next < hs->entries_len + n_new_entries) next *= 2;
+            hs_slot_entry_t *grown = realloc(hs->entries, next * sizeof *grown);
+            if (grown == nullptr) {
+                set_err_buf(err_buf, err_cap, "out of memory growing hot-swap slot table");
+                ok = false;
+            } else {
+                hs->entries = grown;
+                hs->entries_cap = next;
+            }
+        }
+        if (ok && hs->loaded_len + n_new_loaded > hs->loaded_cap) {
+            size_t next = hs->loaded_cap == 0 ? 16 : hs->loaded_cap;
+            while (next < hs->loaded_len + n_new_loaded) next *= 2;
+            hs_loaded_hash_t *grown = realloc(hs->loaded, next * sizeof *grown);
+            if (grown == nullptr) {
+                set_err_buf(err_buf, err_cap, "out of memory growing loaded hash table");
+                ok = false;
+            } else {
+                hs->loaded = grown;
+                hs->loaded_cap = next;
+            }
+        }
+        if (ok && gen_rt != nullptr && hs->gen_rts_len == hs->gen_rts_cap) {
+            size_t next = hs->gen_rts_cap == 0 ? 16 : hs->gen_rts_cap * 2;
+            LLVMOrcResourceTrackerRef *grown = realloc(hs->gen_rts, next * sizeof *grown);
+            if (grown == nullptr) {
+                set_err_buf(err_buf, err_cap, "out of memory growing generation tracker list");
+                ok = false;
+            } else {
+                hs->gen_rts = grown;
+                hs->gen_rts_cap = next;
+            }
+        }
+    }
+
     if (!ok) {
+        /* Note: any `xo.slot.N` allocated for a brand-new function in this
+         * aborted reload remains unreferenced until `xo_fn_table_reset()`. */
         if (gen_rt != nullptr) {
             LLVMErrorRef rerr = LLVMOrcResourceTrackerRemove(gen_rt);
             if (rerr != nullptr) LLVMConsumeError(rerr);
