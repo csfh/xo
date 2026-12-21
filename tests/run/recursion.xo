@@ -1,4 +1,5 @@
 ; Direct recursion and mutual recursion (even/odd).
+/ std/io
 $ even = (n) {
   ? n == 0 {
     ^ |
@@ -20,8 +21,8 @@ $ fact = (n) {
 }
 
 ? even(10) && odd(9) && !even(7) && fact(6) == 720 {
-  print(1)
+  io.print(1)
 }
 : {
-  print(0)
+  io.print(0)
 }

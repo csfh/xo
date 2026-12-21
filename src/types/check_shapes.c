@@ -117,6 +117,25 @@ type_id_t ck_check_named_struct(checker_t *k, node_id_t id, const ast_node_t *no
 
 /* Types a field read (`AST_FIELD`) or receiver read (`AST_RECEIVER`) outside a call callee. */
 type_id_t ck_check_field_or_receiver(checker_t *k, node_id_t id, const ast_node_t *node) {
+    if (node->kind == AST_FIELD && (k->c->names.flags[id] & RESOLVE_F_MOD_REF) != 0) {
+        symbol_id_t sym_id = k->c->names.symbol_of[id];
+        if (sym_id == SYMBOL_NONE) {
+            return TYPE_ERROR;
+        }
+        const symbol_t *sym = &k->c->names.symbols.items[sym_id];
+        if (sym->fn_value != NODE_NONE) {
+            type_id_t fty = type_fn(&k->c->types, sym->fn_value);
+            return fty == TYPE_NONE ? TYPE_ERROR : fty;
+        }
+        if (sym->kind == BIND_HASH) {
+            return ck_constant_type(k, sym_id);
+        }
+        if (sym->fn == k->inst->key.fn.node) {
+            type_id_t st = k->inst->slot_types[sym->slot.index];
+            return st == TYPE_NONE ? TYPE_ERROR : st;
+        }
+        return TYPE_ERROR;
+    }
     type_id_t base_ty = TYPE_ERROR;
     node_id_t name_node = NODE_NONE;
     if (node->kind == AST_RECEIVER) {

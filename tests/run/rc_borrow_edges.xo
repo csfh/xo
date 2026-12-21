@@ -5,6 +5,7 @@
 ; - same RC list passed twice to a borrowed helper
 ; - helper pushing an RC string into a borrowed list
 ; - aliased nested container `nasty(grid, grid[0])`
+/ std/io
 % box {
   ~ s
   ~ xs
@@ -49,19 +50,19 @@ $ nasty = (outer, inner) {
 
 ~ xs = mk_l(1)
 bump_all(xs, 0)
-print(xs)
-print(reassign_param(xs))
-print(xs)
-print(pair_sum(xs, xs))
+io.print(xs)
+io.print(reassign_param(xs))
+io.print(xs)
+io.print(pair_sum(xs, xs))
 
 $ w = wrap_param(mk_s(3), xs)
-print(w)
+io.print(w)
 
 ~ ss = [mk_s(1)]
 push_str(ss, 2)
 push_str(ss, 3)
-print(ss)
+io.print(ss)
 
 ~ grid = [mk_l(5)]
-print(nasty(grid, grid[0]))
-print(grid)
+io.print(nasty(grid, grid[0]))
+io.print(grid)

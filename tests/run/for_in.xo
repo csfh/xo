@@ -1,23 +1,24 @@
 ; For-in loops over ranges and lists: ascending, single-element, descending,
 ; visible append during list loop, break, continue, return, nested loops,
 ; integer max bounds (ui8 253..255 and ui64 max), and loop-local allocations.
+/ std/io
 ~ s = 0
 * i: 1..5 {
   ~ s = s + i
 }
-print(s)
+io.print(s)
 
 ~ single = 0
 * i: 3..3 {
   ~ single = single + i
 }
-print(single)
+io.print(single)
 
 ~ desc = 0
 * i: 5..1 {
   ~ desc = desc + i
 }
-print(desc)
+io.print(desc)
 
 ; Visible append while iterating a list.
 ~ grow = [1, 2]
@@ -28,8 +29,8 @@ print(desc)
     ~ grow[] = v + 2
   }
 }
-print(gsum)
-print(grow)
+io.print(gsum)
+io.print(grow)
 
 ; Break and continue inside for-in.
 ~ bc = 0
@@ -42,7 +43,7 @@ print(grow)
   }
   ~ bc = bc + i
 }
-print(bc)
+io.print(bc)
 
 ; Early return inside for-in with loop-local region allocation.
 $ find_first_gt = (xs, target) {
@@ -54,8 +55,8 @@ $ find_first_gt = (xs, target) {
   }
   ^ -1
 }
-print(find_first_gt([1, 4, 9, 12], 5))
-print(find_first_gt([1, 2], 5))
+io.print(find_first_gt([1, 4, 9, 12], 5))
+io.print(find_first_gt([1, 2], 5))
 
 ; Nested for-in.
 ~ prod = 0
@@ -64,7 +65,7 @@ print(find_first_gt([1, 2], 5))
     ~ prod = prod + a * b
   }
 }
-print(prod)
+io.print(prod)
 
 ; Overflow-safe range at ui8 max and ui64 max.
 $ u8_start = <ui8> (253)
@@ -73,7 +74,7 @@ $ u8_end = <ui8> (255)
 * x: u8_start..u8_end {
   ~ u8_cnt = u8_cnt + 1
 }
-print(u8_cnt)
+io.print(u8_cnt)
 
 $ u64_start = <ui64> 18446744073709551614
 $ u64_end = <ui64> 18446744073709551615
@@ -81,15 +82,15 @@ $ u64_end = <ui64> 18446744073709551615
 * x: u64_start..u64_end {
   ~ u64_cnt = u64_cnt + 1
 }
-print(u64_cnt)
+io.print(u64_cnt)
 
 ; Loop-local interpolated strings freed every iteration.
 ~ len_acc = 0
 * i: 0..50 {
   $ msg = "iter={i}"
   ? i == 50 {
-    print(msg)
+    io.print(msg)
   }
   ~ len_acc = len_acc + 1
 }
-print(len_acc)
+io.print(len_acc)

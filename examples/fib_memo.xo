@@ -1,5 +1,6 @@
 ; Top-down memoized Fibonacci using a list passed by reference.
 ; Functions in xo are closed, so the memo table is passed explicitly.
+/ std/io
 $ fib_memo_rec = (n, memo) {
   ? n < 2 {
     ^ n
@@ -25,4 +26,4 @@ $ fib_memo = (n) {
   ^ fib_memo_rec(n, memo)
 }
 
-print(fib_memo(50))
+io.print(fib_memo(50))

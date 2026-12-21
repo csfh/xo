@@ -1,4 +1,5 @@
 ; Interpolated strings: region-local inside a block vs RC returned from a function.
+/ std/io
 $ greet = (n) {
   ^ "hi {n}"
 }
@@ -6,9 +7,9 @@ $ greet = (n) {
 ~ acc = 0
 * i: 0..2 {
   $ msg = "step={i}"
-  print(msg)
+  io.print(msg)
   ~ acc = acc + i
 }
 $ out = greet(42)
-print(out)
+io.print(out)
 ^ acc

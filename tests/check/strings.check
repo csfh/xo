@@ -2,28 +2,40 @@ shape person
   $ field name: str (default)
   ~ field age: i64 (default)
 instance 0 <main>() -> unit
-  #2 bind_item: str # sym 1 GREETING slot 0:1
-  #4 string: str
-  #17 bind_item: fn#19 $ sym 0 greet slot 0:0
-  #19 function: fn#19
-  #34 bind_item: person $ sym 3 p slot 0:2
-  #39 named_struct: person
-  #41 bind_item: str $ sym 4 msg slot 0:3
-  #43 ident: fn#19 sym 0 greet
-  #44 call: str -> instance 1
-  #45 ident: str sym 1 GREETING
-  #47 bind_item: bool $ sym 5 same slot 0:4
-  #49 ident: person sym 3 p
-  #50 field: str
-  #52 string: str
-  #53 binary: bool
-  #56 call: unit
-  #57 ident: str sym 4 msg
-  #60 call: unit
-  #61 ident: person sym 3 p
+  #7 bind_item: str # sym 5 GREETING slot 2:2
+  #9 string: str
+  #22 bind_item: fn#24 $ sym 4 greet slot 2:1
+  #24 function: fn#24
+  #39 bind_item: person $ sym 7 p slot 2:3
+  #44 named_struct: person
+  #46 bind_item: str $ sym 8 msg slot 2:4
+  #48 ident: fn#24 sym 4 greet
+  #49 call: str -> instance 1
+  #50 ident: str sym 5 GREETING
+  #52 bind_item: bool $ sym 9 same slot 2:5
+  #54 ident: person sym 7 p
+  #55 field: str
+  #57 string: str
+  #58 binary: bool
+  #61 field: fn#78
+  #63 call: unit -> instance 2
+  #64 ident: str sym 8 msg
+  #67 field: fn#78
+  #69 call: unit -> instance 3
+  #70 ident: person sym 7 p
+  #76 bind_item: fn#78 $ sym 1 print slot 0:0
+  #78 function: fn#78
 instance 1 greet(str) -> str
-  #20 ident: str param sym 2 s slot 1:0
-  #23 ident: str sym 2 s
-  #25 ident: str sym 1 GREETING
-  #28 string: str
-  #32 ident: str sym 2 s
+  #25 ident: str param sym 6 s slot 3:0
+  #28 ident: str sym 6 s
+  #30 ident: str sym 5 GREETING
+  #33 string: str
+  #37 ident: str sym 6 s
+instance 2 print(str) -> unit
+  #79 ident: str param sym 2 x slot 1:0
+  #85 call: unit
+  #86 ident: str sym 2 x
+instance 3 print(person) -> unit
+  #79 ident: person param sym 2 x slot 1:0
+  #85 call: unit
+  #86 ident: person sym 2 x

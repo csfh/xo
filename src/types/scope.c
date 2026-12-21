@@ -67,7 +67,9 @@
 #include <string.h>
 
 #include "base/map.h"
+#include "modules/loader.h"
 #include "syntax/parser.h"
+#include "types/scope_internal.h"
 #include "types/types.h"
 
 /* Recursion depth at which the walk stops. See "Depth" above. */
@@ -107,6 +109,8 @@ const char *bind_kind_name(bind_kind_t kind) {
         return "#";
     case BIND_PARAM:
         return "param";
+    case BIND_MODULE:
+        return "module";
     }
     return "?";
 }
@@ -180,10 +184,6 @@ const char *resolve_unsupported(const ast_t *ast, node_id_t id) {
         return "effects are not supported yet in check v0";
     case AST_CLOSURE:
         return "closures are not supported yet in check v0";
-    case AST_IMPORT:
-        return "import is not supported yet in check v0";
-    case AST_EXPORT:
-        return "export is not supported yet in check v0";
     case AST_ERR_RETURN:
         return "'!' error returns are not supported yet in check v0";
     case AST_ARM_DOLLAR:
@@ -339,8 +339,10 @@ lookup_t sc_lookup(const resolver_t *r, str_t name, symbol_id_t *out) {
             if (scope->fn == r->fn->fn) {
                 return LOOKUP_FOUND;
             }
-            return sym->fn_value != NODE_NONE || sym->kind == BIND_HASH ? LOOKUP_OUTER
-                                                                         : LOOKUP_CAPTURE;
+            return sym->fn_value != NODE_NONE || sym->kind == BIND_HASH ||
+                           sym->kind == BIND_MODULE
+                       ? LOOKUP_OUTER
+                       : LOOKUP_CAPTURE;
         }
     }
     return LOOKUP_MISSING;
@@ -360,9 +362,7 @@ static symbol_id_t declare_sym(resolver_t *r, node_id_t name_node, node_id_t dec
     str_t name = sc_ident_name(r->ast, name_node);
     symbol_id_t old = SYMBOL_NONE;
     lookup_t found = sc_lookup(r, name, &old);
-    if (r->scope->file && str_eq_cstr(name, "print")) {
-        REPORT(r, name_node, "'print' is a builtin");
-    } else if (r->scope->file && map_has(&r->out->shape_map, name)) {
+    if (r->scope->file && sc_find_shape_in_mod(r, name) != SHAPE_NONE) {
         REPORT(r, name_node, "'%.*s' is already declared as a shape", STR_ARG(name));
     } else if (found == LOOKUP_FOUND) {
         REPORT(r, name_node, "'%.*s' is already declared (names cannot be shadowed)",
@@ -388,6 +388,7 @@ static symbol_id_t declare_sym(resolver_t *r, node_id_t name_node, node_id_t dec
         .fn_value = fn_value,
         .slot = {.scope = r->scope->id, .index = r->fn->nslots++},
         .kind = kind,
+        .mod_id = UINT32_MAX,
         .global = r->scope->file,
     };
     if (!array_push(r->arena, &r->out->symbols, symbol) ||
@@ -527,17 +528,18 @@ void sc_resolve_use(resolver_t *r, node_id_t id) {
     switch (sc_lookup(r, name, &symbol)) {
     case LOOKUP_FOUND:
     case LOOKUP_OUTER:
-        r->out->symbol_of[id] = symbol;
+        if (r->out->symbols.items[symbol].kind == BIND_MODULE) {
+            REPORT(r, id, "'%.*s' is a module; use '%.*s.<name>'",
+                   STR_ARG(name), STR_ARG(name));
+        } else {
+            r->out->symbol_of[id] = symbol;
+        }
         break;
     case LOOKUP_CAPTURE:
         sc_report_capture(r, id, name, false);
         break;
     case LOOKUP_MISSING:
-        if (str_eq_cstr(name, "print")) {
-            REPORT(r, id, "'print' is a builtin, not a value");
-        } else {
-            sc_report_missing(r, id, name, false);
-        }
+        sc_report_missing(r, id, name, false);
         break;
     }
 }
@@ -846,9 +848,46 @@ void sc_resolve_expr(resolver_t *r, node_id_t id) {
         sc_resolve_expr(r, node->a);
         sc_resolve_expr(r, node->b);
         break;
-    case AST_FIELD:
+    case AST_FIELD: {
+        const ast_node_t *base = ast_get(r->ast, node->a);
+        if (base != nullptr && base->kind == AST_IDENT && r->mods != nullptr) {
+            str_t bname = sc_ident_name(r->ast, node->a);
+            symbol_id_t bsym = SYMBOL_NONE;
+            lookup_t lk = sc_lookup(r, bname, &bsym);
+            if ((lk == LOOKUP_FOUND || lk == LOOKUP_OUTER) &&
+                r->out->symbols.items[bsym].kind == BIND_MODULE) {
+                uint32_t tmod = r->out->symbols.items[bsym].mod_id;
+                str_t mname = sc_ident_name(r->ast, node->b);
+                if (tmod < r->mods->modules.len && r->mods->modules.items[tmod].is_virtual_runtime) {
+                    REPORT(r, id, "runtime functions must be called directly");
+                    break;
+                }
+                void *raw = nullptr;
+                if (tmod < r->mods->modules.len && r->mod_exports != nullptr &&
+                    map_lookup(&r->mod_exports[tmod], mname, &raw) && raw != nullptr) {
+                    const mod_export_t *exp = raw;
+                    if (exp->is_shape) {
+                        REPORT(r, id, "'%.*s.%.*s' is a shape, not a value",
+                               STR_ARG(bname), STR_ARG(mname));
+                        break;
+                    }
+                    const symbol_t *esym = &r->out->symbols.items[exp->sym];
+                    if (r->fn->fn != 0 && esym->fn_value == NODE_NONE && esym->kind != BIND_HASH) {
+                        sc_report_capture(r, id, mname, false);
+                        break;
+                    }
+                    r->out->symbol_of[id] = exp->sym;
+                    r->out->flags[id] |= RESOLVE_F_MOD_REF;
+                } else {
+                    REPORT(r, node->b, "module '%.*s' does not export '%.*s'",
+                           STR_ARG(bname), STR_ARG(mname));
+                }
+                break;
+            }
+        }
         sc_resolve_expr(r, node->a);
         break;
+    }
     case AST_RECEIVER:
         if (r->fn->shape == SHAPE_NONE) {
             REPORT(r, id, "'.' can only be used inside a method");
@@ -862,19 +901,53 @@ void sc_resolve_expr(resolver_t *r, node_id_t id) {
     case AST_CALL: {
         const ast_node_t *callee = ast_get(r->ast, node->a);
         node_list_t args = ast_kids(r->ast, id);
-        if (callee != nullptr && callee->kind == AST_IDENT &&
-            str_eq_cstr(sc_ident_name(r->ast, node->a), "print")) {
-            symbol_id_t sym = SYMBOL_NONE;
-            if (sc_lookup(r, sc_ident_name(r->ast, node->a), &sym) == LOOKUP_MISSING) {
-                r->out->flags[id] |= RESOLVE_F_BUILTIN_PRINT;
-                if (args.len != 1) {
-                    REPORT(r, id, "'print' takes 1 argument, but %" PRIu32 " %s given",
-                           args.len, args.len == 1 ? "was" : "were");
+        if (callee != nullptr && callee->kind == AST_FIELD && r->mods != nullptr) {
+            const ast_node_t *base = ast_get(r->ast, callee->a);
+            if (base != nullptr && base->kind == AST_IDENT) {
+                str_t bname = sc_ident_name(r->ast, callee->a);
+                symbol_id_t bsym = SYMBOL_NONE;
+                lookup_t lk = sc_lookup(r, bname, &bsym);
+                if ((lk == LOOKUP_FOUND || lk == LOOKUP_OUTER) &&
+                    r->out->symbols.items[bsym].kind == BIND_MODULE) {
+                    uint32_t tmod = r->out->symbols.items[bsym].mod_id;
+                    str_t mname = sc_ident_name(r->ast, callee->b);
+                    if (tmod < r->mods->modules.len &&
+                        r->mods->modules.items[tmod].is_virtual_runtime) {
+                        if (str_eq_cstr(mname, "print_value")) {
+                            r->out->flags[id] |= RESOLVE_F_BUILTIN_PRINT;
+                            if (args.len != 1) {
+                                REPORT(r, id, "'runtime.print_value' takes 1 argument, but %" PRIu32 " %s given",
+                                       args.len, args.len == 1 ? "was" : "were");
+                            }
+                        } else {
+                            REPORT(r, callee->b, "module 'runtime' has no function '%.*s'",
+                                   STR_ARG(mname));
+                        }
+                        for (uint32_t i = 0; i < args.len; i++) {
+                            sc_resolve_expr(r, args.items[i]);
+                        }
+                        break;
+                    }
+                    void *raw = nullptr;
+                    if (tmod < r->mods->modules.len && r->mod_exports != nullptr &&
+                        map_lookup(&r->mod_exports[tmod], mname, &raw) && raw != nullptr) {
+                        const mod_export_t *exp = raw;
+                        if (exp->is_shape) {
+                            REPORT(r, node->a, "'%.*s.%.*s' is a shape, not a function",
+                                   STR_ARG(bname), STR_ARG(mname));
+                        } else {
+                            r->out->symbol_of[node->a] = exp->sym;
+                            r->out->flags[node->a] |= RESOLVE_F_MOD_REF;
+                        }
+                    } else {
+                        REPORT(r, callee->b, "module '%.*s' does not export '%.*s'",
+                               STR_ARG(bname), STR_ARG(mname));
+                    }
+                    for (uint32_t i = 0; i < args.len; i++) {
+                        sc_resolve_expr(r, args.items[i]);
+                    }
+                    break;
                 }
-                for (uint32_t i = 0; i < args.len; i++) {
-                    sc_resolve_expr(r, args.items[i]);
-                }
-                break;
             }
         }
         sc_resolve_expr(r, node->a);
@@ -1128,6 +1201,20 @@ static void resolve_stmt(resolver_t *r, node_id_t id) {
         return;
     }
     switch (node->kind) {
+    case AST_IMPORT:
+        if (!r->scope->file) {
+            REPORT(r, id, "imports are only allowed at file scope");
+        } else if (r->mods == nullptr) {
+            REPORT(r, id, "imports require the module loader");
+        }
+        break;
+    case AST_EXPORT:
+        if (!r->scope->file) {
+            REPORT(r, id, "exports are only allowed at file scope");
+        } else if (r->mods == nullptr) {
+            REPORT(r, id, "export requires the module loader");
+        }
+        break;
     case AST_PERCENT_SHAPE:
     case AST_AT_SHAPE:
         sc_resolve_shape_block(r, id, node);
@@ -1501,6 +1588,181 @@ void *sc_alloc_filled(arena_t *arena, size_t count, size_t size, int fill) {
         memset(items, fill, count * size);
     }
     return items;
+}
+
+static void declare_module_imports(resolver_t *r, const xo_module_t *mod) {
+    for (size_t i = 0; i < mod->imports.len && !r->out->oom; i++) {
+        const xo_import_t *imp = &mod->imports.items[i];
+        if (imp->target_mod == MODULE_NONE || imp->bind_name.len == 0) {
+            continue;
+        }
+        if (map_has(&r->scope->names, imp->bind_name)) {
+            REPORT(r, imp->import_node, "module name '%.*s' is already declared",
+                   STR_ARG(imp->bind_name));
+            continue;
+        }
+        if (r->out->symbols.len >= (size_t)SYMBOL_NONE) {
+            sc_set_oom(r);
+            return;
+        }
+        symbol_id_t id = (symbol_id_t)r->out->symbols.len;
+        symbol_t symbol = {
+            .name = imp->bind_name,
+            .decl = imp->import_node,
+            .fn = 0,
+            .fn_value = NODE_NONE,
+            .slot = LOCAL_SLOT_NONE,
+            .kind = BIND_MODULE,
+            .mod_id = imp->target_mod,
+            .global = true,
+        };
+        if (!array_push(r->arena, &r->out->symbols, symbol) ||
+            !map_put(&r->scope->names, imp->bind_name, (void *)(uintptr_t)id)) {
+            sc_set_oom(r);
+            return;
+        }
+    }
+}
+
+static void collect_module_exports(resolver_t *r, const xo_module_t *mod) {
+    node_list_t stmts = ast_kids(r->ast, mod->file_node);
+    for (uint32_t i = 0; i < stmts.len && !r->out->oom; i++) {
+        node_id_t sid = stmts.items[i];
+        const ast_node_t *st = ast_get(r->ast, sid);
+        if (st == nullptr || st->kind != AST_EXPORT) {
+            continue;
+        }
+        node_list_t names = ast_kids(r->ast, sid);
+        for (uint32_t j = 0; j < names.len && !r->out->oom; j++) {
+            node_id_t nid = names.items[j];
+            str_t name = sc_ident_name(r->ast, nid);
+            if (name.len == 0) continue;
+            if (map_has(&r->mod_exports[mod->id], name)) {
+                REPORT(r, nid, "duplicate export '%.*s'", STR_ARG(name));
+                continue;
+            }
+            mod_export_t *exp = arena_alloc_zeroed(r->arena, sizeof *exp);
+            if (exp == nullptr) {
+                sc_set_oom(r);
+                return;
+            }
+            shape_id_t sh = sc_find_shape_in_mod(r, name);
+            if (sh != SHAPE_NONE) {
+                exp->is_shape = true;
+                exp->shape = sh;
+            } else {
+                void *raw = nullptr;
+                if (!map_lookup(&r->scope->names, name, &raw)) {
+                    REPORT(r, nid, "cannot export undefined name '%.*s'", STR_ARG(name));
+                    continue;
+                }
+                symbol_id_t sym_id = (symbol_id_t)(uintptr_t)raw;
+                if (r->out->symbols.items[sym_id].kind == BIND_MODULE) {
+                    REPORT(r, nid, "cannot re-export module '%.*s'", STR_ARG(name));
+                    continue;
+                }
+                exp->is_shape = false;
+                exp->sym = sym_id;
+            }
+            if (!map_put(&r->mod_exports[mod->id], name, exp)) {
+                sc_set_oom(r);
+                return;
+            }
+        }
+    }
+}
+
+resolve_t resolve_modules(arena_t *arena, const struct module_graph_t *mods,
+                          diag_array_t *diags) {
+    if (mods == nullptr) {
+        resolve_t empty = {.oom = true};
+        return empty;
+    }
+    const ast_t *ast = &mods->ast;
+    resolve_t out = {.ast = ast, .mods = mods};
+    if (arena == nullptr || ast == nullptr || ast->oom || ast->nodes.len == 0 ||
+        ast->nodes.len >= (size_t)NODE_NONE) {
+        out.oom = true;
+        return out;
+    }
+    size_t n = ast->nodes.len;
+    out.symbol_of = sc_alloc_filled(arena, n, sizeof *out.symbol_of, 0xFF);
+    out.fn_index = sc_alloc_filled(arena, n, sizeof *out.fn_index, 0xFF);
+    out.shape_of = sc_alloc_filled(arena, n, sizeof *out.shape_of, 0xFF);
+    out.member_of = sc_alloc_filled(arena, n, sizeof *out.member_of, 0xFF);
+    out.scope_of = sc_alloc_filled(arena, n, sizeof *out.scope_of, 0xFF);
+    out.interp_of = arena_alloc_zeroed(arena, n * sizeof *out.interp_of);
+    out.flags = sc_alloc_filled(arena, n, sizeof *out.flags, 0);
+    uint8_t *predeclared = sc_alloc_filled(arena, n, 1, 0);
+    uint8_t *reach = sc_alloc_filled(arena, n, 1, 0);
+    size_t nmods = mods->modules.len;
+    map_t *mod_shape_maps = arena_alloc_zeroed(arena, nmods * sizeof *mod_shape_maps);
+    map_t *mod_exports = arena_alloc_zeroed(arena, nmods * sizeof *mod_exports);
+    if (out.symbol_of == nullptr || out.fn_index == nullptr || out.shape_of == nullptr ||
+        out.member_of == nullptr || out.scope_of == nullptr || out.interp_of == nullptr ||
+        out.flags == nullptr || predeclared == nullptr || reach == nullptr ||
+        mod_shape_maps == nullptr || mod_exports == nullptr) {
+        out.oom = true;
+        return out;
+    }
+    map_init(&out.shape_map, arena);
+    for (size_t i = 0; i < nmods; i++) {
+        map_init(&mod_shape_maps[i], arena);
+        map_init(&mod_exports[i], arena);
+    }
+
+    fn_info_t main_info = {
+        .node = 0,
+        .body = 0,
+        .lo = 0,
+        .hi = (node_id_t)(n - 1),
+        .shape = SHAPE_NONE,
+        .recv_sym = SYMBOL_NONE,
+    };
+    if (!array_push(arena, &out.fns, main_info)) {
+        out.oom = true;
+        return out;
+    }
+    out.fn_index[0] = 0;
+
+    fn_ctx_t main_fn = {.fn = 0, .loop = NODE_NONE, .bare_return = NODE_NONE, .shape = SHAPE_NONE};
+    resolver_t r = {
+        .arena = arena,
+        .ast = ast,
+        .mods = mods,
+        .mod_shape_maps = mod_shape_maps,
+        .mod_exports = mod_exports,
+        .diags = diags,
+        .out = &out,
+        .fn = &main_fn,
+        .predeclared = predeclared,
+        .reach = reach,
+    };
+
+    for (uint32_t ti = 0; ti < mods->ntopo && !out.oom; ti++) {
+        module_id_t mi = mods->topo_order[ti];
+        const xo_module_t *mod = &mods->modules.items[mi];
+        if (mod->is_virtual_runtime) {
+            continue;
+        }
+        r.cur_mod = mi;
+        scope_t *file = sc_push_scope(&r, mod->file_node, true);
+        if (file == nullptr) {
+            break;
+        }
+        declare_module_imports(&r, mod);
+        sc_collect_shapes(&r, mod->file_node);
+        sc_resolve_stmts(&r, mod->file_node);
+        collect_module_exports(&r, mod);
+        sc_pop_scope(&r, file);
+    }
+
+    out.fns.items[0].nslots = main_fn.nslots;
+    out.fns.items[0].falls_off = sc_walked_completes(&r, 0);
+    bool main_option = sc_report_option_shape(&r, &main_fn, 0, out.fns.items[0].falls_off);
+    out.fns.items[0].return_unsupported =
+        sc_fn_return_unsupported(&main_fn, out.fns.items[0].falls_off, main_option);
+    return out;
 }
 
 resolve_t resolve_file(arena_t *arena, const ast_t *ast, diag_array_t *diags) {

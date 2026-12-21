@@ -69,6 +69,7 @@ BUILD     := build
 RT_SRCS   := $(sort $(wildcard runtime/*.c))
 RT_OBJ    := $(BUILD)/runtime/xo_rt.o
 RT_PIC_OBJS := $(patsubst runtime/%.c,$(BUILD)/runtime/obj/%.o,$(RT_SRCS))
+STD_SRCS  := $(sort $(wildcard std/*/*.xo))
 SRCS      := $(sort $(shell find src -name '*.c'))
 TEST_SRCS := $(sort $(wildcard tests/*.c))
 
@@ -142,6 +143,8 @@ $(BUILD)/debug/xo: $(DEBUG_OBJS) Makefile $(DEBUG_FLAGS_STAMP)
 $(BUILD)/obj/%.o: src/%.c Makefile $(RELEASE_FLAGS_STAMP)
 	@mkdir -p $(@D)
 	$(CC) $(CPPFLAGS) $(CFLAGS) -c $< -o $@
+
+$(BUILD)/obj/modules/std_embed.o $(BUILD)/debug/obj/modules/std_embed.o $(BUILD)/debug/test_obj/modules/std_embed.o: $(STD_SRCS)
 
 $(BUILD)/debug/obj/%.o: src/%.c Makefile $(DEBUG_FLAGS_STAMP)
 	@mkdir -p $(@D)

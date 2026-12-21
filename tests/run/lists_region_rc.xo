@@ -1,6 +1,7 @@
 ; Region vs RC lifetime stress test: loop-local lists, returned lists,
 ; outer-stored lists, passed lists, overwriting RC slots, reassigning RC elements,
 ; lists of RC strings, lists of lists, and shapes holding RC lists.
+/ std/io
 % box {
   ~ vals
   ~ tag
@@ -34,32 +35,32 @@ $ sum_list = (xs) {
   ~ tmp[] = i + 3
   ~ region_sum = region_sum + tmp[3]
 }
-print(region_sum)
+io.print(region_sum)
 
 ; Overwriting an RC list slot repeatedly.
 ~ rc = make_list(3)
 ~ rc = make_list(5)
-print(rc)
-print(sum_list(rc))
+io.print(rc)
+io.print(sum_list(rc))
 
 ; Outer-scope slot assigned inside a loop promotes allocation cleanly.
 ~ outer = [0]
 * i: 1..3 {
   ~ outer = [i, i * 10]
 }
-print(outer)
+io.print(outer)
 
 ; RC container of RC strings, overwriting element, and passing to a function.
 ~ words = [make_str(1), make_str(2)]
 ~ words[0] = make_str(99)
 ~ words[] = make_str(3)
-print(words)
+io.print(words)
 
 ; Nested RC lists (list of lists), overwriting inner list element.
 ~ grid = [make_list(1), make_list(2)]
 ~ grid[0] = make_list(0)
 ~ grid[] = make_list(3)
-print(grid)
+io.print(grid)
 
 ; Shape holding RC list and RC string, passed and returned by value.
 $ make_box = (n) {
@@ -67,5 +68,5 @@ $ make_box = (n) {
 }
 ~ bx = make_box(2)
 ~ bx = make_box(3)
-print(bx)
-print(bx.vals.len)
+io.print(bx)
+io.print(bx.vals.len)

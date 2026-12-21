@@ -1,2 +1,3 @@
 ; Small signed integer <main> return (sign-extended in AOT main wrapper).
-print(<i8> -128)
+/ std/io
+io.print(<i8> -128)

@@ -71,9 +71,11 @@ blocks with `scope.enter` / `scope.exit` and optional `region.enter` /
 format is documented in `src/ir/ir.h`).
 
 `xo run` runs the full pipeline (`lex` -> `parse` -> `check` -> `ir` -> `region` -> `verify` -> `llvmgen`
--> `LLVMVerifyModule` -> `default<O2>` -> ORC LLJIT). It never auto-prints
-`<main>`'s return value; use `print(...)` for output. Top-level `^` infers the
-process exit code: `unit` (no `^` or bare `^`) exits `0`, signed/unsigned
+-> `LLVMVerifyModule` -> `default<O2>` -> ORC LLJIT). There is no global scope
+and no free `print`; output goes through `/ std/io` and `io.print(x)` (which
+uses `std/io/io.xo` embedded via C23 `#embed` and calls the privileged
+`runtime.print_value(x)` intrinsic). Top-level `^` never auto-prints; it infers
+the process exit code: `unit` (no `^` or bare `^`) exits `0`, signed/unsigned
 integers exit with their value (low 8 bits for POSIX status), and any other
 type exits `1` (after releasing any RC-owned return value). `xo emit-ir` prints
 the verified LLVM IR module before optimization. `xo build` emits a C `main()`
@@ -199,9 +201,14 @@ The rules it enforces:
   callee (which releases parameters on exit), returns transfer ownership to
   the caller, overwrites release the old value, and scope exits release owned
   RC slots (zeroed on entry and on release to prevent double-frees).
-- `print(x)` is a builtin taking one printable value (integers, floats, `bool`,
-  `str`, lists, or named shapes) and returning `unit`. It cannot be used as a
-  value or shadowed at file scope.
+- Modules (`/` import, `\` export): each import binds its last path segment
+  (`/ std/io` binds `io`, `/ ./math` binds `math`). Relative imports resolve to
+  `<path>.xo` or a directory module (sorted `*.xo` files with unioned exports).
+  Private names stay module-local; only `\ name` / `\ a, b` exports are visible
+  via `mod.name` (or `mod.Shape{ ... }`). Standard library modules (`std/io`,
+  `std/str`) are versioned with the compiler and embedded via C23 `#embed`
+  (override with `XO_STD_DIR`). `/ runtime` is restricted to embedded `std/`
+  sources. There is no free `print`; import `/ std/io` and call `io.print(x)`.
 - Code that can never run is an error: anything after a `^`, a `!`, a `<`
   or a `>` in the same block, after an if / else chain or a match none of
   whose branches reaches its end, or after a `*` loop with no condition
@@ -261,6 +268,8 @@ src/main.c     command-line driver
 src/report.c   human-readable and JSON printers for profiling and `xo bench`
 src/base/      arena allocator, string slices, growable arrays, hash map, BLAKE3 (`blake3`), monotonic timer (`time.h`)
 src/cache/     content-addressed on-disk `.xoc` object cache (`cache`)
+src/modules/   module loader, directory/cycle resolution, AST bundling (`loader`), and C23 `#embed` stdlib (`std_embed`)
+std/           versioned xo standard library (`std/io/io.xo`, `std/str/str.xo`)
 src/syntax/    lexer, parser, and AST helpers
 src/types/     checker: `types`, `scope` (`scope_reach`, `scope_interp`, `scope_shapes`), `check` (`check_interp`, `check_shapes`, `check_print`)
 src/ir/        typed CFG (`ir`, `verify`, `print`), canonical hashing (`hash`), lowering (`lower`, `lower_const`, `lower_interp`, `lower_shapes`, `lower_ctrl`), region inference (`region`), borrowed params (`borrow`), and RC insertion (`rc`)

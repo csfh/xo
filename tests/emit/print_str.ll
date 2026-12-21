@@ -11,8 +11,29 @@ source_filename = "tests/emit/print_str.xo"
 
 define void @xo.0() {
 entry:
-  call void @xo_print_bytes(ptr @.str.0, i64 5)
-  call void @xo.print.0(%xo.shape.0 { { ptr, i64, ptr } { ptr @.str.1, i64 5, ptr null } })
+  %slot.0 = alloca ptr, align 8
+  call void @xo.1({ ptr, i64, ptr } { ptr @.str.0, i64 5, ptr null })
+  call void @xo.2(%xo.shape.0 { { ptr, i64, ptr } { ptr @.str.1, i64 5, ptr null } })
+  ret void
+}
+
+define void @xo.1({ ptr, i64, ptr } %0) {
+entry:
+  %slot.0 = alloca { ptr, i64, ptr }, align 8
+  store { ptr, i64, ptr } %0, ptr %slot.0, align 8
+  %load = load { ptr, i64, ptr }, ptr %slot.0, align 8
+  %sptr = extractvalue { ptr, i64, ptr } %load, 0
+  %slen = extractvalue { ptr, i64, ptr } %load, 1
+  call void @xo_print_bytes(ptr %sptr, i64 %slen)
+  ret void
+}
+
+define void @xo.2(%xo.shape.0 %0) {
+entry:
+  %slot.0 = alloca %xo.shape.0, align 8
+  store %xo.shape.0 %0, ptr %slot.0, align 8
+  %load = load %xo.shape.0, ptr %slot.0, align 8
+  call void @xo.print.0(%xo.shape.0 %load)
   call void @xo_write_nl()
   ret void
 }

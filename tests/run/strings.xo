@@ -1,5 +1,6 @@
 ; Pure and rich strings, every rich escape, empty, UTF-8, equality,
 ; # constant, and passing/returning strings through functions.
+/ std/io
 # PREFIX = "ab"
 
 $ id = (s) {
@@ -18,13 +19,13 @@ $ ne2 = "ab" !== "abc"
 $ ne3 = "ab" != "ac"
 $ eq_empty = empty == empty_pure
 
-print(raw)
-print(esc)
-print(empty)
-print(utf8)
+io.print(raw)
+io.print(esc)
+io.print(empty)
+io.print(utf8)
 ? eq1 && eq2 && ne1 && ne2 && ne3 && eq_empty {
-  print(1)
+  io.print(1)
 }
 : {
-  print(0)
+  io.print(0)
 }

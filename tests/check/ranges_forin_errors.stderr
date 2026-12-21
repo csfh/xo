@@ -1,10 +1,10 @@
-tests/check/ranges_forin_errors.xo:2:17: error: '..' ranges are only supported as a for-in iterable
-tests/check/ranges_forin_errors.xo:4:11: error: range bound must be an integer, found str
-tests/check/ranges_forin_errors.xo:7:1: note: in bad_rg_mix(), called here
-tests/check/ranges_forin_errors.xo:11:18: error: '..' ranges are only supported as a for-in iterable
-tests/check/ranges_forin_errors.xo:13:9: error: '..' ranges are only supported as a for-in iterable
-tests/check/ranges_forin_errors.xo:17:8: error: cannot iterate over a value of type i64
-tests/check/ranges_forin_errors.xo:20:1: note: in bad_iter(), called here
-tests/check/ranges_forin_errors.xo:22:8: error: cannot iterate over a value of type str
-tests/check/ranges_forin_errors.xo:25:1: note: in bad_str_iter(), called here
-tests/check/ranges_forin_errors.xo:27:3: error: 'outer' is already declared (names cannot be shadowed)
+tests/check/ranges_forin_errors.xo:3:17: error: '..' ranges are only supported as a for-in iterable
+tests/check/ranges_forin_errors.xo:5:11: error: range bound must be an integer, found str
+tests/check/ranges_forin_errors.xo:8:1: note: in bad_rg_mix(), called here
+tests/check/ranges_forin_errors.xo:12:18: error: '..' ranges are only supported as a for-in iterable
+tests/check/ranges_forin_errors.xo:14:12: error: '..' ranges are only supported as a for-in iterable
+tests/check/ranges_forin_errors.xo:18:8: error: cannot iterate over a value of type i64
+tests/check/ranges_forin_errors.xo:21:1: note: in bad_iter(), called here
+tests/check/ranges_forin_errors.xo:23:8: error: cannot iterate over a value of type str
+tests/check/ranges_forin_errors.xo:26:1: note: in bad_str_iter(), called here
+tests/check/ranges_forin_errors.xo:28:3: error: 'outer' is already declared (names cannot be shadowed)

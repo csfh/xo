@@ -1,0 +1,6 @@
+; std/str - String conversion helpers.
+$ from = (x) {
+  ^ "{x}"
+}
+
+\ from

@@ -1,6 +1,7 @@
-; Emit IR golden for builtin print() on a str and a shape containing a str.
+; Emit IR golden for builtin io.print() on a str and a shape containing a str.
+/ std/io
 % greeting {
   $ text = "hello"
 }
-print("world")
-print(greeting{})
+io.print("world")
+io.print(greeting{})

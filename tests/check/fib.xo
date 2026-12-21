@@ -1,4 +1,5 @@
 ; nth Fibonacci number. fib(0) is 0 and fib(1) is 1.
+/ std/io
 $ fib = (n) {
   ? n < 2 {
     ^ n
@@ -8,4 +9,4 @@ $ fib = (n) {
   }
 }
 
-print(fib(10))
+io.print(fib(10))

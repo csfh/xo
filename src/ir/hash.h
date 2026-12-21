@@ -16,7 +16,7 @@
 #include "base/blake3.h"
 #include "ir/ir.h"
 
-static constexpr uint32_t XO_IR_CACHE_SCHEMA = 2;
+static constexpr uint32_t XO_IR_CACHE_SCHEMA = 3;
 
 /*
  * Computes the 32-byte BLAKE3 content hash for a single normalized function

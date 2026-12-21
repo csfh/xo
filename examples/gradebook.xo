@@ -1,5 +1,6 @@
 ; Student gradebook: shapes holding lists and strings, methods,
 ; range/list iteration, and interpolated report output.
+/ std/io
 % student {
   $ name
   ~ scores
@@ -65,10 +66,10 @@ roster[1].add_score(97)
     ~ best_avg = avg
     ~ best_idx = i
   }
-  print("{st.name}: {st.scores} -> avg {avg} ({st.letter()})")
+  io.print("{st.name}: {st.scores} -> avg {avg} ({st.letter()})")
 }
 
 $ class_avg = class_total / <f64> (roster.len)
 $ top = roster[best_idx]
-print("class average: {class_avg}")
-print("top student:   {top.name} ({best_avg})")
+io.print("class average: {class_avg}")
+io.print("top student:   {top.name} ({best_avg})")

@@ -1,4 +1,5 @@
 ; Signed vs unsigned division, remainder, shifts, and comparisons.
+/ std/io
 $ sd = (<i8> -7) / 2
 $ sr = (<i8> -7) % 2
 $ ud = (<ui8> 250) / 10
@@ -14,8 +15,8 @@ $ ucmp = (<ui8> 255) > 1
   sar == -64 && slr == 64 &&
   wrap == 1 && uwrap == 1 &&
   scmp && ucmp {
-  print(1)
+  io.print(1)
 }
 : {
-  print(0)
+  io.print(0)
 }

@@ -1,4 +1,5 @@
 ; ~ reassignment and parameter reassignment.
+/ std/io
 $ countdown = (n) {
   ~ acc = 0
   * n > 0 {
@@ -10,4 +11,4 @@ $ countdown = (n) {
 
 ~ x = 10
 ~ x = x + countdown(5)
-print(x)
+io.print(x)

@@ -186,54 +186,61 @@ fi
 
 # Renaming locals/params/functions, adding comments, and moving the file still hit.
 cat <<'EOF' >"$src_dir/a.xo"
+/ std/io
 $ helper = (n) {
     $ out = n + 1
     ^ out
 }
-print(helper(41))
+io.print(helper(41))
 EOF
 cat <<'EOF' >"$src_dir/moved_b.xo"
 ; leading comment and different formatting
+/ std/io
 $ rename_me = (val) {
     $ result = val + 1   ; inline comment
     ^ result
 }
 
-print(rename_me(41))
+io.print(rename_me(41))
 EOF
 XO_CACHE_DIR="$cache_dir" check_case "cache_canon_seed" 0 '^42$' '"cache_hit":false' run -p --json "$src_dir/a.xo"
 XO_CACHE_DIR="$cache_dir" check_case "cache_canon_hit"  0 '^42$' '"cache_hit":true'  run -p --json "$src_dir/moved_b.xo"
 
 # Changing literal value, string literal, or shape field name must miss.
 cat <<'EOF' >"$src_dir/c_lit.xo"
+/ std/io
 $ helper = (n) {
     $ out = n + 2
     ^ out
 }
-print(helper(41))
+io.print(helper(41))
 EOF
 XO_CACHE_DIR="$cache_dir" check_case "cache_lit_miss" 0 '^43$' '"cache_hit":false' run -p --json "$src_dir/c_lit.xo"
 
 cat <<'EOF' >"$src_dir/s1.xo"
-print("hello")
+/ std/io
+io.print("hello")
 EOF
 cat <<'EOF' >"$src_dir/s2.xo"
-print("world")
+/ std/io
+io.print("world")
 EOF
 XO_CACHE_DIR="$cache_dir" check_case "cache_str_seed" 0 '^hello$' '"cache_hit":false' run -p --json "$src_dir/s1.xo"
 XO_CACHE_DIR="$cache_dir" check_case "cache_str_miss" 0 '^world$' '"cache_hit":false' run -p --json "$src_dir/s2.xo"
 
 cat <<'EOF' >"$src_dir/sh1.xo"
+/ std/io
 % pt {
     ~ x = 1
 }
-print(pt{})
+io.print(pt{})
 EOF
 cat <<'EOF' >"$src_dir/sh2.xo"
+/ std/io
 % pt {
     ~ y = 1
 }
-print(pt{})
+io.print(pt{})
 EOF
 XO_CACHE_DIR="$cache_dir" check_case "cache_shape_seed" 0 '^pt\{ x: 1 \}$' '"cache_hit":false' run -p --json "$src_dir/sh1.xo"
 XO_CACHE_DIR="$cache_dir" check_case "cache_shape_miss" 0 '^pt\{ y: 1 \}$' '"cache_hit":false' run -p --json "$src_dir/sh2.xo"
@@ -284,6 +291,116 @@ XO_CACHE_DIR="$cache_dir" check_case "cache_clear" 0 '^removed [1-9][0-9]* cache
 XO_CACHE_DIR="$cache_dir" check_case "cache_stats_empty" 0 'entries  0$' '' cache stats
 XO_NO_CACHE=1 check_case "cache_stats_disabled" 0 '^cache: disabled$' '' cache stats
 
+# Module system, embedded stdlib (`std/io`, `std/str`), privileged `/ runtime`,
+# and cross-module cache invalidation.
+mod_dir=$(mktemp -d)
+mkdir -p "$mod_dir/pkg" "$mod_dir/sub"
+cat <<'EOF' >"$mod_dir/math.xo"
+% vec {
+    ~ x = 0
+    ~ y = 0
+}
+$ secret = 99
+$ add = (a, b) {
+    ^ a + b
+}
+# ANSWER = 42
+$ msg = "from math"
+\ add, ANSWER, msg, vec
+EOF
+cat <<'EOF' >"$mod_dir/pkg/a.xo"
+$ from_a = () {
+    ^ 10
+}
+\ from_a
+EOF
+cat <<'EOF' >"$mod_dir/pkg/b.xo"
+$ from_b = () {
+    ^ 20
+}
+\ from_b
+EOF
+cat <<'EOF' >"$mod_dir/app.xo"
+/ std/io
+/ std/str
+/ ./math
+/ ./pkg
+% vec {
+    ~ z = 7
+}
+io.print("sum={math.add(2, 3)} ans={math.ANSWER} s={str.from(9)}")
+io.print(math.msg)
+io.print(math.vec{ x: 1, y: 2 })
+io.print(vec{})
+io.print(pkg.from_a() + pkg.from_b())
+EOF
+XO_CACHE_DIR="$cache_dir" "$BIN" run -p --json "$mod_dir/app.xo" >"$tmp_out" 2>"$tmp_err"
+if [ $? -eq 0 ] && [ "$(sed -n '1p' "$tmp_out")" = "sum=5 ans=42 s=9" ] &&
+    [ "$(sed -n '5p' "$tmp_out")" = "30" ] && grep -q '"cache_hit":false' "$tmp_err"; then
+    printf '  ok   mod_app_run_miss\n'
+else
+    printf 'FAIL mod_app_run_miss: out=%s err=%s\n' "$(cat "$tmp_out")" "$(cat "$tmp_err")" >&2
+    failures=$((failures + 1))
+fi
+XO_CACHE_DIR="$cache_dir" check_case "mod_app_run_hit" 0 '^30$' '"cache_hit":true' run -p --json "$mod_dir/app.xo"
+XO_CACHE_DIR="$cache_dir" "$BIN" build -o "$mod_dir/app_bin" "$mod_dir/app.xo" >"$tmp_out" 2>"$tmp_err"
+if [ $? -eq 0 ] && [ -x "$mod_dir/app_bin" ] && [ "$(sed -n '5p' <<EOF
+$("$mod_dir/app_bin")
+EOF
+)" = "30" ]; then
+    printf '  ok   mod_app_build\n'
+else
+    printf 'FAIL mod_app_build: %s\n' "$(cat "$tmp_err")" >&2
+    failures=$((failures + 1))
+fi
+
+# Editing an imported module must invalidate the BLAKE3 cache.
+sed -i 's/a + b/a + b + 100/' "$mod_dir/math.xo"
+XO_CACHE_DIR="$cache_dir" "$BIN" run -p --json "$mod_dir/app.xo" >"$tmp_out" 2>"$tmp_err"
+if [ $? -eq 0 ] && [ "$(sed -n '1p' "$tmp_out")" = "sum=105 ans=42 s=9" ] &&
+    grep -q '"cache_hit":false' "$tmp_err"; then
+    printf '  ok   mod_cache_invalidation\n'
+else
+    printf 'FAIL mod_cache_invalidation: out=%s err=%s\n' "$(cat "$tmp_out")" "$(cat "$tmp_err")" >&2
+    failures=$((failures + 1))
+fi
+
+# Privacy, privilege, free print removal, cycles, and scope restrictions.
+printf '/ ./math\nmath.secret\n' >"$mod_dir/priv.xo"
+check_case "mod_private_rejected" 1 '' "module 'math' does not export 'secret'" run "$mod_dir/priv.xo"
+
+printf '/ ./math\n~ math.msg = "no"\n' >"$mod_dir/assign.xo"
+check_case "mod_assign_rejected" 1 '' "cannot assign to exported binding of module 'math'" run "$mod_dir/assign.xo"
+
+printf '/ runtime\nruntime.print_value(1)\n' >"$mod_dir/rt.xo"
+check_case "mod_runtime_denied" 1 '' "importing 'runtime' is only allowed in std sources" run "$mod_dir/rt.xo"
+
+printf 'print(1)\n' >"$mod_dir/free_print.xo"
+check_case "mod_no_free_print" 1 '' "undefined name 'print'" run "$mod_dir/free_print.xo"
+
+printf '/ ./cyc_b\n' >"$mod_dir/cyc_a.xo"
+printf '/ ./cyc_a\n' >"$mod_dir/cyc_b.xo"
+check_case "mod_cycle_rejected" 1 '' "cyclic import involving" run "$mod_dir/cyc_a.xo"
+
+printf '$ f = () {\n  / std/io\n}\nf()\n' >"$mod_dir/nested_imp.xo"
+check_case "mod_import_in_fn" 1 '' "imports are only allowed at file scope" run "$mod_dir/nested_imp.xo"
+
+printf '$ f = () {\n  $ x = 1\n  \\ x\n}\nf()\n' >"$mod_dir/nested_exp.xo"
+check_case "mod_export_in_fn" 1 '' "exports are only allowed at file scope" run "$mod_dir/nested_exp.xo"
+
+# XO_STD_DIR override loads std/io from disk instead of #embed.
+mkdir -p "$mod_dir/std/io"
+cat <<'EOF' >"$mod_dir/std/io/io.xo"
+/ runtime
+$ print = (x) {
+    runtime.print_value("OVERRIDE:{x}")
+}
+\ print
+EOF
+printf '/ std/io\nio.print(7)\n' >"$mod_dir/override_use.xo"
+XO_STD_DIR="$mod_dir/std" XO_CACHE_DIR="$cache_dir" check_case "mod_std_dir_override" 0 '^OVERRIDE:7$' '' run "$mod_dir/override_use.xo"
+
+rm -rf "$mod_dir"
 rm -rf "$cache_dir" "$src_dir" "$bin_a" "$bin_b"
 
 if [ "$failures" -ne 0 ]; then

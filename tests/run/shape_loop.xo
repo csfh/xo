@@ -1,5 +1,6 @@
 ; Loops reading and writing shape fields: plain variable, method receiver `.x`,
 ; nested `.i.v`, f64 field, and shape parameter.
+/ std/io
 % p {
   ~ x = 0
 }
@@ -57,4 +58,4 @@ $ r3 = outer{ i: inner{} }.bump_inner()
 $ r4 = <i64> fq.f
 $ r5 = bump_param(p{})
 
-print(r1 * 10000 + r2 * 1000 + r3 * 100 + r4 * 10 + r5)
+io.print(r1 * 10000 + r2 * 1000 + r3 * 100 + r4 * 10 + r5)

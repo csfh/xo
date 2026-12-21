@@ -1,6 +1,7 @@
+/ std/io
 $ a = "hi"
 $ b = 'hi'
 $ c = "a\x00b\n"
-print(a)
-print(b == a)
-print(c)
+io.print(a)
+io.print(b == a)
+io.print(c)

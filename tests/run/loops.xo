@@ -1,4 +1,5 @@
 ; Conditional and infinite loops with break and continue, nested loops.
+/ std/io
 ~ sum = 0
 ~ i = 0
 * i < 10 {
@@ -38,4 +39,4 @@
   }
 }
 
-print(sum * 100 + j * 10 + total)
+io.print(sum * 100 + j * 10 + total)

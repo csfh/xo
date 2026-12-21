@@ -1,4 +1,5 @@
 ; Copy semantics: mutating a shape parameter or binding copy leaves the original intact.
+/ std/io
 % vec {
   ~ x = 0
   ~ y = 0
@@ -15,4 +16,4 @@ $ bump = (v) {
 ~ copy.x = 99
 $ moved = bump(orig)
 
-print(orig.x * 10000 + orig.y * 1000 + moved.x * 10 + moved.y)
+io.print(orig.x * 10000 + orig.y * 1000 + moved.x * 10 + moved.y)

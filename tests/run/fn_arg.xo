@@ -1,8 +1,9 @@
 ; Function literal passed as an argument (placeholder representation in v0).
+/ std/io
 $ apply = (f, x) {
   ^ x + 1
 }
 $ id = (n) {
   ^ n
 }
-print(apply(id, 41))
+io.print(apply(id, 41))

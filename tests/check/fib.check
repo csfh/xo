@@ -1,24 +1,31 @@
 instance 0 <main>() -> unit
-  #2 bind_item: fn#4 $ sym 0 fib slot 0:0
-  #4 function: fn#4
-  #30 call: unit
-  #31 ident: fn#4 sym 0 fib
-  #32 call: i64 -> instance 1
-  #33 number: i64
+  #7 bind_item: fn#9 $ sym 4 fib slot 2:1
+  #9 function: fn#9
+  #35 field: fn#48
+  #37 call: unit -> instance 2
+  #38 ident: fn#9 sym 4 fib
+  #39 call: i64 -> instance 1
+  #40 number: i64
+  #46 bind_item: fn#48 $ sym 1 print slot 0:0
+  #48 function: fn#48
 instance 1 fib(i64) -> i64
-  #5 ident: i64 param sym 1 n slot 1:0
-  #8 ident: i64 sym 1 n
-  #9 number: i64
-  #10 binary: bool
-  #13 ident: i64 sym 1 n
-  #17 ident: fn#4 sym 0 fib
-  #18 call: i64 -> instance 1
-  #19 ident: i64 sym 1 n
-  #20 number: i64
-  #21 binary: i64
-  #22 ident: fn#4 sym 0 fib
+  #10 ident: i64 param sym 5 n slot 3:0
+  #13 ident: i64 sym 5 n
+  #14 number: i64
+  #15 binary: bool
+  #18 ident: i64 sym 5 n
+  #22 ident: fn#9 sym 4 fib
   #23 call: i64 -> instance 1
-  #24 ident: i64 sym 1 n
+  #24 ident: i64 sym 5 n
   #25 number: i64
   #26 binary: i64
-  #27 binary: i64
+  #27 ident: fn#9 sym 4 fib
+  #28 call: i64 -> instance 1
+  #29 ident: i64 sym 5 n
+  #30 number: i64
+  #31 binary: i64
+  #32 binary: i64
+instance 2 print(i64) -> unit
+  #49 ident: i64 param sym 2 x slot 1:0
+  #55 call: unit
+  #56 ident: i64 sym 2 x

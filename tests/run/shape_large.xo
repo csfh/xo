@@ -1,4 +1,5 @@
 ; Returning a >16-byte shape (5 i64 fields) from a function and from <main>.
+/ std/io
 % big {
   ~ a = 0
   ~ b = 0
@@ -13,4 +14,4 @@ $ make_big = (n) {
   ^ s
 }
 
-print(make_big(1))
+io.print(make_big(1))

@@ -1,4 +1,5 @@
 ; Negative literals including i64 minimum.
+/ std/io
 $ min = -9223372036854775808
 $ min_hex = -0x8000_0000_0000_0000
 $ min8 = <i8> -128
@@ -6,8 +7,8 @@ $ dbl = - -5
 $ flt = -1.5
 
 ? min === min_hex && min8 == -128 && dbl == 5 && flt == -1.5 {
-  print(min)
+  io.print(min)
 }
 : {
-  print(0)
+  io.print(0)
 }

@@ -26,8 +26,6 @@ $ uses = s + 1
 & {
   ~ q = 1
 }
-/ std/io
-\ s
 ! 1
 ~ o.x = 2
 ~ .recv = 3

@@ -364,6 +364,10 @@ typedef struct check_t {
  */
 [[nodiscard]] check_t check_file(arena_t *arena, const ast_t *ast, diag_array_t *diags);
 
+/* Checks a bundled multi-module graph loaded by `loader_load()`. */
+[[nodiscard]] check_t check_modules(arena_t *arena, const struct module_graph_t *mods,
+                                    diag_array_t *diags);
+
 /* The instance with `id`, or NULL. */
 const fn_instance_t *check_instance(const check_t *check, instance_id_t id);
 

@@ -1,6 +1,7 @@
 ; Interpolated strings: every printable type, nested expressions, escaped braces,
 ; pure strings untouched, ==/!= / === / !== and match vs literals,
 ; loop-local region strings, and returned RC strings.
+/ std/io
 % pt {
   ~ x = 1
   ~ y = 2
@@ -27,17 +28,17 @@ $ xs = [1, 2]
 $ ss = ['a', "b\"c"]
 $ nested = [[1], [2, 3]]
 
-print("i={i} u={u} f3={f3} f6={f6} b={b} bf={_} s={s}")
-print("shape={p} m={p.fmt()} list={xs} ss={ss} nested={nested}")
-print("esc=\{{i}\} pure={'{not}'}")
-print("expr={xs[0] + xs[1] * 10}")
+io.print("i={i} u={u} f3={f3} f6={f6} b={b} bf={_} s={s}")
+io.print("shape={p} m={p.fmt()} list={xs} ss={ss} nested={nested}")
+io.print("esc=\{{i}\} pure={'{not}'}")
+io.print("expr={xs[0] + xs[1] * 10}")
 
 $ m = greet('ada')
-print(m)
-print(m == 'hi ada!')
-print(m != 'hi bob!')
-print(m === 'hi ada!')
-print(m !== 'hi ada!')
+io.print(m)
+io.print(m == 'hi ada!')
+io.print(m != 'hi bob!')
+io.print(m === 'hi ada!')
+io.print(m !== 'hi ada!')
 
 ~ matched = 0
 | m {
@@ -51,15 +52,15 @@ print(m !== 'hi ada!')
     ~ matched = 2
   }
 }
-print(matched)
+io.print(matched)
 
 ; Empty interpolation result and multi-iteration region strings.
 $ empty = ""
-print("e=[{empty}]")
+io.print("e=[{empty}]")
 * k: 0..20 {
   $ local = "k={k}"
   ? k == 20 {
-    print(local)
+    io.print(local)
   }
 }
-print(m)
+io.print(m)

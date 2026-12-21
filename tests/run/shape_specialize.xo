@@ -1,4 +1,5 @@
 ; A method specialized across argument types and two shapes with the same method name.
+/ std/io
 % box {
   $ base = 10
   $ pick = (x) {
@@ -23,8 +24,8 @@ $ r3 = bx.pick(|)
 $ r4 = pr.pick(3)
 
 ? r3 && r1 == 7 && r2 === 2.5 && r4 == 3 && pr.a + pr.b == 3 {
-  print(1)
+  io.print(1)
 }
 : {
-  print(0)
+  io.print(0)
 }

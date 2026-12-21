@@ -1,4 +1,5 @@
 ; Short-circuiting && and || must not evaluate RHS (which would trap).
+/ std/io
 $ trap_fn = () {
   ^ 1 / 0 == 0
 }
@@ -7,4 +8,4 @@ $ a = _ && trap_fn()
 $ b = | || trap_fn()
 $ c = (1 == 2) && trap_fn()
 $ d = (2 == 2) || trap_fn()
-print(!a && b && !c && d)
+io.print(!a && b && !c && d)

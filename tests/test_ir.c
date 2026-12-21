@@ -50,10 +50,10 @@ static void test_lower_and_verify_positive(void) {
         "$ s1 = \"hi\"\n"
         "$ s2 = 'hi'\n"
         "$ s3 = \"a\\x00b\"\n"
+        "$ same = s1 == s2\n"
+        "$ keep = s3\n"
         "~ bx = box{ i: inner{} }\n"
         "~ bx = bx.bump(f(1, 2))\n"
-        "print(s1 == s2)\n"
-        "print(s3)\n"
         "^ bx.i.v\n");
 
     REQUIRE(ir.ok);

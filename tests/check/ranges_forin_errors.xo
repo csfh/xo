@@ -1,4 +1,5 @@
 ; Range and for-in errors.
+/ std/io
 $ bad_rg_bind = 1..5
 $ bad_rg_mix = () {
   * i: 1..'a' {
@@ -10,7 +11,7 @@ $ bad_rg_arg = (x) {
 }
 $ r = bad_rg_arg(1..3)
 $ bad_rg_print = () {
-  print(1..3)
+  io.print(1..3)
 }
 bad_rg_print()
 $ bad_iter = () {

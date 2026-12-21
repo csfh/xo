@@ -1,4 +1,5 @@
 ; Match on string values: literals, str binding, # constant, and : default.
+/ std/io
 # TARGET = "beta"
 
 $ classify = (s) {
@@ -19,7 +20,7 @@ $ classify = (s) {
   }
 }
 
-print(classify("alpha"))
-print(classify("beta"))
-print(classify("gamma"))
-print(classify("other"))
+io.print(classify("alpha"))
+io.print(classify("beta"))
+io.print(classify("gamma"))
+io.print(classify("other"))

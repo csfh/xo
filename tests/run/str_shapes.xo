@@ -1,4 +1,5 @@
 ; Strings in shapes: defaults, reads, ~ writes, nested shapes, and quoted printing.
+/ std/io
 % meta {
   ~ tag = 'raw\tag'
 }
@@ -11,8 +12,8 @@
 }
 
 ~ p = person{ age: 36, info: meta{} }
-print(p)
+io.print(p)
 ~ p.name = "grace"
 ~ p.info.tag = "updated"
-print(p.name)
-print(p)
+io.print(p.name)
+io.print(p)

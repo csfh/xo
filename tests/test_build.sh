@@ -217,7 +217,8 @@ for case in \
   ~ x = 1
 }
 ^ pt{}" \
-    "exit_print_and_7|7|hi|print('hi')
+    "exit_print_and_7|7|hi|/ std/io
+io.print('hi')
 ^ 7"; do
     label=${case%%|*}
     rest=${case#*|}

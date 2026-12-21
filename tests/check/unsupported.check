@@ -37,29 +37,29 @@ instance 0 <main>() -> <error>
   #84 ident: [i64] sym 7 l
   #87 bind_item: i64 ~ sym 15 z slot 1:15
   #89 ident: i64 sym 14 item
-  #112 ident: <error> sym 8 o
-  #115 number: i64
-  #119 number: i64
-  #121 bind_item: <error> $ sym 16 m slot 0:16
-  #125 call: <error>
-  #128 ident: str sym 2 s
-  #137 bind_item: fn#139 $ sym 0 hidden_loop slot 0:0
-  #139 function: fn#139
-  #149 bind_item: <error> $ sym 19 hl slot 0:17
-  #151 ident: fn#139 sym 0 hidden_loop
-  #152 call: <error> -> instance 1
-  #153 number: i64
-  #155 bind_item: fn#157 $ sym 1 hidden_arm slot 0:1
-  #157 function: fn#157
-  #168 bind_item: <error> $ sym 21 ha slot 0:18
-  #170 ident: fn#157 sym 1 hidden_arm
-  #171 call: <error> -> instance 2
-  #172 number: i64
+  #105 ident: <error> sym 8 o
+  #108 number: i64
+  #112 number: i64
+  #114 bind_item: <error> $ sym 16 m slot 0:16
+  #118 call: <error>
+  #121 ident: str sym 2 s
+  #130 bind_item: fn#132 $ sym 0 hidden_loop slot 0:0
+  #132 function: fn#132
+  #142 bind_item: <error> $ sym 19 hl slot 0:17
+  #144 ident: fn#132 sym 0 hidden_loop
+  #145 call: <error> -> instance 1
+  #146 number: i64
+  #148 bind_item: fn#150 $ sym 1 hidden_arm slot 0:1
+  #150 function: fn#150
+  #161 bind_item: <error> $ sym 21 ha slot 0:18
+  #163 ident: fn#150 sym 1 hidden_arm
+  #164 call: <error> -> instance 2
+  #165 number: i64
 instance 1 hidden_loop(i64) -> <error>
-  #140 ident: i64 param sym 17 n slot 2:0
-  #143 ident: <error> param sym 18 item slot 3:1
-  #144 ident: i64 sym 17 n
-  #147 number: i64
+  #133 ident: i64 param sym 17 n slot 2:0
+  #136 ident: <error> param sym 18 item slot 3:1
+  #137 ident: i64 sym 17 n
+  #140 number: i64
 instance 2 hidden_arm(i64) -> <error>
-  #158 ident: i64 param sym 20 n slot 4:0
-  #161 ident: i64 sym 20 n
+  #151 ident: i64 param sym 20 n slot 4:0
+  #154 ident: i64 sym 20 n

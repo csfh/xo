@@ -1,2 +1,3 @@
 ; Float prints with enough digits to round-trip (DBL_DECIMAL_DIG = 17).
-print(3.141592653589793)
+/ std/io
+io.print(3.141592653589793)

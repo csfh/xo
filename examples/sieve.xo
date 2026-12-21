@@ -1,4 +1,5 @@
 ; Sieve of Eratosthenes: find all prime numbers up to `limit`.
+/ std/io
 $ primes_up_to = (limit) {
   ~ is_prime = [|]
   ~ is_prime = []
@@ -30,5 +31,5 @@ $ primes_up_to = (limit) {
 
 $ limit = 50
 $ primes = primes_up_to(limit)
-print("primes up to {limit} ({primes.len} found):")
-print(primes)
+io.print("primes up to {limit} ({primes.len} found):")
+io.print(primes)

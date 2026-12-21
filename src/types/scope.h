@@ -93,6 +93,7 @@ typedef enum : uint8_t {
     BIND_TILDE,  /* `~ name = value`: mutable */
     BIND_HASH,   /* `# name = value`: constant (immutable) */
     BIND_PARAM,  /* a function parameter: mutable, like `~` */
+    BIND_MODULE, /* `/ path`: imported module namespace (not a runtime value) */
 } bind_kind_t;
 
 /* Index of a shape in `resolve_t.shapes`, or SHAPE_NONE. */
@@ -208,8 +209,11 @@ typedef struct symbol_t {
     /* Scope and frame slot. */
     local_slot_t slot;
 
-    /* `$`, `~`, `#`, or parameter (mutable, like `~`). */
+    /* `$`, `~`, `#`, parameter (mutable, like `~`), or imported module. */
     bind_kind_t kind;
+
+    /* For BIND_MODULE: target module id in `resolve_t.mods`; else UINT32_MAX. */
+    uint32_t mod_id;
 
     /*
      * True when declared in the file scope: a global. Functions are closed,
@@ -317,9 +321,15 @@ enum : uint8_t {
     RESOLVE_F_UNREACHABLE = 1u << 4,
 
     /*
-     * Call node: a direct call to the builtin `print(x)`.
+     * Call node: a direct call to the privileged `runtime.print_value(x)`.
      */
     RESOLVE_F_BUILTIN_PRINT = 1u << 5,
+
+    /*
+     * Field node: a module-qualified reference (`mod.name`) resolved to an
+     * exported symbol in `symbol_of[node]`.
+     */
+    RESOLVE_F_MOD_REF = 1u << 6,
 };
 
 /*
@@ -351,6 +361,8 @@ typedef struct interp_info_t {
     uint32_t npieces;
 } interp_info_t;
 
+struct module_graph_t;
+
 /*
  * Result of the resolve pass. Every per-node array has `ast->nodes.len`
  * entries and lives in the arena passed to resolve_file().
@@ -358,6 +370,9 @@ typedef struct interp_info_t {
 typedef struct resolve_t {
     /* The tree that was resolved. Not owned. */
     const ast_t *ast;
+
+    /* Loaded module graph when resolved via resolve_modules(), else NULL. */
+    const struct module_graph_t *mods;
 
     /* Every symbol; a symbol's id is its index. Never grows after resolve_file(). */
     symbol_array_t symbols;
@@ -426,6 +441,10 @@ typedef struct resolve_t {
  *   not be used, when an allocation failed.
  */
 [[nodiscard]] resolve_t resolve_file(arena_t *arena, const ast_t *ast, diag_array_t *diags);
+
+/* Resolves a bundled multi-module graph loaded by `loader_load()`. */
+[[nodiscard]] resolve_t resolve_modules(arena_t *arena, const struct module_graph_t *mods,
+                                        diag_array_t *diags);
 
 /*
  * The "not supported yet" message for node `id`, or NULL when the checker

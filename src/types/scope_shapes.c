@@ -2,18 +2,62 @@
  * types/scope_shapes.c - Shape declarations, @ blocks, literals, and field/index writes.
  */
 
+#include "modules/loader.h"
 #include "types/scope_internal.h"
+
+shape_id_t sc_find_shape_in_mod(const resolver_t *r, str_t name) {
+    if (r->mod_shape_maps != nullptr) {
+        void *val = nullptr;
+        if (map_lookup(&r->mod_shape_maps[r->cur_mod], name, &val)) {
+            return (shape_id_t)(uintptr_t)val;
+        }
+        return SHAPE_NONE;
+    }
+    return resolve_find_shape(r->out, name);
+}
 
 void sc_resolve_named_struct(resolver_t *r, node_id_t id, const ast_node_t *node) {
     node_list_t segments = ast_kids(r->ast, node->a);
-    if (segments.len != 1) {
+    shape_id_t sid = SHAPE_NONE;
+    str_t sname = {0};
+    node_id_t err_node = segments.len > 0 ? segments.items[0] : node->a;
+    if (segments.len == 2 && r->mods != nullptr && r->mod_exports != nullptr) {
+        str_t mname = sc_ident_name(r->ast, segments.items[0]);
+        sname = sc_ident_name(r->ast, segments.items[1]);
+        err_node = segments.items[1];
+        symbol_id_t msym = SYMBOL_NONE;
+        if (sc_lookup(r, mname, &msym) != LOOKUP_MISSING &&
+            r->out->symbols.items[msym].kind == BIND_MODULE) {
+            uint32_t tmod = r->out->symbols.items[msym].mod_id;
+            void *raw = nullptr;
+            if (tmod < r->mods->modules.len &&
+                map_lookup(&r->mod_exports[tmod], sname, &raw) && raw != nullptr) {
+                const mod_export_t *exp = raw;
+                if (exp->is_shape) {
+                    sid = exp->shape;
+                } else {
+                    REPORT(r, err_node, "'%.*s.%.*s' is not a shape",
+                           STR_ARG(mname), STR_ARG(sname));
+                    return;
+                }
+            } else {
+                REPORT(r, err_node, "module '%.*s' does not export shape '%.*s'",
+                       STR_ARG(mname), STR_ARG(sname));
+                return;
+            }
+        } else {
+            REPORT(r, node->a, "multi-segment paths are not supported yet in check v0");
+            return;
+        }
+    } else if (segments.len != 1) {
         REPORT(r, node->a, "multi-segment paths are not supported yet in check v0");
         return;
+    } else {
+        sname = sc_ident_name(r->ast, segments.items[0]);
+        sid = sc_find_shape_in_mod(r, sname);
     }
-    str_t sname = sc_ident_name(r->ast, segments.items[0]);
-    shape_id_t sid = resolve_find_shape(r->out, sname);
     if (sid == SHAPE_NONE) {
-        REPORT(r, segments.items[0], "unknown shape '%.*s'", STR_ARG(sname));
+        REPORT(r, err_node, "unknown shape '%.*s'", STR_ARG(sname));
         const ast_node_t *obj = ast_get(r->ast, node->b);
         if (obj != nullptr && obj->kind == AST_OBJECT) {
             node_list_t fields = ast_kids(r->ast, node->b);
@@ -91,7 +135,9 @@ void sc_collect_shapes(resolver_t *r, node_id_t file_block) {
         if (name.ptr == nullptr) {
             continue;
         }
-        if (map_has(&r->out->shape_map, name)) {
+        map_t *smap = r->mod_shape_maps != nullptr ? &r->mod_shape_maps[r->cur_mod]
+                                                     : &r->out->shape_map;
+        if (map_has(smap, name)) {
             REPORT(r, stmt->a, "shape '%.*s' is already declared", STR_ARG(name));
             continue;
         }
@@ -103,7 +149,7 @@ void sc_collect_shapes(resolver_t *r, node_id_t file_block) {
         shape_info_t info = {.name = name, .decl = sid_node};
         map_init(&info.member_map, r->arena);
         if (!array_push(r->arena, &r->out->shapes, info) ||
-            !map_put(&r->out->shape_map, name, (void *)(uintptr_t)sid)) {
+            !map_put(smap, name, (void *)(uintptr_t)sid)) {
             sc_set_oom(r);
             return;
         }
@@ -121,7 +167,7 @@ void sc_collect_shapes(resolver_t *r, node_id_t file_block) {
         if (name.ptr == nullptr) {
             continue;
         }
-        shape_id_t sid = resolve_find_shape(r->out, name);
+        shape_id_t sid = sc_find_shape_in_mod(r, name);
         if (sid == SHAPE_NONE) {
             REPORT(r, stmt->a, "shape '%.*s' is not declared (missing '%% %.*s')",
                    STR_ARG(name), STR_ARG(name));
@@ -327,6 +373,11 @@ void sc_resolve_field_assign(resolver_t *r, const ast_node_t *node) {
         switch (sc_lookup(r, name, &symbol)) {
         case LOOKUP_FOUND: {
             const symbol_t *sym = &r->out->symbols.items[symbol];
+            if (sym->kind == BIND_MODULE) {
+                REPORT(r, node->a, "cannot assign to exported binding of module '%.*s'",
+                       STR_ARG(sym->name));
+                break;
+            }
             r->out->symbol_of[root_id] = symbol;
             if (sym->kind != BIND_TILDE && sym->kind != BIND_PARAM) {
                 const char *why = sym->kind == BIND_HASH ? "it is a constant bound with '#'"

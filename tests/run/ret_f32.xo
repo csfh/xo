@@ -1,2 +1,3 @@
 ; f32 <main> return formatted with FLT_DECIMAL_DIG round-trip precision.
-print(<f32> 1.5)
+/ std/io
+io.print(<f32> 1.5)

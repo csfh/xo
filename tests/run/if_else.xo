@@ -1,4 +1,5 @@
 ; If / else-if / else chains.
+/ std/io
 $ classify = (n) {
   ? n < 0 {
     ^ -1
@@ -27,4 +28,4 @@ $ classify = (n) {
 ? classify(42) == 2 {
   ~ acc = acc + 8
 }
-print(acc)
+io.print(acc)

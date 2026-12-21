@@ -2,6 +2,7 @@
 ; alias surviving overwrite, self-assignment, same RC arg passed twice,
 ; shapes holding RC fields copied/passed/returned, discarded RC returns,
 ; and RC string holes inside interpolated strings.
+/ std/io
 % wrap {
   ~ s
   ~ xs
@@ -34,26 +35,26 @@ $ combine = (a, b) {
 ~ strs = ['init']
 push_rc(strs, 1)
 push_rc(strs, 2)
-print(strs)
+io.print(strs)
 
 ~ a = mk_l(10)
 ~ b = a
 ~ a = mk_l(20)
-print(a)
-print(b)
+io.print(a)
+io.print(b)
 
 ~ a = a
 ~ s = mk_s(7)
 ~ s = s
-print(a)
-print(s)
-print(pair_sum(a, a))
+io.print(a)
+io.print(s)
+io.print(pair_sum(a, a))
 
 $ w1 = wrap{ s: mk_s(3), xs: mk_l(3) }
 $ w2 = roundtrip(w1)
-print(w1)
-print(w2)
+io.print(w1)
+io.print(w2)
 
 mk_s(99)
 mk_l(99)
-print(combine(4, 5))
+io.print(combine(4, 5))

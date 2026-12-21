@@ -1,4 +1,5 @@
 ; nth Fibonacci number via recursion.
+/ std/io
 $ fib = (n) {
   ? n < 2 {
     ^ n
@@ -8,4 +9,4 @@ $ fib = (n) {
   }
 }
 
-print(fib(10))
+io.print(fib(10))

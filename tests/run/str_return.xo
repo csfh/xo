@@ -1,2 +1,3 @@
 ; <main> returning a str prints raw bytes followed by a newline (no quotes).
-print("raw \"output\" ok")
+/ std/io
+io.print("raw \"output\" ok")

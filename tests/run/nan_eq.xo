@@ -1,10 +1,11 @@
 ; IEEE-754 NaN equality/inequality: != and !== are unordered; ==, ===, <, <=, >, >= are ordered.
+/ std/io
 $ nan = 0.0 / 0.0
 ? (nan != nan) && (nan !== nan) && !(nan == nan) && !(nan === nan) &&
   !(nan < 0.0) && !(nan <= 0.0) && !(nan > 0.0) && !(nan >= 0.0) &&
   (nan != 1.0) && !(nan == 1.0) {
-  print(|)
+  io.print(|)
 }
 : {
-  print(_)
+  io.print(_)
 }

@@ -1,2 +1,3 @@
 ; Small unsigned integer <main> return (zero-extended in AOT main wrapper).
-print(<ui8> 255)
+/ std/io
+io.print(<ui8> 255)

@@ -1,4 +1,5 @@
 ; A 2D point shape with default fields, methods, and chaining.
+/ std/io
 % point {
   ~ x = 0
   ~ y = 0
@@ -16,4 +17,4 @@
 }
 
 $ origin = point{}
-print(origin.moved(3, 4).doubled())
+io.print(origin.moved(3, 4).doubled())

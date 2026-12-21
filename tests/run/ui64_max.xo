@@ -1,2 +1,3 @@
 ; Unsigned 64-bit max prints as full decimal.
-print(<ui64> 18446744073709551615)
+/ std/io
+io.print(<ui64> 18446744073709551615)

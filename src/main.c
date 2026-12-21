@@ -32,6 +32,7 @@
 #include "ir/lower.h"
 #include "ir/region.h"
 #include "llvmgen/llvmgen.h"
+#include "modules/loader.h"
 #include "report.h"
 #include "syntax/lexer.h"
 #include "syntax/parser.h"
@@ -320,8 +321,17 @@ static int compare_by_position(const void *left, const void *right) {
  * The diagnostics are then printed in list order, without the notes, and
  * the caller reports the allocation failure.
  */
-static bool print_diags(arena_t *arena, const char *path, const diag_array_t *diags,
-                        const check_note_array_t *notes) {
+static void print_loader_diags(const module_graph_t *mods, const char *fallback) {
+    for (size_t i = 0; i < mods->diags.len; i++) {
+        const char *p = (mods->diag_paths != nullptr && mods->diag_paths[i] != nullptr)
+                            ? mods->diag_paths[i]
+                            : fallback;
+        print_diag(p, "error", &mods->diags.items[i]);
+    }
+}
+
+static bool print_diags_mods(arena_t *arena, const char *path, const module_graph_t *mods,
+                             const diag_array_t *diags, const check_note_array_t *notes) {
     indexed_diag_t *sorted = nullptr;
     if (diags->len > 0 && diags->len <= SIZE_MAX / sizeof *sorted) {
         sorted = arena_alloc(arena, diags->len * sizeof *sorted);
@@ -334,7 +344,8 @@ static bool print_diags(arena_t *arena, const char *path, const diag_array_t *di
     }
     if (sorted == nullptr || (with_notes && first == nullptr)) {
         for (size_t i = 0; i < diags->len; i++) {
-            print_diag(path, "error", &diags->items[i]);
+            const char *p = mods != nullptr ? module_path_for_diag(mods, &diags->items[i], path) : path;
+            print_diag(p, "error", &diags->items[i]);
         }
         return diags->len == 0;
     }
@@ -352,9 +363,25 @@ static bool print_diags(arena_t *arena, const char *path, const diag_array_t *di
     }
     qsort(sorted, diags->len, sizeof *sorted, compare_by_position);
     for (size_t i = 0; i < diags->len; i++) {
-        print_with_notes(path, sorted[i].diag, sorted[i].index, notes, first);
+        const char *p = mods != nullptr ? module_path_for_diag(mods, sorted[i].diag, path) : path;
+        if (mods == nullptr) {
+            print_with_notes(p, sorted[i].diag, sorted[i].index, notes, first);
+        } else {
+            print_diag(p, "error", sorted[i].diag);
+            if (first != nullptr) {
+                for (size_t ni = first[sorted[i].index]; ni < first[sorted[i].index + 1]; ni++) {
+                    const char *np = module_path_for_diag(mods, &notes->items[ni].note, path);
+                    print_diag(np, "note", &notes->items[ni].note);
+                }
+            }
+        }
     }
     return true;
+}
+
+static bool print_diags(arena_t *arena, const char *path, const diag_array_t *diags,
+                        const check_note_array_t *notes) {
+    return print_diags_mods(arena, path, nullptr, diags, notes);
 }
 
 /*
@@ -501,32 +528,41 @@ static int cmd_check(int argc, char **argv) {
         return 1;
     }
 
+    module_graph_t mods = loader_load(arena, argv[0], src, "check");
+    if (mods.oom) {
+        fprintf(stderr, "xo check: out of memory\n");
+        print_loader_diags(&mods, argv[0]);
+        arena_destroy(arena);
+        return 1;
+    }
+
+    int status = mods.diags.len > 0 || !mods.ok ? 1 : 0;
+    if (mods.ast.nodes.len == 0) {
+        print_loader_diags(&mods, argv[0]);
+        arena_destroy(arena);
+        return 1;
+    }
     diag_array_t diags = {};
-    token_array_t tokens = lex_file(arena, src, &diags);
-    if (tokens.len == 0) {
-        fprintf(stderr, "xo check: out of memory\n");
-        print_diags(arena, argv[0], &diags, nullptr);
-        arena_destroy(arena);
-        return 1;
+    if (mods.ntopo == 1) {
+        /* Keep single-file parse/lex and check diagnostics sorted together. */
+        for (size_t i = 0; i < mods.diags.len; i++) {
+            if (!array_push(arena, &diags, mods.diags.items[i])) {
+                fprintf(stderr, "xo check: out of memory\n");
+                arena_destroy(arena);
+                return 1;
+            }
+        }
+    } else {
+        print_loader_diags(&mods, argv[0]);
     }
-
-    ast_t ast = parse_tokens(arena, src, &tokens, &diags);
-    if (ast.oom) {
-        fprintf(stderr, "xo check: out of memory\n");
-        print_diags(arena, argv[0], &diags, nullptr);
-        arena_destroy(arena);
-        return 1;
-    }
-
-    int status = 0;
-    check_t check = check_file(arena, &ast, &diags);
+    check_t check = check_modules(arena, &mods, &diags);
     if (check.oom) {
         fprintf(stderr, "xo check: out of memory\n");
-        print_diags(arena, argv[0], &diags, nullptr);
+        print_diags_mods(arena, argv[0], &mods, &diags, nullptr);
         arena_destroy(arena);
         return 1;
     }
-    if (!print_diags(arena, argv[0], &diags, &check.notes)) {
+    if (!print_diags_mods(arena, argv[0], &mods, &diags, &check.notes)) {
         fprintf(stderr, "xo check: out of memory\n");
         status = 1;
     }
@@ -562,36 +598,30 @@ static int compile_to_ir(arena_t *arena, const char *command, const char *path,
         t0 = xo_now_ns();
     }
 
+    module_graph_t mods = loader_load(arena, path, src, command);
+    if (mods.oom) {
+        fprintf(stderr, "xo %s: out of memory\n", command);
+        print_loader_diags(&mods, path);
+        return 1;
+    }
+    if (mods.diags.len > 0 || !mods.ok) {
+        print_loader_diags(&mods, path);
+        return 1;
+    }
+    if (prof != nullptr) {
+        uint64_t now = xo_now_ns();
+        prof->parse_ns = now - t0;
+        t0 = now;
+    }
+
     diag_array_t diags = {};
-    token_array_t tokens = lex_file(arena, src, &diags);
-    if (tokens.len == 0) {
-        fprintf(stderr, "xo %s: out of memory\n", command);
-        print_diags(arena, path, &diags, nullptr);
-        return 1;
-    }
-    if (prof != nullptr) {
-        prof->lex_ns = xo_now_ns() - t0;
-        t0 = xo_now_ns();
-    }
-
-    ast_t ast = parse_tokens(arena, src, &tokens, &diags);
-    if (ast.oom) {
-        fprintf(stderr, "xo %s: out of memory\n", command);
-        print_diags(arena, path, &diags, nullptr);
-        return 1;
-    }
-    if (prof != nullptr) {
-        prof->parse_ns = xo_now_ns() - t0;
-        t0 = xo_now_ns();
-    }
-
-    check_t check = check_file(arena, &ast, &diags);
+    check_t check = check_modules(arena, &mods, &diags);
     if (check.oom) {
         fprintf(stderr, "xo %s: out of memory\n", command);
-        print_diags(arena, path, &diags, nullptr);
+        print_diags_mods(arena, path, &mods, &diags, nullptr);
         return 1;
     }
-    if (!print_diags(arena, path, &diags, &check.notes)) {
+    if (!print_diags_mods(arena, path, &mods, &diags, &check.notes)) {
         fprintf(stderr, "xo %s: out of memory\n", command);
         return 1;
     }

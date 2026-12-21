@@ -1,20 +1,21 @@
-; Builtin print() across every printable type.
+; Builtin io.print() across every printable type.
+/ std/io
 % point {
   $ x = 1
   $ y = 2
 }
 
-print(<i8> -8)
-print(<i16> -16)
-print(<i32> -32)
-print(<i64> -64)
-print(<ui8> 8)
-print(<ui16> 16)
-print(<ui32> 32)
-print(<ui64> 64)
-print(<f32> 1.5)
-print(2.25)
-print(|)
-print(_)
-print("hello")
-print(point{})
+io.print(<i8> -8)
+io.print(<i16> -16)
+io.print(<i32> -32)
+io.print(<i64> -64)
+io.print(<ui8> 8)
+io.print(<ui16> 16)
+io.print(<ui32> 32)
+io.print(<ui64> 64)
+io.print(<f32> 1.5)
+io.print(2.25)
+io.print(|)
+io.print(_)
+io.print("hello")
+io.print(point{})

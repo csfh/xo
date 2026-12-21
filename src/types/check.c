@@ -33,6 +33,7 @@
  */
 
 #include "types/check.h"
+#include "modules/loader.h"
 
 #include <inttypes.h>
 #include <string.h>
@@ -707,7 +708,8 @@ static type_id_t check_call_at(checker_t *k, node_id_t id, const ast_node_t *nod
     }
     const ast_node_t *callee_node = ast_get(k->c->ast, node->a);
     if (callee_node != nullptr &&
-        (callee_node->kind == AST_FIELD ||
+        ((callee_node->kind == AST_FIELD &&
+          (k->c->names.flags[node->a] & RESOLVE_F_MOD_REF) == 0) ||
          (callee_node->kind == AST_RECEIVER && callee_node->a != NODE_NONE))) {
         return ck_check_method_call_at(k, id, node, base);
     }
@@ -1341,6 +1343,28 @@ static void check_stmt(checker_t *k, node_id_t id) {
  * of the block are not checked, so they add nothing to the return type.
  */
 void ck_check_stmts(checker_t *k, node_id_t block) {
+    if (block == 0 && k->inst == k->main && k->c->names.mods != nullptr) {
+        const module_graph_t *mods = k->c->names.mods;
+        for (uint32_t ti = 0; ti < mods->ntopo && !k->c->oom; ti++) {
+            module_id_t mi = mods->topo_order[ti];
+            const xo_module_t *mod = &mods->modules.items[mi];
+            if (mod->is_entry || mod->is_virtual_runtime) {
+                continue;
+            }
+            node_list_t mstmts = ast_kids(k->c->ast, mod->file_node);
+            for (uint32_t si = 0; si < mstmts.len && !k->c->oom; si++) {
+                node_id_t sid = mstmts.items[si];
+                if (k->c->names.flags[sid] & RESOLVE_F_UNREACHABLE) {
+                    break;
+                }
+                const ast_node_t *st = ast_get(k->c->ast, sid);
+                if (st == nullptr || st->kind == AST_IMPORT || st->kind == AST_EXPORT) {
+                    continue;
+                }
+                check_stmt(k, sid);
+            }
+        }
+    }
     node_list_t stmts = ast_kids(k->c->ast, block);
     for (uint32_t i = 0; i < stmts.len && !k->c->oom; i++) {
         if (k->c->names.flags[stmts.items[i]] & RESOLVE_F_UNREACHABLE) {
@@ -1990,7 +2014,8 @@ static void merge_diags(checker_t *k, map_t *seen, const diag_array_t *list,
     }
 }
 
-check_t check_file(arena_t *arena, const ast_t *ast, diag_array_t *diags) {
+static check_t check_common(arena_t *arena, const ast_t *ast,
+                            const struct module_graph_t *mods, diag_array_t *diags) {
     check_t c = {.ast = ast, .arena = arena};
     if (arena == nullptr || ast == nullptr || ast->oom || ast->nodes.len == 0) {
         c.oom = true;
@@ -2001,7 +2026,8 @@ check_t check_file(arena_t *arena, const ast_t *ast, diag_array_t *diags) {
         c.oom = true;
         return c;
     }
-    c.names = resolve_file(arena, ast, diags);
+    c.names = mods != nullptr ? resolve_modules(arena, mods, diags)
+                              : resolve_file(arena, ast, diags);
     if (c.names.oom) {
         c.oom = true;
         return c;
@@ -2040,6 +2066,18 @@ check_t check_file(arena_t *arena, const ast_t *ast, diag_array_t *diags) {
         }
     }
     return c;
+}
+
+check_t check_file(arena_t *arena, const ast_t *ast, diag_array_t *diags) {
+    return check_common(arena, ast, nullptr, diags);
+}
+
+check_t check_modules(arena_t *arena, const struct module_graph_t *mods, diag_array_t *diags) {
+    if (mods == nullptr) {
+        check_t c = {.oom = true};
+        return c;
+    }
+    return check_common(arena, &mods->ast, mods, diags);
 }
 
 const fn_instance_t *check_instance(const check_t *check, instance_id_t id) {
@@ -2091,7 +2129,9 @@ symbol_id_t check_symbol_of(const check_t *check, instance_id_t id, node_id_t no
         return SYMBOL_NONE;
     }
     const ast_node_t *n = ast_get(check->ast, node);
-    if (n == nullptr || (n->kind != AST_IDENT && n->kind != AST_BIND_ITEM)) {
+    if (n == nullptr || (n->kind != AST_IDENT && n->kind != AST_BIND_ITEM &&
+                         !(n->kind == AST_FIELD &&
+                           (check->names.flags[node] & RESOLVE_F_MOD_REF) != 0))) {
         return SYMBOL_NONE;
     }
     return check->names.symbol_of[node];

@@ -1,5 +1,6 @@
 ; Returning an empty shape from <main>.
+/ std/io
 % empty {
 }
 
-print(empty{})
+io.print(empty{})

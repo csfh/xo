@@ -24,6 +24,7 @@
 #include <string.h>
 
 #include "ir/lower_internal.h"
+#include "modules/loader.h"
 
 /* Records the first non-OOM lowering error message into `arena`. */
 [[gnu::format(printf, 2, 3)]]
@@ -436,6 +437,37 @@ static bool is_fn_type(const lower_t *l, type_id_t id) {
 }
 
 
+static ir_val_t lower_symbol_ref(lower_t *l, node_id_t id, symbol_id_t sym_id, type_id_t ty) {
+    if (sym_id == SYMBOL_NONE) {
+        lw_fail(l, "missing symbol for ident #%" PRIu32, id);
+        return IR_VAL_NONE;
+    }
+    const symbol_t *sym = &l->check->names.symbols.items[sym_id];
+    if (sym->fn_value != NODE_NONE || is_fn_type(l, ty)) {
+        return lw_emit_const_fn(l, ty);
+    }
+    if (sym->kind == BIND_HASH &&
+        (l->check->names.flags[sym->decl] & RESOLVE_F_CONSTANT) != 0) {
+        const ast_node_t *decl = ast_get(l->check->ast, sym->decl);
+        if (decl == nullptr || decl->kind != AST_BIND_ITEM) {
+            lw_fail(l, "invalid '#' constant declaration #%" PRIu32, sym->decl);
+            return IR_VAL_NONE;
+        }
+        type_id_t dummy = TYPE_NONE;
+        const ast_t *saved_hole = l->hole_ast;
+        l->hole_ast = nullptr;
+        ir_val_t cv = lw_lower_const_expr(l, decl->b, TYPE_NONE, &dummy);
+        l->hole_ast = saved_hole;
+        return cv;
+    }
+    if (sym->fn != l->inst->key.fn.node || sym->slot.index >= l->inst->nslots) {
+        lw_fail(l, "missing slot %" PRIu32 " for symbol %" PRIu32 " in instance %" PRIu32,
+             sym->slot.index, sym_id, l->inst->id);
+        return IR_VAL_NONE;
+    }
+    return lw_emit_load_slot(l, sym->slot.index, ty);
+}
+
 ir_val_t lw_lower_expr(lower_t *l, node_id_t id) {
     const ast_t *ast = lw_cur_ast(l);
     const ast_node_t *node = ast_get(ast, id);
@@ -532,37 +564,8 @@ ir_val_t lw_lower_expr(lower_t *l, node_id_t id) {
         return lw_lower_expr(l, node->a);
     case AST_FUNCTION:
         return lw_emit_const_fn(l, ty);
-    case AST_IDENT: {
-        symbol_id_t sym_id = lw_cur_symbol_of(l, id);
-        if (sym_id == SYMBOL_NONE) {
-            lw_fail(l, "missing symbol for ident #%" PRIu32, id);
-            return IR_VAL_NONE;
-        }
-        const symbol_t *sym = &l->check->names.symbols.items[sym_id];
-        if (sym->fn_value != NODE_NONE || is_fn_type(l, ty)) {
-            return lw_emit_const_fn(l, ty);
-        }
-        if (sym->kind == BIND_HASH &&
-            (l->check->names.flags[sym->decl] & RESOLVE_F_CONSTANT) != 0) {
-            const ast_node_t *decl = ast_get(l->check->ast, sym->decl);
-            if (decl == nullptr || decl->kind != AST_BIND_ITEM) {
-                lw_fail(l, "invalid '#' constant declaration #%" PRIu32, sym->decl);
-                return IR_VAL_NONE;
-            }
-            type_id_t dummy = TYPE_NONE;
-            const ast_t *saved_hole = l->hole_ast;
-            l->hole_ast = nullptr;
-            ir_val_t cv = lw_lower_const_expr(l, decl->b, TYPE_NONE, &dummy);
-            l->hole_ast = saved_hole;
-            return cv;
-        }
-        if (sym->fn != l->inst->key.fn.node || sym->slot.index >= l->inst->nslots) {
-            lw_fail(l, "missing slot %" PRIu32 " for symbol %" PRIu32 " in instance %" PRIu32,
-                 sym->slot.index, sym_id, l->inst->id);
-            return IR_VAL_NONE;
-        }
-        return lw_emit_load_slot(l, sym->slot.index, ty);
-    }
+    case AST_IDENT:
+        return lower_symbol_ref(l, id, lw_cur_symbol_of(l, id), ty);
     case AST_UNARY: {
         node_id_t lit = NODE_NONE;
         if (lw_is_negated_number(ast, id, &lit)) {
@@ -619,6 +622,9 @@ ir_val_t lw_lower_expr(lower_t *l, node_id_t id) {
     case AST_NAMED_STRUCT:
         return lw_lower_named_struct(l, id, node, ty);
     case AST_FIELD: {
+        if ((lw_cur_flags_of(l, id) & RESOLVE_F_MOD_REF) != 0) {
+            return lower_symbol_ref(l, id, lw_cur_symbol_of(l, id), ty);
+        }
         ir_val_t base = lw_lower_expr(l, node->a);
         if (l->oom || l->error != nullptr) {
             return IR_VAL_NONE;
@@ -687,7 +693,8 @@ ir_val_t lw_lower_expr(lower_t *l, node_id_t id) {
         }
         const ast_node_t *callee = ast_get(ast, node->a);
         bool is_method = callee != nullptr &&
-                         (callee->kind == AST_FIELD ||
+                         ((callee->kind == AST_FIELD &&
+                           (lw_cur_flags_of(l, node->a) & RESOLVE_F_MOD_REF) == 0) ||
                           (callee->kind == AST_RECEIVER && callee->a != NODE_NONE));
         node_list_t arg_nodes = ast_kids(ast, id);
         uint32_t total = arg_nodes.len + (is_method ? 1u : 0u);
@@ -853,6 +860,8 @@ void lw_lower_stmts(lower_t *l, node_id_t container_id) {
             continue;
         }
         switch (node->kind) {
+        case AST_IMPORT:
+        case AST_EXPORT:
         case AST_PERCENT_SHAPE:
         case AST_AT_SHAPE:
             i++;
@@ -1151,7 +1160,23 @@ static void lower_fn(lower_t *l, const fn_instance_t *inst, ir_fn_t *fn) {
         lw_emit_scope_enter(l, body_scope);
         pushed = true;
     }
-    lw_lower_stmts(l, body_id);
+    if (l->is_main && l->check->names.mods != nullptr) {
+        const module_graph_t *mods = l->check->names.mods;
+        for (uint32_t ti = 0; ti < mods->ntopo && !l->oom && l->error == nullptr; ti++) {
+            module_id_t mi = mods->topo_order[ti];
+            const xo_module_t *mod = &mods->modules.items[mi];
+            if (mod->is_entry || mod->is_virtual_runtime) {
+                continue;
+            }
+            lw_lower_stmts(l, mod->file_node);
+            if (lw_cur_terminated(l)) {
+                break;
+            }
+        }
+    }
+    if (!lw_cur_terminated(l)) {
+        lw_lower_stmts(l, body_id);
+    }
     if (l->oom || l->error != nullptr) {
         return;
     }

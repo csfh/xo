@@ -1,0 +1,8 @@
+; std/io - Standard output via the privileged runtime module.
+/ runtime
+
+$ print = (x) {
+  runtime.print_value(x)
+}
+
+\ print

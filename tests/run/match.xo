@@ -1,4 +1,5 @@
 ; Match with value arms, multi-value arms, : default, float, and | / _ arms.
+/ std/io
 $ kind = (n) {
   | n {
     -1 {
@@ -35,4 +36,4 @@ $ flt_val = (x) {
   }
 }
 
-print(kind(-1) + kind(1) + kind(9) + bool_val(|) + bool_val(_) + flt_val(1.5) + flt_val(2.0))
+io.print(kind(-1) + kind(1) + kind(9) + bool_val(|) + bool_val(_) + flt_val(1.5) + flt_val(2.0))

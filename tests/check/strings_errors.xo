@@ -1,5 +1,6 @@
-; String and print errors: mismatch, ordering/arith unsupported, interpolation,
-; print arity/type errors, print as value, and file-scope binding named print.
+; String and io.print errors: mismatch, ordering/arith unsupported, interpolation,
+; io.print arity/type errors.
+/ std/io
 $ s = "hi"
 $ bad_eq = s == 1
 $ bad_lt = s < "a"
@@ -10,9 +11,7 @@ $ unit_fn = () {
 $ fn_val = (x) {
   ^ x
 }
-print()
-print(1, 2)
-print(unit_fn())
-print(fn_val)
-$ pv = print
-$ print = 1
+io.print()
+io.print(1, 2)
+io.print(unit_fn())
+io.print(fn_val)

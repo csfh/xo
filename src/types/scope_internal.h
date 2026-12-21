@@ -104,6 +104,13 @@ typedef struct fn_ctx_t {
     shape_id_t shape;
 } fn_ctx_t;
 
+/* One exported entry of a resolved module (`\ name`). */
+typedef struct mod_export_t {
+    bool is_shape;
+    symbol_id_t sym;
+    shape_id_t shape;
+} mod_export_t;
+
 /* Walk state. */
 typedef struct resolver_t {
     /* Arena for every table, scope, and message. */
@@ -111,6 +118,18 @@ typedef struct resolver_t {
 
     /* The tree being resolved. */
     const ast_t *ast;
+
+    /* Optional module graph (NULL for standalone single-file resolve). */
+    const struct module_graph_t *mods;
+
+    /* Module currently being resolved (0 for standalone / entry). */
+    uint32_t cur_mod;
+
+    /* Per-module shape maps (`str_t -> shape_id_t`) for isolation. */
+    map_t *mod_shape_maps;
+
+    /* Per-module export maps (`str_t -> mod_export_t *`). */
+    map_t *mod_exports;
 
     /* Where diagnostics go, or NULL. */
     diag_array_t *diags;
@@ -232,6 +251,7 @@ bool sc_fn_return_unsupported(const fn_ctx_t *ctx, bool falls_off, bool option);
 void sc_resolve_interp_string(resolver_t *r, node_id_t id);
 
 /* scope_shapes.c */
+shape_id_t sc_find_shape_in_mod(const resolver_t *r, str_t name);
 void sc_resolve_named_struct(resolver_t *r, node_id_t id, const ast_node_t *node);
 void sc_collect_shapes(resolver_t *r, node_id_t file_block);
 void sc_resolve_shape_block(resolver_t *r, node_id_t stmt_id, const ast_node_t *stmt);

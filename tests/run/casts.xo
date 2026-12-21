@@ -1,4 +1,5 @@
 ; Numeric casts between widths, signed/unsigned, and int/float.
+/ std/io
 $ a = <i64> (<i8> -5)
 $ b = <i64> (<ui8> 200)
 $ c = <i8> (257)
@@ -12,8 +13,8 @@ $ j = <f64> i
 
 ? a == -5 && b == 200 && c == 1 && d == 4294967295 &&
   e == -42.0 && f == 100.0 && g == 3 && h == 7 && j == 1.5 {
-  print(1)
+  io.print(1)
 }
 : {
-  print(0)
+  io.print(0)
 }

@@ -1,23 +1,24 @@
 ; Lists: literals, empty list, .len, indexing, nested lists, aliasing,
 ; element writes, append growth past initial capacity, printing, deep equality.
+/ std/io
 ~ xs = [1, 2, 3]
-print(xs)
-print(xs.len)
-print(xs[0])
-print(xs[2])
+io.print(xs)
+io.print(xs.len)
+io.print(xs[0])
+io.print(xs[2])
 
 ~ empty = [0]
 ~ empty = []
-print(empty)
+io.print(empty)
 ~ empty = [10, 20]
-print(empty)
+io.print(empty)
 
 ; Aliasing (reference semantics): write through alias is visible through original.
 ~ ys = xs
 ~ ys[1] = 99
 ~ ys[] = 4
-print(xs)
-print(ys.len)
+io.print(xs)
+io.print(ys.len)
 
 ; Growth past initial capacity (0 -> 4 -> 8 -> ... -> 512).
 ~ big = [0]
@@ -25,26 +26,26 @@ print(ys.len)
 * i: 0..299 {
   ~ big[] = i * 3
 }
-print(big.len)
-print(big[0])
-print(big[150])
-print(big[299])
+io.print(big.len)
+io.print(big[0])
+io.print(big[150])
+io.print(big[299])
 
 ; Nested lists and quoted strings in lists.
 $ nested = [[1, 2], [], [3, 4, 5]]
-print(nested)
+io.print(nested)
 $ strs = ['a', "b\"c\\d", '']
-print(strs)
+io.print(strs)
 
 ; Structural deep equality.
-print([1, 2, 3] == [1, 2, 3])
-print([1, 2, 3] == [1, 2, 4])
-print([1, 2] == [1, 2, 3])
-print([1, 2] != [1, 3])
-print([1, 2] === [1, 2])
-print([1, 2] !== [1, 2])
-print([[1, 2], []] == [[1, 2], []])
-print([[1, 2], []] != [[1, 3], []])
-print(['hi', 'xo'] == ['hi', 'xo'])
-print(['hi', 'xo'] == ['hi', 'no'])
-print(xs)
+io.print([1, 2, 3] == [1, 2, 3])
+io.print([1, 2, 3] == [1, 2, 4])
+io.print([1, 2] == [1, 2, 3])
+io.print([1, 2] != [1, 3])
+io.print([1, 2] === [1, 2])
+io.print([1, 2] !== [1, 2])
+io.print([[1, 2], []] == [[1, 2], []])
+io.print([[1, 2], []] != [[1, 3], []])
+io.print(['hi', 'xo'] == ['hi', 'xo'])
+io.print(['hi', 'xo'] == ['hi', 'no'])
+io.print(xs)

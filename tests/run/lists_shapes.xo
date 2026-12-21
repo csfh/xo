@@ -1,5 +1,6 @@
 ; Lists in shapes (copying shape shares list ref), shapes in lists,
 ; field-index and field-append writes including through receiver `.`.
+/ std/io
 % pt {
   ~ x = 0
   ~ y = 0
@@ -21,12 +22,12 @@
 ~ b = bag{ items: [1, 2], label: 'a' }
 $ b2 = b
 ~ b.items[] = 3
-print(b)
-print(b2.items)
+io.print(b)
+io.print(b2.items)
 $ b3 = b.push_and_bump(4)
-print(b3)
+io.print(b3)
 
 $ pts = [pt{ x: 1, y: 2 }, pt{ x: 3, y: 4 }]
-print(pts)
-print(pts[1].x)
-print(pts)
+io.print(pts)
+io.print(pts[1].x)
+io.print(pts)

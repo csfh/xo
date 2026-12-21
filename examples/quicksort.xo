@@ -1,4 +1,5 @@
 ; In-place Quicksort using Lomuto partitioning and list reference semantics.
+/ std/io
 $ swap = (xs, i, j) {
   $ tmp = xs[i]
   ~ xs[i] = xs[j]
@@ -39,7 +40,7 @@ $ is_sorted = (xs) {
 }
 
 ~ data = [38, 27, 43, 3, 9, 82, 10, 19, 3, 55, 1]
-print("before: {data}")
+io.print("before: {data}")
 qsort(data, 0, data.len - 1)
-print("after:  {data}")
-print("sorted: {is_sorted(data)}")
+io.print("after:  {data}")
+io.print("sorted: {is_sorted(data)}")

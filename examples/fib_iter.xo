@@ -1,5 +1,6 @@
 ; Iterative Fibonacci: O(n) time, O(1) space.
 ; fib(0) = 0, fib(1) = 1, fib(50) = 12586269025 (fits in i64 up to fib(92)).
+/ std/io
 $ fib_iter = (n) {
   ? n < 2 {
     ^ n
@@ -14,4 +15,4 @@ $ fib_iter = (n) {
   ^ curr
 }
 
-print(fib_iter(50))
+io.print(fib_iter(50))
