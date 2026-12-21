@@ -138,6 +138,7 @@ static void hash_fn_stream(arena_t *arena, xo_blake3_t *h, const ir_module_t *mo
             const ir_inst_t *in = &fn->insts.items[blk->first_inst + i];
             xo_blake3_u8(h, (uint8_t)in->op);
             xo_blake3_u8(h, (uint8_t)in->tok_op);
+            xo_blake3_u8(h, in->flags);
             xo_blake3_u32(h, in->result == IR_VAL_NONE ? UINT32_MAX : canon_id(&vals, in->result));
             hash_type(h, mod, in->type, 0);
             hash_type(h, mod, in->aux_type, 0);

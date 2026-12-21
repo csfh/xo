@@ -593,6 +593,10 @@ static void emit_ir_inst(gen_t *g, const ir_inst_t *in) {
         break;
     }
     case IR_LIST_NEW: {
+        if (!g->has_list_tbaa) {
+            llvmgen_init_list_tbaa(g->ctx, &g->list_tbaa);
+            g->has_list_tbaa = true;
+        }
         type_id_t elem_ty = type_list_elem(g->ir->types, in->type);
         LLVMTypeRef elem_llvm_ty = lg_llvm_type_of(g, elem_ty);
         LLVMTargetDataRef dl = get_alloc_datalayout(g);
@@ -636,63 +640,90 @@ static void emit_ir_inst(gen_t *g, const ir_inst_t *in) {
             LLVMValueRef data = LLVMBuildLoad2(
                 g->builder, ptr_ty, LLVMBuildStructGEP2(g->builder, hdr_ty, list_ptr, 0, "dp"),
                 "data");
+            llvmgen_set_tbaa(data, g->list_tbaa.md_kind, g->list_tbaa.data);
             for (uint32_t k = 0; k < in->list_new.arg_count; k++) {
                 LLVMValueRef idx = LLVMConstInt(i64_ty, k, 0);
                 LLVMValueRef ep = LLVMBuildGEP2(g->builder, elem_llvm_ty, data, &idx, 1, "ep");
                 LLVMValueRef ev = g->vals[fn->args.items[in->list_new.arg_start + k]];
-                LLVMBuildStore(g->builder, ev, ep);
+                LLVMValueRef st = LLVMBuildStore(g->builder, ev, ep);
+                llvmgen_set_tbaa(st, g->list_tbaa.md_kind, g->list_tbaa.elem);
             }
-            LLVMBuildStore(g->builder, cap_val,
-                           LLVMBuildStructGEP2(g->builder, hdr_ty, list_ptr, 1, "lp"));
+            LLVMValueRef st_len = LLVMBuildStore(
+                g->builder, cap_val, LLVMBuildStructGEP2(g->builder, hdr_ty, list_ptr, 1, "lp"));
+            llvmgen_set_tbaa(st_len, g->list_tbaa.md_kind, g->list_tbaa.len);
         }
         out = list_ptr;
         break;
     }
     case IR_LIST_LEN: {
+        if (!g->has_list_tbaa) {
+            llvmgen_init_list_tbaa(g->ctx, &g->list_tbaa);
+            g->has_list_tbaa = true;
+        }
         LLVMTypeRef i64_ty = LLVMInt64TypeInContext(g->ctx);
         LLVMTypeRef hdr_ty = lg_llvm_list_header_type(g->ctx);
         LLVMValueRef lp = g->vals[in->unop.operand];
         out = LLVMBuildLoad2(g->builder, i64_ty,
                              LLVMBuildStructGEP2(g->builder, hdr_ty, lp, 1, "lenp"), "len");
+        llvmgen_set_tbaa(out, g->list_tbaa.md_kind, g->list_tbaa.len);
         break;
     }
     case IR_LIST_GET: {
+        if (!g->has_list_tbaa) {
+            llvmgen_init_list_tbaa(g->ctx, &g->list_tbaa);
+            g->has_list_tbaa = true;
+        }
         LLVMTypeRef ptr_ty = LLVMPointerTypeInContext(g->ctx, 0);
         LLVMTypeRef i64_ty = LLVMInt64TypeInContext(g->ctx);
         LLVMTypeRef hdr_ty = lg_llvm_list_header_type(g->ctx);
         LLVMTypeRef elem_ty = lg_llvm_type_of(g, in->type);
         LLVMValueRef lp = g->vals[in->binop.lhs];
         LLVMValueRef idx64 = idx_to_i64(g, g->vals[in->binop.rhs], in->aux_type);
-        LLVMValueRef len = LLVMBuildLoad2(
-            g->builder, i64_ty, LLVMBuildStructGEP2(g->builder, hdr_ty, lp, 1, "lenp"), "len");
-        LLVMValueRef oob = LLVMBuildICmp(g->builder, LLVMIntUGE, idx64, len, "oob");
-        lg_emit_trap_if(g, oob, "oobtrap");
+        if ((in->flags & IR_F_UNCHECKED) == 0) {
+            LLVMValueRef len = LLVMBuildLoad2(
+                g->builder, i64_ty, LLVMBuildStructGEP2(g->builder, hdr_ty, lp, 1, "lenp"), "len");
+            llvmgen_set_tbaa(len, g->list_tbaa.md_kind, g->list_tbaa.len);
+            LLVMValueRef oob = LLVMBuildICmp(g->builder, LLVMIntUGE, idx64, len, "oob");
+            lg_emit_trap_if(g, oob, "oobtrap");
+        }
         LLVMValueRef data = LLVMBuildLoad2(
             g->builder, ptr_ty, LLVMBuildStructGEP2(g->builder, hdr_ty, lp, 0, "dp"), "data");
+        llvmgen_set_tbaa(data, g->list_tbaa.md_kind, g->list_tbaa.data);
         LLVMValueRef ep = LLVMBuildGEP2(g->builder, elem_ty, data, &idx64, 1, "ep");
         out = LLVMBuildLoad2(g->builder, elem_ty, ep, "lelm");
+        llvmgen_set_tbaa(out, g->list_tbaa.md_kind, g->list_tbaa.elem);
         break;
     }
     case IR_LIST_SET: {
+        if (!g->has_list_tbaa) {
+            llvmgen_init_list_tbaa(g->ctx, &g->list_tbaa);
+            g->has_list_tbaa = true;
+        }
         LLVMTypeRef ptr_ty = LLVMPointerTypeInContext(g->ctx, 0);
         LLVMTypeRef i64_ty = LLVMInt64TypeInContext(g->ctx);
         LLVMTypeRef hdr_ty = lg_llvm_list_header_type(g->ctx);
         LLVMTypeRef elem_ty = lg_llvm_type_of(g, in->aux_type);
         LLVMValueRef lp = g->vals[in->list_set.list];
         LLVMValueRef idx64 = idx_to_i64(g, g->vals[in->list_set.index], in->list_set.index_type);
-        LLVMValueRef len = LLVMBuildLoad2(
-            g->builder, i64_ty, LLVMBuildStructGEP2(g->builder, hdr_ty, lp, 1, "lenp"), "len");
-        LLVMValueRef oob = LLVMBuildICmp(g->builder, LLVMIntUGE, idx64, len, "oob");
-        lg_emit_trap_if(g, oob, "oobtrap");
+        if ((in->flags & IR_F_UNCHECKED) == 0) {
+            LLVMValueRef len = LLVMBuildLoad2(
+                g->builder, i64_ty, LLVMBuildStructGEP2(g->builder, hdr_ty, lp, 1, "lenp"), "len");
+            llvmgen_set_tbaa(len, g->list_tbaa.md_kind, g->list_tbaa.len);
+            LLVMValueRef oob = LLVMBuildICmp(g->builder, LLVMIntUGE, idx64, len, "oob");
+            lg_emit_trap_if(g, oob, "oobtrap");
+        }
         LLVMValueRef data = LLVMBuildLoad2(
             g->builder, ptr_ty, LLVMBuildStructGEP2(g->builder, hdr_ty, lp, 0, "dp"), "data");
+        llvmgen_set_tbaa(data, g->list_tbaa.md_kind, g->list_tbaa.data);
         LLVMValueRef ep = LLVMBuildGEP2(g->builder, elem_ty, data, &idx64, 1, "ep");
         if (ir_type_is_rc_capable(g->ir, in->aux_type)) {
             LLVMValueRef old = LLVMBuildLoad2(g->builder, elem_ty, ep, "oldel");
+            llvmgen_set_tbaa(old, g->list_tbaa.md_kind, g->list_tbaa.elem);
             emit_rc_op_raw(g->ctx, g->mod, g->builder, g->ir->types, g->ir->shapes,
                            g->ir->shape_field_types, in->aux_type, old, false);
         }
-        LLVMBuildStore(g->builder, g->vals[in->list_set.val], ep);
+        LLVMValueRef st = LLVMBuildStore(g->builder, g->vals[in->list_set.val], ep);
+        llvmgen_set_tbaa(st, g->list_tbaa.md_kind, g->list_tbaa.elem);
         return;
     }
     case IR_LIST_RESERVE: {
@@ -737,9 +768,13 @@ static void emit_ir_inst(gen_t *g, const ir_inst_t *in) {
         LLVMTypeRef rparams[4] = {ptr_ty, i64_ty, i64_ty, i64_ty};
         LLVMTypeRef rty = nullptr;
         LLVMValueRef rfn = lg_get_rt_helper(g->mod, g->ctx, "xo_list_reserve", rparams, 4, &rty);
+        if (!g->has_list_tbaa) {
+            llvmgen_init_list_tbaa(g->ctx, &g->list_tbaa);
+            g->has_list_tbaa = true;
+        }
         llvmgen_emit_list_push(g->ctx, g->builder, hdr_ty, g->vals[in->binop.lhs],
                                elem_llvm_ty, elem_size, elem_align, g->vals[in->binop.rhs],
-                               rfn, rty);
+                               rfn, rty, &g->list_tbaa);
         return;
     }
     case IR_STR_BUILD: {

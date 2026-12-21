@@ -98,7 +98,7 @@ fn 0 <main>() -> i64
     scope.enter 4
     %38 = load [i64] slot 7
     %39 = load i64 slot 8
-    %40 = list.get i64 %38, %39
+    %40 = list.get i64 %38, %39 unchecked
     store slot 4, %40
     %41 = load i64 slot 0
     %42 = load i64 slot 4

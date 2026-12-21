@@ -5,6 +5,7 @@
  */
 
 #include "ir/borrow.h"
+#include "ir/bounds.h"
 #include "ir/presize.h"
 #include "ir/rc.h"
 #include "ir/region.h"
@@ -1206,5 +1207,6 @@ bool ir_infer_regions(ir_module_t *mod) {
     if (!ir_presize_lists(mod)) {
         return false;
     }
+    ir_elim_bounds_checks(mod);
     return true;
 }

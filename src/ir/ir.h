@@ -193,12 +193,20 @@ typedef enum : uint8_t {
     IR_TERM_UNREACHABLE,
 } ir_term_kind_t;
 
+/* Instruction flags stored in `ir_inst_t.flags`. */
+enum : uint8_t {
+    IR_F_UNCHECKED = 1u << 0, /* IR_LIST_{GET,SET}: index proven in bounds */
+};
+
 /* One IR instruction inside `ir_fn_t.insts`. */
 typedef struct ir_inst_t {
     ir_op_t op;
 
     /* Operator token for IR_BINOP / IR_UNOP; TOK_EOF otherwise. */
     token_kind_t tok_op;
+
+    /* Bitmask of IR_F_* flags (fits in padding before `result`). */
+    uint8_t flags;
 
     /* Result value id, or IR_VAL_NONE for void/effect instructions. */
     ir_val_t result;

@@ -272,7 +272,7 @@ src/modules/   module loader, directory/cycle resolution, AST bundling (`loader`
 std/           versioned xo standard library (`std/io/io.xo`, `std/str/str.xo`)
 src/syntax/    lexer, parser, and AST helpers
 src/types/     checker: `types`, `scope` (`scope_reach`, `scope_interp`, `scope_shapes`), `check` (`check_interp`, `check_shapes`, `check_print`)
-src/ir/        typed CFG (`ir`, `verify`, `print`), canonical hashing (`hash`), lowering (`lower`, `lower_const`, `lower_interp`, `lower_shapes`, `lower_ctrl`), region inference (`region`), borrowed params (`borrow`), RC insertion (`rc`), and list pre-sizing (`presize`)
+src/ir/        typed CFG (`ir`, `verify`, `print`), canonical hashing (`hash`), lowering (`lower`, `lower_const`, `lower_interp`, `lower_shapes`, `lower_ctrl`), region inference (`region`), borrowed params (`borrow`), RC insertion (`rc`), list pre-sizing (`presize`), and bounds-check elimination (`bounds`)
 src/llvmgen/   LLVM-C lowering (`llvmgen`, `ops`, `print_fmt`, `inline_list`, `inline_rc`), ORC LLJIT/bench runner (`jit`), and AOT emission (`aot`)
 runtime/       standalone C23 runtime (`xo_print`, `xo_alloc`, `xo_list`, `xo_strbuf`, public `xo_rt.h`)
 tests/         unit tests, one program per file

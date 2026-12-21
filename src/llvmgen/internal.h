@@ -16,6 +16,7 @@
 #include "base/arena.h"
 #include "base/array.h"
 #include "ir/ir.h"
+#include "llvmgen/inline_list.h"
 #include "llvmgen/llvmgen.h"
 
 /* Per-module lowering state. */
@@ -44,6 +45,10 @@ typedef struct gen_t {
     /* Lazily declared @llvm.trap() intrinsic. */
     LLVMValueRef trap_fn;
     LLVMTypeRef trap_ty;
+
+    /* Lazily initialized TBAA metadata tags for list headers vs elements. */
+    xo_list_tbaa_t list_tbaa;
+    bool has_list_tbaa;
 
     /* Lazily created host data layout for IR_ALLOC/list/strbuf size/align (never mutates mod). */
     LLVMTargetMachineRef alloc_tm;
