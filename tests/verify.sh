@@ -16,6 +16,9 @@
 
 set -u
 
+# shellcheck source=run_trap.sh
+. "$(dirname "$0")/run_trap.sh"
+
 BIN="${1:-./build/debug/xo}"
 dir=tests/golden/verify
 failures=0
@@ -115,7 +118,7 @@ done
 
 for src in "$dir"/traps/*.xo tests/golden/run/contract_*.xo; do
     name=$(basename "$src" .xo)
-    "$BIN" run "$src" >"$tmp_out" 2>"$tmp_err"
+    run_trap "$BIN" run "$src" >"$tmp_out" 2>"$tmp_err"
     run_rc=$?
     prove "$src"
     rc=$?
