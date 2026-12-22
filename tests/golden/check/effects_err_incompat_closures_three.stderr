@@ -1,0 +1,1 @@
+tests/golden/check/effects_err_incompat_closures_three.xo:35:14: error: incompatible function return types: str and i64

@@ -158,6 +158,9 @@ static void effect_add_exit_type(checker_t *k, effect_ctx_t *eff, node_id_t at_i
         eff->saw_error = true;
         return;
     }
+    if (eff->saw_error && ck_is_callable_type(&k->c->types, ty)) {
+        return;
+    }
     effect_exit_array_t *list = is_err ? &eff->err_exits : &eff->ok_exits;
     type_id_t hint = TYPE_NONE;
     for (size_t i = 0; i < list->len; i++) {
@@ -200,6 +203,7 @@ static void effect_add_exit_type(checker_t *k, effect_ctx_t *eff, node_id_t at_i
             type_id_t unified = ck_unify_callable(k, at_id, existing, ty);
             if (unified == TYPE_ERROR) {
                 eff->saw_error = true;
+                list->items[i].type = TYPE_ERROR;
                 return;
             }
             if (unified == TYPE_UNKNOWN) {

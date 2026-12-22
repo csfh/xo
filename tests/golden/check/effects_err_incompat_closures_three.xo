@@ -1,0 +1,40 @@
+; Bound `&` block with three closure exits (two i64, one str) must report
+; only the return-type incompatibility, without cascading an orphaned group.
+
+/ std/io
+
+$ div = (a, b) {
+  ? b == 0 {
+    ! 'zero'
+  }
+  ^ a / b
+}
+
+$ mk = (n) {
+  & out = {
+    $ q = div(10, n)
+    ? q == 5 {
+      ^ (x) {
+        ^ x * 2
+      }
+    }
+    ? q == 2 {
+      ^ (x) {
+        ^ x + 1
+      }
+    }
+    ^ (x) {
+      ^ 'str'
+    }
+  }
+  ^ out
+}
+
+| mk(2) {
+  $ f {
+    io.print(f(3))
+  }
+  ! e {
+    io.print(e)
+  }
+}
