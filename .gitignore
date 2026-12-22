@@ -18,3 +18,6 @@ build/
 
 # Git worktrees for in-progress branches
 /.worktrees/
+
+# Local Cloudflare Wrangler state (account details, caches)
+.wrangler/
