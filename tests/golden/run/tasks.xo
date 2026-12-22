@@ -522,3 +522,15 @@ $ param_cb = make_param_spawn_cb(|)
   ^ 10
 }
 io.print(r_param_cb)
+
+; 13. Task handle returned from a helper and joined by the caller.
+$ spawn_div_handle = (a, b) {
+  + h = div(a, b)
+  ^ h
+}
+$ h_ret_ok = spawn_div_handle(24, 6)
+$ h_ret_err = spawn_div_handle(24, 0)
+- ret_h_ok = h_ret_ok
+- ret_h_err = h_ret_err
+io.print(ret_h_ok)
+io.print(ret_h_err)

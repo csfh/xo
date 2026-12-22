@@ -572,6 +572,69 @@ static void keep_apart(smt_frame_t *f, const ir_inst_t *in, const ir_fn_t *calle
     }
 }
 
+/* True when `type` is or contains a list with element type `elem`. */
+static bool type_holds_elem_list(const ir_module_t *mod, type_id_t type, type_id_t elem,
+                                 uint32_t depth);
+
+/*
+ * Returns the doubt reason if any live concurrent list writer in `f->st` may
+ * alias a list reachable by `fn` (via its arguments, captures, or indirect
+ * calls) and `fn` reads the heap; otherwise NULL.
+ */
+static const char *call_live_writer(const smt_frame_t *f, const ir_fn_t *fn,
+                                    const smt_sym_t *args, uint32_t nargs) {
+    const smt_enc_t *e = f->e;
+    const ir_module_t *mod = e->prog->mod;
+    const smt_fx_t *fx = &e->prog->fx[fn->id];
+    if ((!fx->reads_heap && !fx->indirect) || e->prog->nlists == 0) {
+        return nullptr;
+    }
+    if (fn->ncaptures > 0 || fx->indirect) {
+        bool rd = fx->reads_data || fx->indirect;
+        bool rl = fx->reads_len || fx->indirect;
+        for (uint32_t list = 0; list < e->prog->nlists; list++) {
+            if (rd) {
+                const smt_writer_t *w = smt_live_writer(e, &f->st.data[list], nullptr);
+                if (w != nullptr) {
+                    return w->why;
+                }
+            }
+            if (rl) {
+                const smt_writer_t *w = smt_live_writer(e, &f->st.len[list], nullptr);
+                if (w != nullptr) {
+                    return w->why;
+                }
+            }
+        }
+        return nullptr;
+    }
+    for (uint32_t i = 0; i < nargs && i < fn->nparams; i++) {
+        type_id_t pt = fn->slots.items[fn->params[i]].type;
+        for (uint32_t list = 0; list < e->prog->nlists; list++) {
+            type_id_t elem = e->prog->lists[list];
+            const char *ref = nullptr;
+            if (type_is_list(mod->types, pt) && type_list_elem(mod->types, pt) == elem) {
+                ref = args[i].term;
+            } else if (!type_holds_elem_list(mod, pt, elem, 0) && !smt_type_has_fn(mod, pt)) {
+                continue;
+            }
+            if (fx->reads_data) {
+                const smt_writer_t *w = smt_live_writer(e, &f->st.data[list], ref);
+                if (w != nullptr) {
+                    return w->why;
+                }
+            }
+            if (fx->reads_len) {
+                const smt_writer_t *w = smt_live_writer(e, &f->st.len[list], ref);
+                if (w != nullptr) {
+                    return w->why;
+                }
+            }
+        }
+    }
+    return nullptr;
+}
+
 void smt_call(smt_frame_t *f, const ir_inst_t *in) {
     smt_enc_t *e = f->e;
     const ir_module_t *mod = e->prog->mod;
@@ -633,17 +696,27 @@ void smt_call(smt_frame_t *f, const ir_inst_t *in) {
                        prove_invariant, &p);
     }
 
-    if (!(bare && small && inline_call(f, fn, SMT_WALK_ASSUME, args, nargs, &ret))) {
-        bool specified = fn->ok_posts.len > 0 || fn->err_posts.len > 0;
+    const char *live_why = call_live_writer(f, fn, args, nargs);
+    if (!(live_why == nullptr && bare && small &&
+          inline_call(f, fn, SMT_WALK_ASSUME, args, nargs, &ret))) {
+        bool specified = live_why == nullptr &&
+                         (fn->ok_posts.len > 0 || fn->err_posts.len > 0);
         str_t name = fn->name;
         const char *why =
-            specified ? nullptr
-                      : smt_fmt(e->arena, "depends on what '%.*s' does, which no "
-                                          "postcondition states", STR_ARG(name));
+            live_why != nullptr ? live_why
+            : specified         ? nullptr
+                                : smt_fmt(e->arena, "depends on what '%.*s' does, which no "
+                                                    "postcondition states", STR_ARG(name));
+        if (live_why != nullptr && checking) {
+            const char *call = smt_fmt(e->arena, "%s: a call of '%.*s'",
+                                       smt_line(e, in->node), STR_ARG(name));
+            smt_oblige(f, SMT_SITE_NONE, UINT32_MAX, call, call, nullptr, "false", nullptr,
+                       "it calls a function that reads a list concurrently written by a task");
+        }
         forget_writes(f, fn, args, nargs, why);
         register_callee_spawn_writers(f, fn, args, nargs);
         if (fn->return_type != TYPE_UNIT) {
-            if (is_function(e, fn)) {
+            if (live_why == nullptr && is_function(e, fn)) {
                 ret.term = smt_define(e, smt_sort(e, fn->return_type),
                                       apply(e, fn, args, nargs));
             } else {
@@ -666,7 +739,9 @@ void smt_call(smt_frame_t *f, const ir_inst_t *in) {
                 smt_facts(e, &f->st, ret.term, fn->return_type, SMT_FACT_INVARIANTS, f->pc);
             f->st.doubt = either(f->st.doubt, lossy);
         }
-        assume_posts(f, fn, args, nargs, ret);
+        if (live_why == nullptr) {
+            assume_posts(f, fn, args, nargs, ret);
+        }
     }
     if (in->result != IR_VAL_NONE) {
         f->vals[in->result] = ret;

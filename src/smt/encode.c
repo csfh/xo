@@ -813,18 +813,60 @@ static void enter_loop(smt_frame_t *f, const cfg_t *cfg, uint32_t li) {
     }
 
     smt_origin_t *org = loop_origins(f, defs, body, written);
+    uint32_t *fdepths = smt_block_frame_depths(e->arena, fn);
     smt_write_array_t writes = {0};
-    if (org == nullptr) {
+    smt_write_array_t spawn_writes = {0};
+    if (org == nullptr || fdepths == nullptr) {
         e->script->oom = true;
         return;
     }
+    uint32_t header_fdepth = loop->header < fn->blocks.len ? fdepths[loop->header] : 0;
+    size_t nfns = mod->fns.len;
     for (uint32_t b = 0; b < fn->blocks.len; b++) {
+        if (!in_set(body, b)) {
+            continue;
+        }
         const ir_block_t *blk = &fn->blocks.items[b];
-        for (uint32_t i = 0; i < blk->inst_count && in_set(body, b); i++) {
-            if (!smt_inst_writes(e->prog, fn, defs, org,
-                                 &fn->insts.items[blk->first_inst + i], &writes)) {
+        uint32_t fd = fdepths[b];
+        for (uint32_t i = 0; i < blk->inst_count; i++) {
+            uint32_t idx = blk->first_inst + i;
+            const ir_inst_t *in = &fn->insts.items[idx];
+            if (in->op == IR_JOIN_FRAME_ENTER) {
+                fd++;
+            } else if (in->op == IR_JOIN_FRAME_EXIT && fd > 0) {
+                fd--;
+            }
+            if (!smt_inst_writes(e->prog, fn, defs, org, in, &writes)) {
                 e->script->oom = true;
                 return;
+            }
+            if (fd <= header_fdepth) {
+                if (in->op == IR_SPAWN && in->spawn.target < nfns &&
+                    smt_spawn_escapes(e->arena, fn, defs, body, loop->header, b, idx)) {
+                    if (!smt_map_writes_through_args(e->arena, fn, defs, org, in->spawn.arg_start,
+                                                     in->spawn.arg_count,
+                                                     &e->prog->fx[in->spawn.target].writes,
+                                                     &spawn_writes)) {
+                        e->script->oom = true;
+                        return;
+                    }
+                } else if (in->op == IR_CALL && in->call.target < nfns) {
+                    if (!smt_map_writes_through_args(e->arena, fn, defs, org, in->call.arg_start,
+                                                     in->call.arg_count,
+                                                     &e->prog->fx[in->call.target].spawn_writes,
+                                                     &spawn_writes)) {
+                        e->script->oom = true;
+                        return;
+                    }
+                } else if (in->op == IR_CALL_INDIRECT) {
+                    for (uint32_t l = 0; l < e->prog->nlists; l++) {
+                        smt_write_t w = {.elem = e->prog->lists[l], .len = true, .any = true};
+                        if (!smt_add_write(e->arena, &spawn_writes, w)) {
+                            e->script->oom = true;
+                            return;
+                        }
+                    }
+                }
             }
         }
     }
@@ -873,6 +915,23 @@ static void enter_loop(smt_frame_t *f, const cfg_t *cfg, uint32_t li) {
         smt_taint(e, &f->st.data[list], ref, elems_known ? nullptr : why);
         smt_invalidate_tasks(f, list, ref,
                              "depends on a list concurrently written while a task runs");
+    }
+
+    /* Tasks spawned inside the loop that outlive an iteration stay live writers after it. */
+    uint32_t loop_frame_uid =
+        f->st.join_frames != nullptr ? f->st.join_frames->uid : UINT32_MAX;
+    const char *sw_why = "depends on a list concurrently written by a task";
+    for (size_t k = 0; k < spawn_writes.len; k++) {
+        const smt_write_t *w = &spawn_writes.items[k];
+        uint32_t list = smt_list_index(e->prog, w->elem);
+        if (list == UINT32_MAX) {
+            continue;
+        }
+        const char *ref = w->any ? nullptr : ref_at(f, w);
+        if (w->len) {
+            smt_add_writer(e, &f->st.len[list], UINT32_MAX, loop_frame_uid, ref, sw_why);
+        }
+        smt_add_writer(e, &f->st.data[list], UINT32_MAX, loop_frame_uid, ref, sw_why);
     }
 
     smt_sym_t entry = {0};

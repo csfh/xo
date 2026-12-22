@@ -66,6 +66,8 @@ typedef struct smt_fx_t {
     smt_write_array_t writes;
     smt_write_array_t spawn_writes; /* writes of tasks that may outlive this function */
     bool reads_heap;
+    bool reads_len;
+    bool reads_data;
     bool nondet;   /* two calls with equal arguments may differ */
     bool indirect; /* calls a function value: anything may change */
     bool recursive;
@@ -102,6 +104,14 @@ bool smt_add_write(arena_t *arena, smt_write_array_t *writes, smt_write_t w);
 /* Adds what instruction `in` of `fn` may change, seen through `slots`. */
 bool smt_inst_writes(smt_program_t *prog, const ir_fn_t *fn, const uint32_t *defs,
                      const smt_origin_t *slots, const ir_inst_t *in, smt_write_array_t *out);
+bool smt_map_writes_through_args(arena_t *arena, const ir_fn_t *fn, const uint32_t *defs,
+                                 const smt_origin_t *slots, uint32_t arg_start,
+                                 uint32_t arg_count, const smt_write_array_t *src,
+                                 smt_write_array_t *out);
+uint32_t *smt_block_frame_depths(arena_t *arena, const ir_fn_t *fn);
+bool smt_spawn_escapes(arena_t *arena, const ir_fn_t *fn, const uint32_t *defs,
+                       const uint64_t *loop_body, uint32_t loop_header, uint32_t start_block,
+                       uint32_t start_inst);
 bool smt_analyze_effects(smt_program_t *prog);
 /*
  * True when the value that instruction `made` of `fn` produces has only been

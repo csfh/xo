@@ -34,4 +34,26 @@ ok      spawn_writer_inner([i64]): 1 obligation
 ok      two_deep_helper_joined_ok(): 4 obligations
 ok      write_after_writer_join_ok(): 4 obligations
 ok      disjoint_list_live_writer_ok(): 4 obligations
-15 ok, 0 failed, 10 unknown
+unknown spawn_in_loop_race()
+  tasks.xo:324: postcondition of 'spawn_in_loop_race': ^ . == 1, at tasks.xo:336: cannot be proven; it depends on a list concurrently written by a task
+unknown spawn_in_loop_helper_race()
+  tasks.xo:340: postcondition of 'spawn_in_loop_helper_race': ^ . == 1, at tasks.xo:350: cannot be proven; it depends on a list concurrently written by a task
+ok      spawn_in_loop_joined_ok(): 4 obligations
+ok      spawn_in_loop_jb_ok(): 4 obligations
+unknown modular_post_small_race()
+  tasks.xo:417: a call of 'set_and_read': it calls a function that reads a list concurrently written by a task
+  tasks.xo:410: postcondition of 'modular_post_small_race': ^ . == 1, at tasks.xo:419: cannot be proven; it depends on a list concurrently written by a task
+ok      set_and_read([i64]): 3 obligations
+unknown modular_post_rec_race()
+  tasks.xo:430: a call of 'rec_set_and_read': it calls a function that reads a list concurrently written by a task
+  tasks.xo:423: postcondition of 'modular_post_rec_race': ^ . == 1, at tasks.xo:432: cannot be proven; it depends on a list concurrently written by a task
+ok      rec_set_and_read([i64], i64): 5 obligations
+unknown modular_no_post_caller_race()
+  tasks.xo:441: a call of 'set_and_read': it calls a function that reads a list concurrently written by a task
+ok      modular_post_disjoint_ok(): 3 obligations
+ok      ret_handle_joined_ok(): 3 obligations
+unknown spawn_writer_handle([i64])
+  tasks.xo:86: precondition of 'set0': ? xs.len > 0, called at tasks.xo:462: cannot be proven; the counterexample did not fail when run
+unknown ret_handle_race()
+  tasks.xo:480: postcondition of 'ret_handle_race': ^ . == 1, at tasks.xo:487: cannot be proven; it depends on a list concurrently written by a task
+21 ok, 0 failed, 17 unknown

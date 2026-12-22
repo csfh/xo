@@ -319,6 +319,174 @@ $ disjoint_list_live_writer_ok = () [
   ^ v
 }
 
+; Writer tasks spawned inside a loop (directly or via helper) stay live after the loop.
+$ spawn_in_loop_race = () [
+  ^ . == 1
+] {
+  ~ xs = [0, 0, 0]
+  ~ i = 0
+  * i < 2 {
+    + {
+      $ ok = set0(xs, 99)
+    }
+    ~ i = i + 1
+  }
+  ~ xs[0] = 1
+  $ v = xs[0]
+  ^ v
+}
+
+$ spawn_in_loop_helper_race = () [
+  ^ . == 1
+] {
+  ~ xs = [0, 0, 0]
+  ~ i = 0
+  * i < 2 {
+    spawn_writer_outer(xs)
+    ~ i = i + 1
+  }
+  ~ xs[0] = 1
+  $ v = xs[0]
+  ^ v
+}
+
+; Joining each iteration's task or wrapping the loop in a join block verifies `ok`.
+$ spawn_in_loop_joined_ok = () [
+  ^ . == 1
+] {
+  ~ xs = [0, 0, 0]
+  ~ i = 0
+  * i < 2 {
+    + h = {
+      $ ok = set0(xs, 99)
+    }
+    - h
+    ~ i = i + 1
+  }
+  ~ xs[0] = 1
+  $ v = xs[0]
+  ^ v
+}
+
+$ spawn_in_loop_jb_ok = () [
+  ^ . == 1
+] {
+  ~ xs = [0, 0, 0]
+  - {
+    ~ i = 0
+    * i < 2 {
+      + {
+        $ ok = set0(xs, 99)
+      }
+      ~ i = i + 1
+    }
+  }
+  ~ xs[0] = 1
+  $ v = xs[0]
+  ^ v
+}
+
+; Modular calls (non-recursive and recursive) reading a list with a live writer must report `unknown`.
+$ set_and_read = (xs) [
+  ? xs.len > 0,
+  ^ . == 1
+] {
+  ~ xs[0] = 1
+  ^ xs[0]
+}
+
+$ rec_set_and_read = (xs, n) [
+  ? xs.len > 0 && n >= 0,
+  ^ . == 1
+] {
+  ? n == 0 {
+    ~ xs[0] = 1
+    ^ xs[0]
+  }
+  ^ rec_set_and_read(xs, n - 1)
+}
+
+$ modular_post_small_race = () [
+  ^ . == 1
+] {
+  ~ xs = [0, 0, 0]
+  + h1 = {
+    $ ok = set0(xs, 99)
+    ^ 0
+  }
+  $ v = set_and_read(xs)
+  - h1
+  ^ v
+}
+
+$ modular_post_rec_race = () [
+  ^ . == 1
+] {
+  ~ xs = [0, 0, 0]
+  + h1 = {
+    $ ok = set0(xs, 99)
+    ^ 0
+  }
+  $ v = rec_set_and_read(xs, 2)
+  - h1
+  ^ v
+}
+
+$ modular_no_post_caller_race = () {
+  ~ xs = [0, 0, 0]
+  + h1 = {
+    $ ok = set0(xs, 99)
+    ^ 0
+  }
+  $ v = set_and_read(xs)
+  - h1
+}
+
+$ modular_post_disjoint_ok = () [
+  ^ . == 1
+] {
+  ~ xs = [0, 0, 0]
+  ~ ys = [0, 0, 0]
+  + h1 = {
+    $ ok = set0(xs, 99)
+    ^ 0
+  }
+  $ v = set_and_read(ys)
+  - h1
+  ^ v
+}
+
+; Handle returned from a helper and joined by the caller.
+$ spawn_writer_handle = (xs) {
+  + h = {
+    $ ok = set0(xs, 99)
+    ^ 0
+  }
+  ^ h
+}
+
+$ ret_handle_joined_ok = () [
+  ^ . == 1
+] {
+  ~ xs = [0, 0, 0]
+  $ h = spawn_writer_handle(xs)
+  - h
+  ~ xs[0] = 1
+  $ v = xs[0]
+  ^ v
+}
+
+$ ret_handle_race = () [
+  ^ . == 1
+] {
+  ~ xs = [0, 0, 0]
+  $ h = spawn_writer_handle(xs)
+  ~ xs[0] = 1
+  $ v = xs[0]
+  - h
+  ^ v
+}
+
 $ a = positive_work(5)
 $ b = call_task_post(5)
 $ c = fallible_task(3)
@@ -337,3 +505,13 @@ $ o = two_deep_helper_live_writer()
 $ p = two_deep_helper_joined_ok()
 $ q = write_after_writer_join_ok()
 $ r = disjoint_list_live_writer_ok()
+$ s = spawn_in_loop_race()
+$ t = spawn_in_loop_helper_race()
+$ u = spawn_in_loop_joined_ok()
+$ v = spawn_in_loop_jb_ok()
+$ w = modular_post_small_race()
+$ x = modular_post_rec_race()
+modular_no_post_caller_race()
+$ y = modular_post_disjoint_ok()
+$ z = ret_handle_joined_ok()
+$ z2 = ret_handle_race()
