@@ -388,8 +388,8 @@ printf '$ f = () {\n  $ x = 1\n  \\ x\n}\nf()\n' >"$mod_dir/nested_exp.xo"
 check_case "mod_export_in_fn" 1 '' "exports are only allowed at file scope" run "$mod_dir/nested_exp.xo"
 
 # XO_STD_DIR override loads std/io from disk instead of #embed.
-mkdir -p "$mod_dir/std/io"
-cat <<'EOF' >"$mod_dir/std/io/io.xo"
+mkdir -p "$mod_dir/std"
+cat <<'EOF' >"$mod_dir/std/io.xo"
 / runtime
 $ print = (x) {
     runtime.print_value("OVERRIDE:{x}")

@@ -68,7 +68,7 @@ BUILD     := build
 RT_SRCS   := $(sort $(wildcard runtime/*.c))
 RT_OBJ    := $(BUILD)/runtime/xo_rt.o
 RT_PIC_OBJS := $(patsubst runtime/%.c,$(BUILD)/runtime/obj/%.o,$(RT_SRCS))
-STD_SRCS  := $(sort $(wildcard std/*/*.xo))
+STD_SRCS  := $(sort $(wildcard std/*.xo))
 SRCS      := $(sort $(shell find src -name '*.c'))
 TEST_SRCS := $(sort $(shell find tests/unit -name '*.c'))
 

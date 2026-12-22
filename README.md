@@ -109,7 +109,7 @@ format is documented in `src/ir/ir.h`).
 `xo run` runs the full pipeline (`lex` -> `parse` -> `check` -> `ir` -> `region` -> `verify` -> `llvmgen`
 -> `LLVMVerifyModule` -> `default<O2>` -> ORC LLJIT). There is no global scope
 and no free `print`; output goes through `/ std/io` and `io.print(x)` (which
-uses `std/io/io.xo` embedded via C23 `#embed` and calls the privileged
+uses `std/io.xo` embedded via C23 `#embed` and calls the privileged
 `runtime.print_value(x)` intrinsic). Top-level `^` never auto-prints; it infers
 the process exit code: `unit` (no `^` or bare `^`) exits `0`, signed/unsigned
 integers exit with their value (low 8 bits for POSIX status), and any other
@@ -429,7 +429,7 @@ src/base/      arena allocator, string slices, growable arrays, hash map, BLAKE3
 src/cache/     per-function content-addressed on-disk `.o` cache, and proven verdicts (`cache`)
 src/smt/       SMT-LIB2 verifier behind `xo verify`: `sorts`, `effects`, `encode`, `inst`, `calls`, `solver`
 src/modules/   module loader (`loader/{io,resolve,loader}`), and C23 `#embed` stdlib (`std_embed`)
-std/           versioned xo standard library (`std/io/io.xo`, `std/str/str.xo`, `std/time/mod.xo`)
+std/           versioned xo standard library (`std/io.xo`, `std/str.xo`, `std/time.xo`)
 src/syntax/    `lexer/{lexer,scan}`, `parser/{parser,nodes,expr,stmt}`, and `ast`
 src/types/     `types/{types,literal,string}`, `scope/{table,expr,const,stmt,scope,interp,reach,shapes}`, `check/{sym,expr,expr_list,stmt,specialize,diag,interp,print,shapes,methods,check}` (umbrella headers stay at `src/types/{types,scope,check}.h`)
 src/ir/        `ir/{types,inst,module}.h` (re-exported by `ir.h`), `lower/`, `region/`, `rc/`, `borrow`, `presize`, `inline/`, `bounds/`, `hash/`, `verify/`, and `print`

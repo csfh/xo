@@ -9,33 +9,33 @@
 #include <string.h>
 
 static const uint8_t std_io_src[] = {
-#embed "../../std/io/io.xo"
+#embed "../../std/io.xo"
 };
 
 static const uint8_t std_str_src[] = {
-#embed "../../std/str/str.xo"
+#embed "../../std/str.xo"
 };
 
 static const uint8_t std_time_src[] = {
-#embed "../../std/time/mod.xo"
+#embed "../../std/time.xo"
 };
 
 static const std_file_t std_files[] = {
     {
         .module_name = "std/io",
-        .rel_path = "std/io/io.xo",
+        .rel_path = "std/io.xo",
         .data = std_io_src,
         .len = sizeof std_io_src,
     },
     {
         .module_name = "std/str",
-        .rel_path = "std/str/str.xo",
+        .rel_path = "std/str.xo",
         .data = std_str_src,
         .len = sizeof std_str_src,
     },
     {
         .module_name = "std/time",
-        .rel_path = "std/time/mod.xo",
+        .rel_path = "std/time.xo",
         .data = std_time_src,
         .len = sizeof std_time_src,
     },

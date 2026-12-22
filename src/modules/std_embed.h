@@ -18,7 +18,7 @@
 /* One embedded stdlib module source file. */
 typedef struct std_file_t {
     const char *module_name; /* e.g. "std/io" */
-    const char *rel_path;    /* e.g. "std/io/io.xo" */
+    const char *rel_path;    /* e.g. "std/io.xo" */
     const uint8_t *data;
     size_t len;
 } std_file_t;
