@@ -18,6 +18,16 @@ test:
 run *args: build
     ./build/xo "$@"
 
+# Build release xo and run the cross-language benchmark suite
+[positional-arguments]
+bench *args: build
+    python3 benchmarks/run.py "$@"
+
+# Build all benchmark implementations and verify stdout parity
+[positional-arguments]
+bench-check *args: build
+    python3 benchmarks/run.py --check-only "$@"
+
 # Remove build artifacts
 clean:
     make clean

@@ -1,0 +1,61 @@
+; Scaled in-place Lomuto Quicksort benchmark (modeled on examples/quicksort.xo).
+; Uses Park-Miller MINSTD PRNG (48271, 2^31 - 1) so generated values are
+; identical across i64 and IEEE-754 safe-integer runtimes.
+/ std/io
+
+# N = 200000
+
+$ swap = (xs, i, j) {
+  $ tmp = xs[i]
+  ~ xs[i] = xs[j]
+  ~ xs[j] = tmp
+}
+
+$ partition = (xs, lo, hi) {
+  $ pivot = xs[hi]
+  ~ i = lo
+  * j: lo..hi - 1 {
+    ? xs[j] <= pivot {
+      swap(xs, i, j)
+      ~ i = i + 1
+    }
+  }
+  swap(xs, i, hi)
+  ^ i
+}
+
+$ qsort = (xs, lo, hi) {
+  ? lo < hi {
+    $ p = partition(xs, lo, hi)
+    qsort(xs, lo, p - 1)
+    qsort(xs, p + 1, hi)
+  }
+}
+
+$ is_sorted = (xs) {
+  ? xs.len < 2 {
+    ^ |
+  }
+  * i: 0..xs.len - 2 {
+    ? xs[i] > xs[i + 1] {
+      ^ _
+    }
+  }
+  ^ |
+}
+
+~ data = [0]
+~ data = []
+~ state = 1
+* i: 0..N - 1 {
+  ~ state = (state * 48271) % 2147483647
+  ~ data[] = state
+}
+
+qsort(data, 0, data.len - 1)
+
+~ sorted_str = 'false'
+? is_sorted(data) {
+  ~ sorted_str = 'true'
+}
+io.print("quicksort({N}): sorted={sorted_str} first={data[0]} mid={data[N / 2]} last={data[N - 1]}")

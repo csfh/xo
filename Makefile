@@ -2,9 +2,11 @@
 #
 #   make         release build: build/xo and build/runtime/xo_rt.o
 #   make debug   ASan/UBSan build: build/debug/xo and build/runtime/xo_rt.o
-#   make test    build and run tests/unit/**/*.c, CLI/cache/watch tests, and
-#                tests/golden/*.sh, in parallel
-#   make clean   remove build/
+#   make test        build and run tests/unit/**/*.c, CLI/cache/watch tests, and
+#                    tests/golden/*.sh, in parallel
+#   make bench       build release xo and run benchmarks/run.py
+#   make bench-check build and verify stdout parity across all benchmarks
+#   make clean       remove build/
 #
 # Release, debug, and test-hooked objects live in separate trees (build/obj,
 # build/debug/obj, and build/debug/test_obj) so switching targets never mixes
@@ -98,7 +100,7 @@ ifneq ($(filter clean,$(MAKECMDGOALS)),)
 .NOTPARALLEL:
 endif
 
-.PHONY: all debug test clean FORCE
+.PHONY: all debug test bench bench-check clean FORCE
 # Keep intermediate test objects around so dependency tracking can reuse them.
 .SECONDARY: $(TEST_OBJS) $(TEST_LIB_OBJS)
 
@@ -173,12 +175,19 @@ test: $(TEST_BINS) $(BUILD)/debug/xo $(BUILD)/xo $(RT_OBJ)
 		'./tests/mem_limit.sh $(BUILD)/debug/xo $(BUILD)/xo' \
 		'./tests/verify.sh $(BUILD)/debug/xo' \
 		'./tests/verify.sh $(BUILD)/xo' \
+		'./tests/bench.sh $(BUILD)/xo' \
 		'./tests/golden/lex.sh $(BUILD)/debug/xo' \
 		'./tests/golden/parse.sh $(BUILD)/debug/xo' \
 		'./tests/golden/check.sh $(BUILD)/debug/xo' \
 		'./tests/golden/ir.sh $(BUILD)/debug/xo' \
 		'./tests/golden/run.sh $(BUILD)/debug/xo' \
 		'./tests/golden/build.sh $(BUILD)/debug/xo'
+
+bench: $(BUILD)/xo $(RT_OBJ)
+	python3 benchmarks/run.py
+
+bench-check: $(BUILD)/xo $(RT_OBJ)
+	python3 benchmarks/run.py --check-only
 
 clean:
 	rm -rf $(BUILD)

@@ -1,0 +1,15 @@
+; Scaled recursive Fibonacci benchmark (modeled on examples/fib.xo).
+/ std/io
+
+# N = 36
+
+$ fib = (n) {
+  ? n < 2 {
+    ^ n
+  }
+  : {
+    ^ fib(n - 1) + fib(n - 2)
+  }
+}
+
+io.print("fib({N}) = {fib(N)}")

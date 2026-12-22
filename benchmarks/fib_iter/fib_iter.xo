@@ -1,0 +1,30 @@
+; Scaled iterative Fibonacci benchmark (modeled on examples/fib_iter.xo).
+; Uses a data-dependent sequence of inputs in 40..75 so compilers cannot
+; hoist or constant-fold the loop while staying within exact i64 and JS
+; safe-integer bounds.
+/ std/io
+
+# ROUNDS = 1000000
+# MOD = 1000000007
+
+$ fib_iter = (n) {
+  ? n < 2 {
+    ^ n
+  }
+  ~ prev = 0
+  ~ curr = 1
+  * i: 2..n {
+    $ next = prev + curr
+    ~ prev = curr
+    ~ curr = next
+  }
+  ^ curr
+}
+
+~ acc = 0
+* r: 1..ROUNDS {
+  $ n = 40 + (acc % 36)
+  ~ acc = (acc + fib_iter(n)) % MOD
+}
+
+io.print("fib_iter({ROUNDS}) = {acc}")

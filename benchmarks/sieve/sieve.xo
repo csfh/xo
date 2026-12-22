@@ -1,0 +1,41 @@
+; Scaled Sieve of Eratosthenes benchmark (modeled on examples/sieve.xo).
+/ std/io
+
+# LIMIT = 5000000
+
+$ primes_up_to = (limit) {
+  ~ is_prime = [|]
+  ~ is_prime = []
+  * i: 0..limit {
+    ~ is_prime[] = i >= 2
+  }
+
+  ~ p = 2
+  * p * p <= limit {
+    ? is_prime[p] {
+      ~ m = p * p
+      * m <= limit {
+        ~ is_prime[m] = _
+        ~ m = m + p
+      }
+    }
+    ~ p = p + 1
+  }
+
+  ~ primes = [0]
+  ~ primes = []
+  * i: 0..limit {
+    ? is_prime[i] {
+      ~ primes[] = i
+    }
+  }
+  ^ primes
+}
+
+$ primes = primes_up_to(LIMIT)
+~ total = 0
+* p: primes {
+  ~ total = total + p
+}
+$ last = primes[primes.len - 1]
+io.print("primes up to {LIMIT}: count={primes.len} sum={total} last={last}")

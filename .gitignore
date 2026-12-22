@@ -21,3 +21,7 @@ build/
 
 # Local Cloudflare Wrangler state (account details, caches)
 .wrangler/
+
+# Python bytecode caches
+__pycache__/
+*.pyc
