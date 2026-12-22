@@ -76,7 +76,8 @@ void ck_check_postconditions(checker_t *k) {
         }
         bool err = clause->op == TOK_BANG;
         if (err && !is_res) {
-            if (!type_is_sentinel(inst->return_type)) {
+            if (ck_inst_info(k, inst)->has_unbound_effect &&
+                !type_is_sentinel(inst->return_type)) {
                 REPORT(k, clauses.items[i],
                        "'!' postcondition on a function that never returns an error");
             }

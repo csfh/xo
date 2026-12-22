@@ -256,7 +256,8 @@ for name in \
     contract_leak \
     effects \
     effects_rc \
-    effects_top_err; do
+    effects_top_err \
+    top_err; do
     src="tests/golden/run/${name}.xo"
     expected="tests/golden/run/${name}.stdout"
     expected_err="tests/golden/run/${name}.stderr"

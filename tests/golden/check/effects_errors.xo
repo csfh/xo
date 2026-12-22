@@ -72,6 +72,22 @@ $ bad_contract = (n)
   ^ n
 }
 
+; `!` postcondition on functions that never return an error (reported once each)
+$ err_post_plain = (n)
+  ! . == 'never'
+{
+  ^ n
+}
+
+$ err_post_infallible_eff = (n)
+  ! . == 'never'
+{
+  & {
+    $ y = n + 1
+  }
+  ^ n
+}
+
 ; Spawn and join remain unsupported
 + spawned = fail_str(1)
 - spawned
@@ -79,3 +95,5 @@ $ bad_contract = (n)
 $ r1 = mismatch_explicit(1)
 $ r2 = mismatch_two(1)
 $ r3 = bad_contract(1)
+$ r4 = err_post_plain(1)
+$ r5 = err_post_infallible_eff(1)

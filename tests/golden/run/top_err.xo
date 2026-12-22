@@ -1,0 +1,10 @@
+; Plain top-level `!` outside any effect block prints the unhandled error
+; payload to stderr, releases live RC values, skips later code, and exits 1.
+
+/ std/io
+
+$ label = "top:{1}"
+$ items = [label, "drop:{2}"]
+io.print('before')
+! "plain {label}"
+io.print("after: {items[0]}")

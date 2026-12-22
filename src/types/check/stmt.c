@@ -385,8 +385,18 @@ static void fold_return_slot(checker_t *k, node_id_t id, node_id_t expr, type_id
         char b[64];
         const char *who = ck_fn_label(k, inst);
         if (is_err) {
-            REPORT(k, id, "error return type mismatch: this '!' returns %s, but %s returns error %s",
-                   ck_tname(k, type, a), who, ck_tname(k, *slot, b));
+            const ast_node_t *at_node = ast_get(k->c->ast, id);
+            bool from_call = at_node != nullptr && at_node->kind == AST_CALL;
+            if (from_call) {
+                REPORT(k, id,
+                       "error return type mismatch: this unwrapped call returns error %s, "
+                       "but %s returns error %s",
+                       ck_tname(k, type, a), who, ck_tname(k, *slot, b));
+            } else {
+                REPORT(k, id,
+                       "error return type mismatch: this '!' returns %s, but %s returns error %s",
+                       ck_tname(k, type, a), who, ck_tname(k, *slot, b));
+            }
         } else {
             REPORT(k, id, "return type mismatch: this '^' returns %s, but %s returns %s",
                    ck_tname(k, type, a), who, ck_tname(k, *slot, b));
