@@ -375,7 +375,7 @@ static void detect_main_stack_bounds(uintptr_t sp_hint) {
             if (sscanf(line, "%llx-%llx", &lo, &hi) != 2) {
                 continue;
             }
-            bool contains_sp = (uintptr_t)lo <= sp_hint && sp_hint <= (uintptr_t)hi;
+            bool contains_sp = (uintptr_t)lo <= sp_hint && sp_hint < (uintptr_t)hi;
             bool has_tag = strstr(line, "[stack]") != nullptr;
             if (contains_sp || has_tag) {
                 mapped_lo = (uintptr_t)lo;
