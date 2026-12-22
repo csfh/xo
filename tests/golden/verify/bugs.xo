@@ -1,8 +1,8 @@
 / std/io
 
-$ half = (n)
+$ half = (n) [
   ? n >= 0
-{
+] {
   ^ n / 2
 }
 
@@ -10,15 +10,15 @@ $ bad_pre = (n) {
   ^ half(n - 1)
 }
 
-$ bad_post = (n)
+$ bad_post = (n) [
   ^ . > n
-{
+] {
   ^ n + 1
 }
 
-$ oob = (xs, i)
+$ oob = (xs, i) [
   ? i >= 0 && i <= xs.len
-{
+] {
   ^ xs[i]
 }
 

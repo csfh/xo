@@ -1,207 +1,207 @@
 / std/io
 
-$ div_nn = (a, b)
-  ? a == -7 && b == 2
+$ div_nn = (a, b) [
+  ? a == -7 && b == 2,
   ^ . != -3
-{
+] {
   ^ a / b
 }
 
 io.print(div_nn(-7, 2))
 
-$ rem_nn = (a, b)
-  ? a == -7 && b == 2
+$ rem_nn = (a, b) [
+  ? a == -7 && b == 2,
   ^ . != -1
-{
+] {
   ^ a % b
 }
 
 io.print(rem_nn(-7, 2))
 
-$ div_pn = (a, b)
-  ? a == 7 && b == -2
+$ div_pn = (a, b) [
+  ? a == 7 && b == -2,
   ^ . != -3
-{
+] {
   ^ a / b
 }
 
 io.print(div_pn(7, -2))
 
-$ rem_pn = (a, b)
-  ? a == 7 && b == -2
+$ rem_pn = (a, b) [
+  ? a == 7 && b == -2,
   ^ . != 1
-{
+] {
   ^ a % b
 }
 
 io.print(rem_pn(7, -2))
 
-$ div_mm = (a, b)
-  ? a == -7 && b == -2
+$ div_mm = (a, b) [
+  ? a == -7 && b == -2,
   ^ . != 3
-{
+] {
   ^ a / b
 }
 
 io.print(div_mm(-7, -2))
 
-$ add_u8 = (a, b)
-  ? a == 250 && b == 10
+$ add_u8 = (a, b) [
+  ? a == 250 && b == 10,
   ^ . != 4
-{
+] {
   ^ a + b
 }
 
 io.print(add_u8(<ui8> (250), <ui8> (10)))
 
-$ sub_u8 = (a, b)
-  ? a == 0 && b == 1
+$ sub_u8 = (a, b) [
+  ? a == 0 && b == 1,
   ^ . != 255
-{
+] {
   ^ a - b
 }
 
 io.print(sub_u8(<ui8> (0), <ui8> (1)))
 
-$ add_s8 = (a, b)
-  ? a == 127 && b == 1
+$ add_s8 = (a, b) [
+  ? a == 127 && b == 1,
   ^ . != -128
-{
+] {
   ^ a + b
 }
 
 io.print(add_s8(<i8> (127), <i8> (1)))
 
-$ sub_s8 = (a, b)
-  ? a == -128 && b == 1
+$ sub_s8 = (a, b) [
+  ? a == -128 && b == 1,
   ^ . != 127
-{
+] {
   ^ a - b
 }
 
 io.print(sub_s8(<i8> (-128), <i8> (1)))
 
-$ mul_s8 = (a, b)
-  ? a == 100 && b == 3
+$ mul_s8 = (a, b) [
+  ? a == 100 && b == 3,
   ^ . != 44
-{
+] {
   ^ a * b
 }
 
 io.print(mul_s8(<i8> (100), <i8> (3)))
 
-$ mul_u64 = (a, b)
-  ? a == 4294967296 && b == 4294967296
+$ mul_u64 = (a, b) [
+  ? a == 4294967296 && b == 4294967296,
   ^ . != 0
-{
+] {
   ^ a * b
 }
 
 io.print(mul_u64(<ui64> (4294967296), <ui64> (4294967296)))
 
-$ shr_neg = (a)
-  ? a == -5
+$ shr_neg = (a) [
+  ? a == -5,
   ^ . != -3
-{
+] {
   ^ a >> 1
 }
 
 io.print(shr_neg(-5))
 
-$ shl_min = (a)
-  ? a == 1
+$ shl_min = (a) [
+  ? a == 1,
   ^ . != -9223372036854775808
-{
+] {
   ^ a << 63
 }
 
 io.print(shl_min(1))
 
-$ shl_u8 = (a)
-  ? a == 200
+$ shl_u8 = (a) [
+  ? a == 200,
   ^ . != 144
-{
+] {
   ^ a << 1
 }
 
 io.print(shl_u8(<ui8> (200)))
 
-$ shl_mask = (a)
-  ? a == 5
+$ shl_mask = (a) [
+  ? a == 5,
   ^ . != 10
-{
+] {
   ^ a << 65
 }
 
 io.print(shl_mask(5))
 
-$ neg_s8 = (a)
-  ? a == -128
+$ neg_s8 = (a) [
+  ? a == -128,
   ^ . != -128
-{
+] {
   ^ -a
 }
 
 io.print(neg_s8(<i8> (-128)))
 
-$ not_s = (a)
-  ? a == 5
+$ not_s = (a) [
+  ? a == 5,
   ^ . != -6
-{
+] {
   ^ ~a
 }
 
 io.print(not_s(5))
 
-$ not_u8 = (a)
-  ? a == 5
+$ not_u8 = (a) [
+  ? a == 5,
   ^ . != 250
-{
+] {
   ^ ~a
 }
 
 io.print(not_u8(<ui8> (5)))
 
-$ cast_s8 = (a)
-  ? a == 200
+$ cast_s8 = (a) [
+  ? a == 200,
   ^ . != -56
-{
+] {
   ^ <i8> (a)
 }
 
 io.print(cast_s8(200))
 
-$ cast_u8 = (a)
-  ? a == -1
+$ cast_u8 = (a) [
+  ? a == -1,
   ^ . != 255
-{
+] {
   ^ <ui8> (a)
 }
 
 io.print(cast_u8(-1))
 
-$ cast_wide = (a)
-  ? a == -3
+$ cast_wide = (a) [
+  ? a == -3,
   ^ . != -3
-{
+] {
   ^ <i64> (a)
 }
 
 io.print(cast_wide(<i8> (-3)))
 
-$ cast_s_u64 = (a)
-  ? a == -1
+$ cast_s_u64 = (a) [
+  ? a == -1,
   ^ . != 18446744073709551615
-{
+] {
   ^ <ui64> (a)
 }
 
 io.print(cast_s_u64(-1))
 
-$ mod_u8 = (a, b)
-  ? a == 7 && b == 3
+$ mod_u8 = (a, b) [
+  ? a == 7 && b == 3,
   ^ . != 1
-{
+] {
   ^ a % b
 }
 

@@ -1,9 +1,9 @@
 / std/io
 
-$ clamp = (x, lo, hi)
-  ? lo <= hi
+$ clamp = (x, lo, hi) [
+  ? lo <= hi,
   ^ . >= lo && . <= hi
-{
+] {
   ? x < lo {
     ^ lo
   }

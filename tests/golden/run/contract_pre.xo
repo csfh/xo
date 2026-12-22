@@ -2,9 +2,9 @@
 
 / std/io
 
-$ head = (xs, name)
+$ head = (xs, name) [
   ? xs.len > 0
-{
+] {
   ^ "{name}: {xs[0]}"
 }
 

@@ -77,9 +77,9 @@ static void test_index_is_guarded(void) {
 
 static void test_strings_and_interpolation(void) {
     smt_fixture_t f;
-    fixture_compile(&f, "$ f = (n, b)\n"
+    fixture_compile(&f, "$ f = (n, b) [\n"
                         "  ^ . != 'x'\n"
-                        "{\n"
+                        "] {\n"
                         "  ^ \"a{n}{b}\"\n"
                         "}\n"
                         "f(1, |)\n");
@@ -97,8 +97,8 @@ static void test_strings_and_interpolation(void) {
 /* Floats have no model, in a value or inside one. */
 static void test_floats_are_doubted(void) {
     smt_fixture_t f;
-    fixture_compile(&f, "$ direct = (x)\n  ^ . > 0.0\n{\n  ^ x * 2.0\n}\n"
-                        "$ inside = (v)\n  ^ .\n{\n  ^ v == v\n}\n"
+    fixture_compile(&f, "$ direct = (x) [\n  ^ . > 0.0\n] {\n  ^ x * 2.0\n}\n"
+                        "$ inside = (v) [\n  ^ .\n] {\n  ^ v == v\n}\n"
                         "direct(1.5)\n"
                         "inside([1.5])\n");
     REQUIRE(f.ok);
@@ -117,9 +117,9 @@ static void test_function_values_are_not_checked(void) {
     smt_fixture_t f;
     fixture_compile(&f, "$ g = (x) {\n  ^ x\n}\n"
                         "$ h = (x) {\n  ^ x + 1\n}\n"
-                        "$ pick = (i)\n"
+                        "$ pick = (i) [\n"
                         "  ? i >= 0 && i < 2\n"
-                        "{\n"
+                        "] {\n"
                         "  ~ fs = [g, h]\n"
                         "  ^ fs[i](5)\n"
                         "}\n"

@@ -1,14 +1,14 @@
 / std/io
 
-$ poke = (g) ? g.len > 0 && g[0].len > 0 {
+$ poke = (g) [? g.len > 0 && g[0].len > 0] {
   ~ row = g[0]
   ~ row[0] = 3
 }
 
-$ f = (g)
-  ? g.len > 0 && g[0].len > 0
+$ f = (g) [
+  ? g.len > 0 && g[0].len > 0,
   ^ . == 0
-{
+] {
   ~ row = g[0]
   ~ row[0] = 0
   poke(g)

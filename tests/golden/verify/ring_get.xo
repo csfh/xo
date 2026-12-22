@@ -1,9 +1,9 @@
 / std/io
 
-$ ring_get = (xs, i)
-  ? xs.len > 0
+$ ring_get = (xs, i) [
+  ? xs.len > 0,
   ? i >= 0
-{
+] {
   ^ xs[i % xs.len]
 }
 

@@ -7,15 +7,15 @@
 /* A contract stands for the callee: its posts are all a caller learns. */
 static void test_contracts_at_calls(void) {
     smt_fixture_t f;
-    fixture_compile(&f, "$ inc = (n)\n"
-                        "  ? n < 100\n"
+    fixture_compile(&f, "$ inc = (n) [\n"
+                        "  ? n < 100,\n"
                         "  ^ . > n\n"
-                        "{\n"
+                        "] {\n"
                         "  ^ n + 1\n"
                         "}\n"
-                        "$ f = (n)\n"
+                        "$ f = (n) [\n"
                         "  ^ . > n\n"
-                        "{\n"
+                        "] {\n"
                         "  ^ inc(n)\n"
                         "}\n"
                         "f(1)\n");
@@ -37,7 +37,7 @@ static void test_contracts_at_calls(void) {
 static void test_bare_callees_are_evaluated_in_place(void) {
     smt_fixture_t f;
     fixture_compile(&f, "$ half = (n) {\n  ^ n / 2\n}\n"
-                        "$ f = (n)\n  ^ . == 5\n{\n  ^ half(n)\n}\n"
+                        "$ f = (n) [\n  ^ . == 5\n] {\n  ^ half(n)\n}\n"
                         "f(10)\n");
     REQUIRE(f.ok);
     smt_script_t *s = fixture_encode(&f, "f");
@@ -55,10 +55,10 @@ static void test_unspecified_callees_are_doubted(void) {
                         "    ~ xs[i] = 5\n"
                         "  }\n"
                         "}\n"
-                        "$ f = (xs)\n"
-                        "  ? xs.len > 0\n"
+                        "$ f = (xs) [\n"
+                        "  ? xs.len > 0,\n"
                         "  ^ . == 0\n"
-                        "{\n"
+                        "] {\n"
                         "  ~ xs[0] = 0\n"
                         "  set(xs)\n"
                         "  ^ xs[0]\n"
@@ -77,7 +77,7 @@ static void test_unspecified_callees_are_doubted(void) {
 /* A caller proves what its callee assumes about an argument's shape. */
 static void test_shape_invariants_of_arguments(void) {
     smt_fixture_t f;
-    fixture_compile(&f, "% Box {\n  ~ xs\n} ? .xs.len > 0\n"
+    fixture_compile(&f, "% Box [? .xs.len > 0] {\n  ~ xs\n}\n"
                         "$ first = (b) {\n  ^ b.xs[0]\n}\n"
                         "$ f = () {\n"
                         "  ~ b = Box { xs: [1] }\n"

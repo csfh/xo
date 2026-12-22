@@ -1,6 +1,6 @@
 / std/time
 
-$ after_start = (x) ? time.now_ms() > x {
+$ after_start = (x) [? time.now_ms() > x] {
   ^ x
 }
 

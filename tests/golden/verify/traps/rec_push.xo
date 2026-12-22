@@ -1,17 +1,17 @@
 / std/io
 
-$ rec = (xs, n)
+$ rec = (xs, n) [
   ? n >= 0
-{
+] {
   ? n > 0 {
     ~ xs[] = n
     rec(xs, n - 1)
   }
 }
 
-$ f = (ys)
+$ f = (ys) [
   ^ . == 0
-{
+] {
   ~ before = ys.len
   rec(ys, 2)
   ^ ys.len - before

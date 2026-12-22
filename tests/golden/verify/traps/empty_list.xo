@@ -1,9 +1,9 @@
 / std/io
 
-$ f = (xs)
-  ? xs.len == 0
+$ f = (xs) [
+  ? xs.len == 0,
   ^ _
-{
+] {
   * x: xs {
   }
   ^ 0

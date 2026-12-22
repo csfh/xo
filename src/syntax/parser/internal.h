@@ -60,7 +60,7 @@ typedef struct parser_t {
     diag_array_t *diags;
     uint32_t count, pos, quiet_at;
     int paren, bracket, block, object, depth;
-    bool in_comma, in_clause, oom, stuck, deep_reported;
+    bool in_comma, oom, stuck, deep_reported;
     size_t steps, fuel;
     ast_node_t sink, *nodes;
     struct { node_id_t owner, child; } *stack;
@@ -137,11 +137,12 @@ void ps_check_separator(parser_t *p);
 
 /* contracts.c */
 
-/* Where clauses sit: between a function's ")" and "{", a loop header and "{", or after a shape. */
+/* Where contract lists sit: between a function's ")", a loop header, or a shape name and "{". */
 typedef enum : uint8_t { CLAUSE_FUNCTION, CLAUSE_LOOP, CLAUSE_SHAPE } clause_site_t;
 
-bool ps_function_follows(const parser_t *p, uint32_t close, bool group);
-bool ps_at_clause(const parser_t *p, clause_site_t site);
+bool ps_function_follows(const parser_t *p, uint32_t close);
+bool ps_looks_like_contract_list(const parser_t *p, uint32_t lbracket);
+bool ps_at_contract_list(const parser_t *p, clause_site_t site);
 node_id_t ps_parse_contracts(parser_t *p, clause_site_t site);
 void ps_parse_loop_clauses(parser_t *p, node_id_t loop);
 node_id_t ps_parse_clause_body(parser_t *p);

@@ -14,6 +14,8 @@ typedef struct counts_t {
     size_t diags;
     size_t functions;
     size_t ifs;
+    size_t loops;
+    size_t indices;
     size_t clauses;
     size_t requires; /* "?" */
     size_t ensures;  /* "^" */
@@ -36,6 +38,8 @@ static counts_t parse(const char *text) {
         const ast_node_t *node = &ast.nodes.items[i];
         n.functions += node->kind == AST_FUNCTION ? 1 : 0;
         n.ifs += node->kind == AST_IF ? 1 : 0;
+        n.loops += node->kind == AST_LOOP ? 1 : 0;
+        n.indices += node->kind == AST_INDEX ? 1 : 0;
         if (node->kind == AST_CONTRACT) {
             n.clauses++;
             n.requires += node->op == TOK_QUESTION ? 1 : 0;
@@ -48,77 +52,98 @@ static counts_t parse(const char *text) {
 }
 
 static void test_function_clauses(void) {
-    counts_t n = parse("$ f = (x, lo) ? lo > 0 ? x > lo ^ . > 0 ! . == 'no' {\n  ^ x\n}\n");
+    counts_t n = parse("$ f = (x, lo) [? lo > 0, ? x > lo, ^ . > 0, ! . == 'no'] {\n  ^ x\n}\n");
     CHECK(n.diags == 0);
     CHECK(n.functions == 1 && n.clauses == 4);
     CHECK(n.requires == 2 && n.ensures == 1 && n.errors == 1);
 
-    n = parse("$ f = (x)\n  ? x > 0\n  ^ . >= x &&\n    . > 0\n{\n  ^ x\n}\n");
+    n = parse("$ f = (x) [\n  ? x > 0,\n  ^ . >= x &&\n    . > 0\n] {\n  ^ x\n}\n");
     CHECK(n.diags == 0);
     CHECK(n.functions == 1 && n.requires == 1 && n.ensures == 1);
+
+    /* Empty contract list and free newline placement around `[` / `]` / `{`. */
+    n = parse("$ f = (a, b) []\n{\n  ^ a + b\n}\n");
+    CHECK(n.diags == 0 && n.functions == 1 && n.clauses == 0);
+
+    n = parse("$ f = (a, b)\n[\n  ? b > 0\n]\n{\n  ^ a / b\n}\n");
+    CHECK(n.diags == 0 && n.functions == 1 && n.requires == 1);
+
+    /* XOR `^` works naturally inside bracketed clauses. */
+    n = parse("$ f = (a, b) [? a ^ b > 0, ^ . == a ^ b] {\n  ^ a ^ b\n}\n");
+    CHECK(n.diags == 0 && n.functions == 1 && n.requires == 1 && n.ensures == 1);
 }
 
 static void test_loop_and_shape_clauses(void) {
-    counts_t n = parse("~ s = 0\n* i: 0..3 ? s >= 0 ? s < 100 {\n  ~ s = s + i\n}\n");
-    CHECK(n.diags == 0 && n.requires == 2);
-    n = parse("* i < 3\n  ? i >= 0\n{\n}\n");
-    CHECK(n.diags == 0 && n.requires == 1);
-    n = parse("% Range {\n  ~ lo\n  ~ hi\n} ? .lo <= .hi\n  ? .lo >= 0\n");
+    counts_t n = parse("~ s = 0\n* i: 0..3 [? s >= 0, ? s < 100] {\n  ~ s = s + i\n}\n");
+    CHECK(n.diags == 0 && n.loops == 1 && n.requires == 2);
+
+    n = parse("* i < 3 [\n  ? i >= 0\n] {\n}\n");
+    CHECK(n.diags == 0 && n.loops == 1 && n.requires == 1);
+
+    n = parse("* [? | ] {\n}\n");
+    CHECK(n.diags == 0 && n.loops == 1 && n.requires == 1);
+
+    n = parse("% Range [? .lo <= .hi, ? .lo >= 0] {\n  ~ lo\n  ~ hi\n}\n");
     CHECK(n.diags == 0 && n.requires == 2 && n.ifs == 0);
+
+    n = parse("% Range []\n{\n  ~ lo\n}\n");
+    CHECK(n.diags == 0 && n.clauses == 0);
 }
 
-/* What parsed before there were clauses still means what it did. */
+/* Indexing, groups, XOR, and conditionals stay unambiguous. */
 static void test_lookalikes(void) {
     /* A group, then a conditional. */
     counts_t n = parse("$ a = 1\n$ b = (a)\n? b > 0 {\n}\n");
     CHECK(n.diags == 0 && n.clauses == 0 && n.functions == 0 && n.ifs == 1);
-    /* "^" after a group is XOR when no "{" follows. */
+    /* "^" after a group is XOR. */
     n = parse("$ a = 1\n$ b = (a) ^ 3\n");
     CHECK(n.diags == 0 && n.clauses == 0 && n.functions == 0);
-    /* A conditional after a shape has a block. */
+    /* Indexing a grouped expression. */
+    n = parse("$ xs = [1, 2]\n$ v = (xs)[0]\n");
+    CHECK(n.diags == 0 && n.clauses == 0 && n.functions == 0 && n.indices == 1);
+    /* Group followed by list statement on next line. */
+    n = parse("$ a = 1\n$ b = (a)\n[1, 2]\n");
+    CHECK(n.diags == 0 && n.clauses == 0 && n.functions == 0);
+    /* Iterating an indexed list in a loop, with and without invariants. */
+    n = parse("$ xs = [[1, 2]]\n* x: xs[0] {\n}\n");
+    CHECK(n.diags == 0 && n.loops == 1 && n.indices == 1 && n.clauses == 0);
+    n = parse("$ xs = [[1, 2]]\n~ s = 0\n* x: xs[0] [? s >= 0] {\n  ~ s = s + x\n}\n");
+    CHECK(n.diags == 0 && n.loops == 1 && n.indices == 1 && n.requires == 1);
+    /* A conditional after a shape. */
     n = parse("% P {\n  ~ x\n}\n? | {\n}\n");
     CHECK(n.diags == 0 && n.clauses == 0 && n.ifs == 1);
-    /* "(limit) {" ends a clause, and is not a function literal. */
-    n = parse("$ f = (x, limit) ? x < (limit) {\n  ^ x\n}\n");
-    CHECK(n.diags == 0 && n.functions == 1 && n.clauses == 1);
-}
-
-/*
- * The body "{" may end a clause line, except where that already meant
- * something: one name in parentheses and one clause line.
- */
-static void test_brace_on_a_clause_line(void) {
-    counts_t n = parse("$ f = (x, y)\n  ? x > 0 {\n  ^ x\n}\n");
-    CHECK(n.diags == 0 && n.functions == 1 && n.clauses == 1 && n.ifs == 0);
-    n = parse("$ f = ()\n  ^ . > 0 {\n  ^ 1\n}\n");
-    CHECK(n.diags == 0 && n.functions == 1 && n.clauses == 1);
-    n = parse("$ f = (x)\n  ? x > 0\n  ^ . > 0 {\n  ^ x\n}\n");
-    CHECK(n.diags == 0 && n.functions == 1 && n.clauses == 2 && n.ifs == 0);
-    n = parse("$ a = 1\n$ b = (a)\n^ P {\n}\n");
-    CHECK(n.diags == 0 && n.functions == 0 && n.clauses == 0);
 }
 
 /* A bare "." is the value; ".lo" is a field; "0.5" is a number. */
 static void test_receiver_forms(void) {
-    counts_t n = parse("$ f = (x)\n"
-                       "  ^ . >= 0.5 && . < x\n"
-                       "  ^ .lo <= .hi\n"
+    counts_t n = parse("$ f = (x) [\n"
+                       "  ^ . >= 0.5 && . < x,\n"
+                       "  ^ .lo <= .hi,\n"
                        "  ^ . == x\n"
-                       "{\n  ^ x\n}\n");
+                       "] {\n  ^ x\n}\n");
     CHECK(n.diags == 0 && n.ensures == 3);
 }
 
 static void test_bad_clauses(void) {
-    CHECK(parse("~ s = 0\n* s < 3 ? s >= 0 ^ . > 0 {\n}\n").diags > 0);
-    CHECK(parse("% P {\n  ~ x\n} ! .x > 0\n").diags > 0);
-    CHECK(parse("$ f = (x) ?\n{\n  ^ x\n}\n").diags > 0);
+    /* Non-'?' clauses on loops and shapes. */
+    CHECK(parse("~ s = 0\n* s < 3 [? s >= 0, ^ . > 0] {\n}\n").diags > 0);
+    CHECK(parse("% P [! .x > 0] {\n  ~ x\n}\n").diags > 0);
+    /* Missing expression after leader. */
+    CHECK(parse("$ f = (x) [? ] {\n  ^ x\n}\n").diags > 0);
+    /* Missing comma between clauses. */
+    CHECK(parse("$ f = (x) [? x > 0 ? x < 10] {\n  ^ x\n}\n").diags > 0);
+    /* Trailing comma is disallowed like all xo comma lists. */
+    CHECK(parse("$ f = (x) [? x > 0,] {\n  ^ x\n}\n").diags > 0);
+    /* Missing leader on shape invariant. */
+    CHECK(parse("% P [.x > 0] {\n  ~ x\n}\n").diags > 0);
+    /* Old outside-bracket syntax is rejected. */
+    CHECK(parse("$ f = (x)\n  ? x > 0\n{\n  ^ x\n}\n").diags > 0);
 }
 
 int main(void) {
     RUN(test_function_clauses);
     RUN(test_loop_and_shape_clauses);
     RUN(test_lookalikes);
-    RUN(test_brace_on_a_clause_line);
     RUN(test_receiver_forms);
     RUN(test_bad_clauses);
     return test_failures != 0;

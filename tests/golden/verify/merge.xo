@@ -1,11 +1,11 @@
 / std/io
 
-% Range {
+% Range [? .lo <= .hi] {
   ~ lo
   ~ hi
-  $ merge = (other)
+  $ merge = (other) [
     ^ .lo <= .hi
-  {
+  ] {
     ~ lo = .lo
     ? other.lo < lo {
       ~ lo = other.lo
@@ -16,7 +16,7 @@
     }
     ^ Range { lo: lo, hi: hi }
   }
-} ? .lo <= .hi
+}
 
 ~ a = Range { lo: 1, hi: 4 }
 io.print(a.merge(Range { lo: 3, hi: 9 }))

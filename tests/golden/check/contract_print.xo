@@ -9,11 +9,11 @@ $ mid = (x) {
   ^ log(x)
 }
 
-$ direct = (x) ? io.print(x) == x {
+$ direct = (x) [? io.print(x) == x] {
   ^ x
 }
 
-$ through = (x) ? mid(x) {
+$ through = (x) [? mid(x)] {
   ^ x
 }
 

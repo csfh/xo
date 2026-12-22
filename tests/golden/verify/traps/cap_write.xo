@@ -1,25 +1,25 @@
 / std/io
 
-$ set0 = (xs)
-  ? xs.len > 0
+$ set0 = (xs) [
+  ? xs.len > 0,
   ^ |
-{
+] {
   ~ xs[0] = 5
   ^ |
 }
 
 $ q = [0]
 
-$ poke = ()
+$ poke = () [
   ^ . == 1
-{
+] {
   $ done = set0(q)
   ^ 1
 }
 
-$ need0 = (xs)
+$ need0 = (xs) [
   ? xs.len > 0 && xs[0] == 0
-{
+] {
   ^ 1
 }
 

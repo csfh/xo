@@ -2,11 +2,11 @@
 
 / std/io
 
-% Span {
+% Span [? .lo <= .hi] {
   ~ lo
   ~ hi
   ~ name
-} ? .lo <= .hi
+}
 
 $ make = (lo, hi) {
   ^ Span { lo: lo, hi: hi, name: "span {lo}..{hi}" }

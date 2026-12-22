@@ -8,11 +8,11 @@
 static void test_datatypes_and_literals(void) {
     smt_fixture_t f;
     fixture_compile(&f, "% Range {\n  ~ lo\n  ~ hi\n}\n"
-                        "$ pick = (r, names)\n"
-                        "  ? names.len > 0\n"
-                        "  ^ . == 'a\"b'\n"
+                        "$ pick = (r, names) [\n"
+                        "  ? names.len > 0,\n"
+                        "  ^ . == 'a\"b',\n"
                         "  ! . == -1\n"
-                        "{\n"
+                        "] {\n"
                         "  ? r.lo < 0 {\n"
                         "    ! -1\n"
                         "  }\n"

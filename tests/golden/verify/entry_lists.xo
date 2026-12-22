@@ -24,35 +24,35 @@
   ~ e
 }
 
-$ deep = (v)
-  ? v.e.d.c.b.a.xs.len > 0 && v.e.d.c.b.a.xs[0] == 5
+$ deep = (v) [
+  ? v.e.d.c.b.a.xs.len > 0 && v.e.d.c.b.a.xs[0] == 5,
   ^ . == 5
-{
+] {
   ~ local = [1]
   ~ local[0] = 99
   ^ v.e.d.c.b.a.xs[0]
 }
 
-$ element = (xss)
-  ? xss.len > 0 && xss[0].len > 0 && xss[0][0] == 5
+$ element = (xss) [
+  ? xss.len > 0 && xss[0].len > 0 && xss[0][0] == 5,
   ^ . == 5
-{
+] {
   ~ a = [42]
   ~ a[0] = 99
   $ row = xss[0]
   ^ row[0]
 }
 
-$ same = (v)
+$ same = (v) [
   ^ .len == v.len
-{
+] {
   ^ v
 }
 
-$ returned_then_local = (xs)
-  ? xs.len > 0
+$ returned_then_local = (xs) [
+  ? xs.len > 0,
   ^ . == 99
-{
+] {
   ~ ys = same(xs)
   ~ a = [42]
   ~ a[0] = 99

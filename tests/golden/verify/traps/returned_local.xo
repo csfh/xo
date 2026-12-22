@@ -1,14 +1,14 @@
 / std/io
 
-$ same = (v)
+$ same = (v) [
   ^ .len == v.len
-{
+] {
   ^ v
 }
 
-$ f = ()
+$ f = () [
   ^ . == 0
-{
+] {
   ~ a = [0]
   ~ b = same(a)
   ~ b[0] = 5

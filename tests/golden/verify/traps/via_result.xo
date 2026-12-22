@@ -4,19 +4,19 @@ $ id = (v) {
   ^ v
 }
 
-$ poke = (xs)
-  ? xs.len > 0
+$ poke = (xs) [
+  ? xs.len > 0,
   ^ . == 1
-{
+] {
   ~ ys = id(xs)
   ~ ys[0] = 5
   ^ 1
 }
 
-$ f = (a)
-  ? a.len > 0
+$ f = (a) [
+  ? a.len > 0,
   ^ . == 0
-{
+] {
   ~ a[0] = 0
   $ n = poke(a)
   ^ a[0]

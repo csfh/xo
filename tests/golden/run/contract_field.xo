@@ -2,10 +2,10 @@
 
 / std/io
 
-% Box {
+% Box [? .count == .items.len] {
   ~ items
   ~ count
-} ? .count == .items.len
+}
 
 ~ b = Box { items: ["x{1}"], count: 1 }
 io.print(b)

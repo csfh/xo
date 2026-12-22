@@ -1,8 +1,8 @@
 / std/io
 
-$ abs_val = (x)
+$ abs_val = (x) [
   ^ . >= 0
-{
+] {
   ? x == -9223372036854775807 - 1 {
     ^ 0
   }
@@ -12,53 +12,53 @@ $ abs_val = (x)
   ^ x
 }
 
-$ weak_callee = ()
+$ weak_callee = () [
   ^ . == 5
-{
+] {
   ^ abs_val(-5)
 }
 
-$ weak_loop = (n)
-  ? n == 3
+$ weak_loop = (n) [
+  ? n == 3,
   ^ . == 6
-{
+] {
   ~ s = 0
-  * i: 1..n ? s >= 0 {
+  * i: 1..n [? s >= 0] {
     ~ s = s + i
   }
   ^ s
 }
 
-$ broken_loop = (n)
+$ broken_loop = (n) [
   ? n == 3
-{
+] {
   ~ s = 0
-  * i: 1..n ? s <= 2 {
+  * i: 1..n [? s <= 2] {
     ~ s = s + i
   }
   ^ s
 }
 
-$ aliased_params = (xs, ys)
-  ? xs.len == 1 && xs[0] == 1 && ys.len == 1
+$ aliased_params = (xs, ys) [
+  ? xs.len == 1 && xs[0] == 1 && ys.len == 1,
   ^ . == 1
-{
+] {
   ~ ys[0] = 5
   ^ xs[0]
 }
 
-$ muted_print = (n)
-  ? n == 0
+$ muted_print = (n) [
+  ? n == 0,
   ^ . > 0
-{
+] {
   io.print('never printed during verify')
   ^ n
 }
 
-$ two_lists = (xs, ys, n)
-  ? xs.len == 1 && ys.len >= 0
+$ two_lists = (xs, ys, n) [
+  ? xs.len == 1 && ys.len >= 0,
   ^ . > n
-{
+] {
   ^ n
 }
 

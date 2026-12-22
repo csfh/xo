@@ -1,27 +1,27 @@
 / std/io
 
-% S {
+% S [? .a == .b] {
   ~ a
   ~ b
-} ? .a == .b
+}
 
-$ required = (a, b)
-  ? a == b
+$ required = (a, b) [
+  ? a == b,
   ^ a.len == b.len
-{
+] {
   ^ 0
 }
 
-$ built = (s)
+$ built = (s) [
   ^ s.a.len == s.b.len
-{
+] {
   ^ 0
 }
 
-$ joined = (a, b, k)
-  ? a == b
+$ joined = (a, b, k) [
+  ? a == b,
   ^ a.len == b.len
-{
+] {
   ~ r = 0
   ? k > 0 {
     ~ r = 1
@@ -37,10 +37,10 @@ $ positive = (n) {
   ^ yes
 }
 
-$ computed = (n)
-  ? positive(n)
+$ computed = (n) [
+  ? positive(n),
   ^ . != 0
-{
+] {
   ^ n
 }
 

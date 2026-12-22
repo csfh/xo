@@ -1,27 +1,27 @@
 / std/io
 
-% circle {
+% circle [? .r > 0] {
   ~ r
-} ? .r > 0
+}
 
-% rect {
+% rect [? .w > 0 && .h > 0] {
   ~ w
   ~ h
-} ? .w > 0 && .h > 0
+}
 
-$ make = (kind, n)
+$ make = (kind, n) [
   ? n > 0 && n < 100
-{
+] {
   ? kind {
     ^ circle { r: n }
   }
   ^ rect { w: n, h: n }
 }
 
-$ size = (kind, n)
-  ? n > 0 && n < 100
+$ size = (kind, n) [
+  ? n > 0 && n < 100,
   ^ . > 0
-{
+] {
   $ s = make(kind, n)
   | s {
     % circle {
@@ -33,10 +33,10 @@ $ size = (kind, n)
   }
 }
 
-$ wrong = (kind, n)
-  ? n > 0 && n < 100
+$ wrong = (kind, n) [
+  ? n > 0 && n < 100,
   ^ . > n
-{
+] {
   $ s = make(kind, n)
   | s {
     % circle {

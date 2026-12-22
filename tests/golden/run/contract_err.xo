@@ -2,9 +2,9 @@
 
 / std/io
 
-$ pick = (xs, i)
+$ pick = (xs, i) [
   ! . != "bad index 9"
-{
+] {
   ? i >= xs.len {
     ! "bad index {i}"
   }

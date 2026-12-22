@@ -4,14 +4,14 @@
   ~ xs
 }
 
-$ poke = (b) ? b.xs.len > 0 {
+$ poke = (b) [? b.xs.len > 0] {
   ~ b.xs[0] = 9
 }
 
-$ f = (b)
-  ? b.xs.len > 0
+$ f = (b) [
+  ? b.xs.len > 0,
   ^ . == 0
-{
+] {
   ~ b.xs[0] = 0
   poke(b)
   ^ b.xs[0]

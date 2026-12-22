@@ -65,7 +65,7 @@ static void test_arguments(void) {
 }
 
 static void test_emit_smt_needs_no_solver(void) {
-    REQUIRE(write_source("$ half = (n)\n  ? n >= 0\n{\n  ^ n / 2\n}\nhalf(4)\n"));
+    REQUIRE(write_source("$ half = (n) [\n  ? n >= 0\n] {\n  ^ n / 2\n}\nhalf(4)\n"));
     char *path = strdup(getenv("PATH"));
     REQUIRE(path != nullptr && setenv("PATH", "/nonexistent", 1) == 0);
     char *argv[] = {"--emit-smt", source};
@@ -85,7 +85,7 @@ static void test_emit_smt_needs_no_solver(void) {
 }
 
 static void test_verdicts_and_cache(void) {
-    REQUIRE(write_source("$ inv = (n)\n  ? n >= 0\n{\n  ^ 10 / n\n}\ninv(-1)\n"));
+    REQUIRE(write_source("$ inv = (n) [\n  ? n >= 0\n] {\n  ^ 10 / n\n}\ninv(-1)\n"));
     char *argv[] = {source};
 
     REQUIRE(fake_solver(solver, "echo unsat"));
@@ -132,7 +132,7 @@ static void test_only_proofs_are_cached(void) {
 }
 
 static void test_uncalled_contracts_are_unknown(void) {
-    REQUIRE(write_source("$ unused = (n) ? n > 0 {\n  ^ n\n}\n"));
+    REQUIRE(write_source("$ unused = (n) [? n > 0] {\n  ^ n\n}\n"));
     REQUIRE(fake_solver(solver, "echo unsat"));
     char *argv[] = {source};
     CHECK(verify(1, argv) == 1);
@@ -141,7 +141,7 @@ static void test_uncalled_contracts_are_unknown(void) {
 }
 
 static void test_counterexample_strings(void) {
-    REQUIRE(write_source("$ f = (s)\n  ^ . != s\n{\n  ^ s\n}\nf('x')\n"));
+    REQUIRE(write_source("$ f = (s) [\n  ^ . != s\n] {\n  ^ s\n}\nf('x')\n"));
     char *argv[] = {"--no-cache", source};
     /* As a solver writes them: a quote doubled, other bytes escaped. */
     static const struct {
@@ -169,7 +169,7 @@ static void test_counterexample_strings(void) {
 }
 
 static void test_unbuilt_shapes_are_unknown(void) {
-    REQUIRE(write_source("% Bad {\n  ~ x = 0\n} ? 1 / .x > 0\n"));
+    REQUIRE(write_source("% Bad [? 1 / .x > 0] {\n  ~ x = 0\n}\n"));
     REQUIRE(fake_solver(solver, "echo unsat"));
     char *argv[] = {source};
     CHECK(verify(1, argv) == 1);
@@ -181,8 +181,8 @@ static void test_unbuilt_shapes_are_unknown(void) {
 
 /* A counterexample that a returned list explains away is not a failure. */
 static void test_asks_again_about_returned_lists(void) {
-    REQUIRE(write_source("$ mk = ()\n  ^ .len == 1\n{\n  ^ [0]\n}\n"
-                         "$ f = ()\n  ^ . == 1\n{\n  ~ a = [1]\n  ~ b = mk()\n"
+    REQUIRE(write_source("$ mk = () [\n  ^ .len == 1\n] {\n  ^ [0]\n}\n"
+                         "$ f = () [\n  ^ . == 1\n] {\n  ~ a = [1]\n  ~ b = mk()\n"
                          "  ~ b[0] = 5\n  ^ a[0]\n}\nf()\n"));
     char *argv[] = {"--no-cache", source};
     /* Any question that keeps `b` off list -1 has this in it. */
@@ -200,8 +200,8 @@ static void test_asks_again_about_returned_lists(void) {
     CHECK(strstr(text, "unknown f()\n") != nullptr);
     CHECK(strstr(text, "the counterexample did not fail when run") != nullptr);
     /* Still broken and truly fails when run: reported with the second answer's values. */
-    REQUIRE(write_source("$ mk = ()\n  ^ .len == 1\n{\n  ^ [0]\n}\n"
-                         "$ f = ()\n  ^ . == 1\n{\n  ~ a = [1]\n  ~ b = mk()\n"
+    REQUIRE(write_source("$ mk = () [\n  ^ .len == 1\n] {\n  ^ [0]\n}\n"
+                         "$ f = () [\n  ^ . == 1\n] {\n  ~ a = [1]\n  ~ b = mk()\n"
                          "  ~ b[0] = 5\n  ^ a[0] + 1\n}\nf()\n"));
     REQUIRE(fake_solver(solver, "echo sat; case $q in " APART
                                 ") echo '((define-fun cex.0 () Int 7))' ;;"
@@ -210,7 +210,7 @@ static void test_asks_again_about_returned_lists(void) {
     CHECK(strstr(text, "FAIL    f()\n") != nullptr);
     CHECK(strstr(text, "counterexample: a.len = 7") != nullptr);
     /* Solver cannot evaluate inputs for the run: reported as unknown. */
-    REQUIRE(write_source("$ g = (n)\n  ^ . > n\n{\n  ^ n\n}\ng(0)\n"));
+    REQUIRE(write_source("$ g = (n) [\n  ^ . > n\n] {\n  ^ n\n}\ng(0)\n"));
     REQUIRE(fake_solver(solver,
                         "case $q in\n"
                         "*'(check-sat)'*) echo sat; echo '((define-fun cex.0 () Int 0))' ;;\n"
@@ -220,8 +220,8 @@ static void test_asks_again_about_returned_lists(void) {
     CHECK(strstr(text, "unknown g(i64)\n") != nullptr);
     CHECK(strstr(text, "the counterexample could not be run") != nullptr);
     /* No second answer: not known. */
-    REQUIRE(write_source("$ mk = ()\n  ^ .len == 1\n{\n  ^ [0]\n}\n"
-                         "$ f = ()\n  ^ . == 1\n{\n  ~ a = [1]\n  ~ b = mk()\n"
+    REQUIRE(write_source("$ mk = () [\n  ^ .len == 1\n] {\n  ^ [0]\n}\n"
+                         "$ f = () [\n  ^ . == 1\n] {\n  ~ a = [1]\n  ~ b = mk()\n"
                          "  ~ b[0] = 5\n  ^ a[0]\n}\nf()\n"));
     REQUIRE(fake_solver(solver, "case $q in " APART ") echo unknown ;; *) echo sat ;; esac"));
     CHECK(verify(2, argv) == 1);

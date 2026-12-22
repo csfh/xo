@@ -1,6 +1,6 @@
-$ mk = (n)
+$ mk = (n) [
   ^ .len < 0
-{
+] {
   ~ out = [n]
   ~ out[] = n
   ^ out

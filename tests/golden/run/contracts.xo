@@ -3,12 +3,12 @@
 
 / std/io
 
-% Range {
+% Range [? .lo <= .hi] {
   ~ lo
   ~ hi
-  $ merge = (other)
+  $ merge = (other) [
     ^ .lo <= .hi
-  {
+  ] {
     ~ lo = .lo
     ? other.lo < lo {
       ~ lo = other.lo
@@ -19,18 +19,18 @@
     }
     ^ Range { lo: lo, hi: hi }
   }
-} ? .lo <= .hi
+}
 
-% Ledger {
+% Ledger [? .from >= 0, ? .to >= 0] {
   ~ from
   ~ to
   ~ log
-} ? .from >= 0 ? .to >= 0
+}
 
-$ clamp = (x, lo, hi)
-  ? lo <= hi
+$ clamp = (x, lo, hi) [
+  ? lo <= hi,
   ^ . >= lo && . <= hi
-{
+] {
   ? x < lo {
     ^ lo
   }
@@ -40,40 +40,40 @@ $ clamp = (x, lo, hi)
   ^ x
 }
 
-$ transfer = (l, amount)
-  ? amount > 0
-  ^ .from == l.from - amount && .to == l.to + amount
+$ transfer = (l, amount) [
+  ? amount > 0,
+  ^ .from == l.from - amount && .to == l.to + amount,
   ! l.from < amount
-{
+] {
   ? amount > l.from {
     ! "insufficient funds: {l.from} < {amount}"
   }
   ^ Ledger { from: l.from - amount, to: l.to + amount, log: l.log }
 }
 
-$ parse_port = (n)
-  ^ . >= 1 && . <= 65535
+$ parse_port = (n) [
+  ^ . >= 1 && . <= 65535,
   ! . == 'port out of range'
-{
+] {
   ? n < 1 || n > 65535 {
     ! 'port out of range'
   }
   ^ n
 }
 
-$ ring_get = (xs, i)
-  ? xs.len > 0
+$ ring_get = (xs, i) [
+  ? xs.len > 0,
   ? i >= 0
-{
+] {
   ^ xs[i % xs.len]
 }
 
-$ argmax = (xs)
-  ? xs.len > 0
+$ argmax = (xs) [
+  ? xs.len > 0,
   ^ . >= 0 && . < xs.len
-{
+] {
   ~ best = 0
-  * i: 0..xs.len - 1 ? best >= 0 && best < xs.len {
+  * i: 0..xs.len - 1 [? best >= 0 && best < xs.len] {
     ? xs[i] > xs[best] {
       ~ best = i
     }
@@ -82,21 +82,21 @@ $ argmax = (xs)
 }
 
 ; A list loop, a conditional loop and an endless one, with `<` and `>`.
-$ count = (xs)
+$ count = (xs) [
   ^ . >= 0
-{
+] {
   ~ n = 0
-  * x: xs ? n >= 0 && n <= xs.len {
+  * x: xs [? n >= 0 && n <= xs.len] {
     ? x == '' {
       >
     }
     ~ n = n + 1
   }
-  * n > 3 ? n >= 3 {
+  * n > 3 [? n >= 3] {
     ~ n = n - 1
   }
   ~ m = 0
-  * ? m <= n {
+  * [? m <= n] {
     ? m == n {
       <
     }
@@ -105,10 +105,10 @@ $ count = (xs)
   ^ m
 }
 
-$ depth = (n)
-  ? n >= 0
+$ depth = (n) [
+  ? n >= 0,
   ^ . == n
-{
+] {
   ? n == 0 {
     ^ 0
   }
@@ -124,10 +124,10 @@ $ total = (xs) {
   ^ s
 }
 
-$ doubled = (xs)
-  ^ total(.) == total(xs) * 2
+$ doubled = (xs) [
+  ^ total(.) == total(xs) * 2,
   ^ . != [-1]
-{
+] {
   ~ out = [0]
   ~ out = []
   * x: xs {

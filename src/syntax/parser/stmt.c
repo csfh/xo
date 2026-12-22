@@ -41,9 +41,9 @@ void ps_parse_body(parser_t *p, node_id_t owner, rule_t rule) {
 /* Reads a braced body into `owner`. No "(", "[", or object outside it is open inside. */
 void ps_parse_braced(parser_t *p, node_id_t owner, rule_t rule) {
     int paren = p->paren, bracket = p->bracket, object = p->object;
-    bool prev_comma = p->in_comma, prev_clause = p->in_clause;
+    bool prev_comma = p->in_comma;
     p->paren = p->bracket = p->object = 0;
-    p->in_comma = p->in_clause = false;
+    p->in_comma = false;
     ps_advance(p);
     p->block++;
     ps_skip_nl(p);
@@ -54,7 +54,6 @@ void ps_parse_braced(parser_t *p, node_id_t owner, rule_t rule) {
     ps_stretch(p, owner, p->pos - 1);
     p->paren = paren, p->bracket = bracket, p->object = object;
     p->in_comma = prev_comma;
-    p->in_clause = prev_clause;
     p->block--;
 }
 
@@ -320,11 +319,13 @@ node_id_t ps_parse_statement(parser_t *p) {
                           parse_bind_item, "expected identifier");
     case TOK_PERCENT:
     case TOK_AT:
-        /* shape = leadPercent, ident, block, { invariant } | leadAt, ident, block ; */
+        /* shape = leadPercent, ident, [ nl, invariantList ], nl, block | leadAt, ident, block ; */
         id = ps_parse_led(p, kind == TOK_PERCENT ? AST_PERCENT_SHAPE : AST_AT_SHAPE, start, ps_parse_name);
-        ps_set_b(p, id, ps_parse_block(p));
-        if (kind == TOK_PERCENT && ps_at_clause(p, CLAUSE_SHAPE)) {
+        if (kind == TOK_PERCENT && ps_at_contract_list(p, CLAUSE_SHAPE)) {
             ps_set_c(p, id, ps_parse_contracts(p, CLAUSE_SHAPE));
+            ps_set_b(p, id, ps_parse_clause_body(p));
+        } else {
+            ps_set_b(p, id, ps_parse_block(p));
         }
         return id;
     case TOK_QUESTION:
@@ -349,9 +350,9 @@ node_id_t ps_parse_statement(parser_t *p) {
         }
         return id;
     case TOK_STAR:
-        /* loop = leadStar, ( ident, ":", nl, condExpr | [ condExpr ] ), { invariant }, block ; */
+        /* loop = leadStar, ( ident, ":", nl, condExpr | [ condExpr ] ), [ nl, invariantList ], nl, block ; */
         id = ps_add_node(p, AST_LOOP, start);
-        if (!here(p, TOK_LBRACE) && !ps_at_clause(p, CLAUSE_LOOP)) {
+        if (!here(p, TOK_LBRACE) && !ps_at_contract_list(p, CLAUSE_LOOP)) {
             if (is(p, TOK_IDENT) && peek_n(p, 1) == TOK_COLON) {
                 ps_set_a(p, id, ps_take_ident(p));
                 ps_advance(p);
@@ -359,7 +360,7 @@ node_id_t ps_parse_statement(parser_t *p) {
             }
             ps_set_b(p, id, ps_parse_cond_expr(p));
         }
-        if (ps_at_clause(p, CLAUSE_LOOP)) {
+        if (ps_at_contract_list(p, CLAUSE_LOOP)) {
             ps_parse_loop_clauses(p, id);
             ps_set_c(p, id, ps_parse_clause_body(p));
         } else {

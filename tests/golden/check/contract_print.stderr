@@ -1,6 +1,6 @@
-tests/golden/check/contract_print.xo:12:18: error: a contract cannot call 'print', which prints (contracts must be pure)
+tests/golden/check/contract_print.xo:12:19: error: a contract cannot call 'print', which prints (contracts must be pure)
 tests/golden/check/contract_print.xo:20:1: note: in direct(i64), called here
-tests/golden/check/contract_print.xo:12:18: error: operator '==' needs integer, float, bool, or str operands, found unit
+tests/golden/check/contract_print.xo:12:19: error: operator '==' needs integer, float, bool, or str operands, found unit
 tests/golden/check/contract_print.xo:20:1: note: in direct(i64), called here
-tests/golden/check/contract_print.xo:16:19: error: a contract cannot call 'mid', which prints (contracts must be pure)
+tests/golden/check/contract_print.xo:16:20: error: a contract cannot call 'mid', which prints (contracts must be pure)
 tests/golden/check/contract_print.xo:21:1: note: in through(i64), called here

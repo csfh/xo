@@ -5,7 +5,7 @@
 $ build = (n) {
   ~ out = ['']
   ~ out = []
-  * i: 1..n ? out.len <= 2 {
+  * i: 1..n [? out.len <= 2] {
     ~ out[] = "item {i}"
     io.print(out)
   }

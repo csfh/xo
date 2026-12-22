@@ -6,10 +6,10 @@
   $ bump = () {
     ~ .n = .n + 1
   }
-  $ bump_to = (k) ^ .n == k {
+  $ bump_to = (k) [^ .n == k] {
     ~ .n = k
   }
-  $ poke = () ? .xs.len > 0 {
+  $ poke = () [? .xs.len > 0] {
     ~ .xs[0] = .xs[0] + 1
   }
   $ grow = () {
@@ -21,9 +21,9 @@
   ~ c
 }
 
-$ f = ()
+$ f = () [
   ^ . == 0
-{
+] {
   ~ d = D { c: C { n: 0, xs: [0] } }
   d.c.poke()
   ^ d.c.xs[0]

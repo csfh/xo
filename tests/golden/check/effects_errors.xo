@@ -66,22 +66,22 @@ $ uses_eff = (n) {
   ^ r
 }
 
-$ bad_contract = (n)
+$ bad_contract = (n) [
   ? uses_eff(n) > 0
-{
+] {
   ^ n
 }
 
 ; `!` postcondition on functions that never return an error (reported once each)
-$ err_post_plain = (n)
+$ err_post_plain = (n) [
   ! . == 'never'
-{
+] {
   ^ n
 }
 
-$ err_post_infallible_eff = (n)
+$ err_post_infallible_eff = (n) [
   ! . == 'never'
-{
+] {
   & {
     $ y = n + 1
   }

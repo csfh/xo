@@ -4,11 +4,11 @@ $ is_small = (n) {
   ^ n < 100
 }
 
-$ label = (x)
-  ? is_small(x)
-  ? "v{x}" != ""
+$ label = (x) [
+  ? is_small(x),
+  ? "v{x}" != "",
   ^ . != ""
-{
+] {
   ^ "n{x}"
 }
 

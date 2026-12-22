@@ -31,23 +31,23 @@ static void expect_report(const char *text, const char *part) {
 static void test_names_in_scope(void) {
     expect_clean("# MAX = 10\n"
                  "$ small = (n) {\n  ^ n < MAX\n}\n"
-                 "$ f = (x)\n  ? small(x) && x < MAX\n  ^ . == x\n{\n  ^ x\n}\n"
+                 "$ f = (x) [\n  ? small(x) && x < MAX,\n  ^ . == x\n] {\n  ^ x\n}\n"
                  "f(1)\n");
     expect_report("$ limit = 10\n"
-                  "$ f = (x) ? x < limit {\n  ^ x\n}\n"
+                  "$ f = (x) [? x < limit] {\n  ^ x\n}\n"
                   "f(1)\n",
                   "which is bound outside the function");
 }
 
 static void test_no_function_literals(void) {
-    expect_report("$ f = (x)\n  ? [(y) { ^ y }].len > x\n{\n  ^ x\n}\nf(1)\n",
+    expect_report("$ f = (x) [\n  ? [(y) { ^ y }].len > x\n] {\n  ^ x\n}\nf(1)\n",
                   "a contract cannot contain a function literal");
 }
 
 static void test_error_posts_need_an_error(void) {
-    expect_report("$ f = (x) ! . == 1 {\n  ^ x\n}\nf(1)\n",
+    expect_report("$ f = (x) [! . == 1] {\n  ^ x\n}\nf(1)\n",
                   "'!' postcondition on a function that never returns an error");
-    expect_clean("$ f = (x) ! . == 1 {\n  ? x < 0 {\n    ! 1\n  }\n  ^ x\n}\nf(1)\n");
+    expect_clean("$ f = (x) [! . == 1] {\n  ? x < 0 {\n    ! 1\n  }\n  ^ x\n}\nf(1)\n");
 }
 
 int main(void) {

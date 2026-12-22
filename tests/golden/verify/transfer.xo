@@ -5,13 +5,13 @@
   ~ to
 }
 
-$ transfer = (l, amount)
-  ? amount > 0
-  ? l.from >= 0
-  ^ .from == l.from - amount && .to == l.to + amount
-  ^ .from >= 0
+$ transfer = (l, amount) [
+  ? amount > 0,
+  ? l.from >= 0,
+  ^ .from == l.from - amount && .to == l.to + amount,
+  ^ .from >= 0,
   ! l.from < amount
-{
+] {
   ? amount > l.from {
     ! 'insufficient funds'
   }

@@ -132,23 +132,26 @@ path          = ident, { fieldAccess } ;
 
 binding       = ( leadDollar | leadHash ), bindItem, { ",", nl, bindItem } ;
 bindItem      = ident, [ "=", nl, expression ] ;
-shape         = leadPercent, ident, block, { nl, invariant }
+shape         = leadPercent, ident, [ nl, invariantList ], nl, block
               | leadAt, ident, block ;
 
-(* Contracts. A clause is a condExpr that must be bool, and inside one "^" at
-   depth 0 starts the next clause rather than XOR. "?" is a precondition of a
-   function and an invariant of a loop or shape; "^" holds of a returned value
-   and "!" of an error return, where a bare receiver "." is that value.
+(* Contracts. Clauses sit inside a comma-separated bracket list between a
+   function's ")", a loop header, or a "%" shape name and its "{". Newlines
+   are allowed anywhere inside and around `[ ... ]`, and an empty `[]` is
+   permitted. "?" is a precondition of a function and an invariant of a loop
+   or shape; "^" holds of a returned value and "!" of an error return, where
+   a bare receiver "." is that value.
 
    Decision rules:
-     - A "?" or "!" on the line of a function's ")" starts a clause; "^" there
-       is XOR unless the clauses lead to a "{".
-     - Clauses may start on a later line. One name in parentheses followed by
-       a single "?" or "^" line that ends in "{" keeps its older reading, a
-       group and then a statement: put that "{" on its own line.
-     - A "?" line after a "%" shape is an invariant when it has no block. *)
-contract      = ( "?" | "^" | "!" ), condExpr ;
-invariant     = "?", condExpr ;
+     - `[` starts a contract list (rather than an index expression) when its
+       first non-newline token is `?`, `^`, `!` followed by a separator, or
+       `]` followed (after optional newlines) by `{`.
+     - Inside `[ ... ]`, each clause starts with `?`, `^`, or `!` followed by
+       a separator and a full expression. *)
+contractList  = "[", nl, [ contract, nl, { ",", nl, contract, nl } ], "]" ;
+invariantList = "[", nl, [ invariant, nl, { ",", nl, invariant, nl } ], "]" ;
+contract      = ( "?" | "^" | "!" ), expression ;
+invariant     = "?", expression ;
 
 (* Conditionals, jumps, loops, and matches.
    Condition/header expressions use condExpr (noStruct) so an unparenthesized
@@ -162,7 +165,8 @@ invariant     = "?", condExpr ;
      - loop: after leadStar, "{" starts an infinite loop; ident followed by
        ":" starts a for-in loop (a newline may follow the colon, before the
        iterated expression); any other token starts condExpr, block. Before
-       the block, "?" on the same or a later line starts an invariant.
+       the block, a bracketed `[? ...]` invariant list may appear on the same
+       or a later line.
      - arm: leadDollar / leadBang / leadPercent starts a typed arm; leadColon
        and leadPipe start their respective arms; "_" followed by "{" starts the
        underscore/false arm; any other token starts condExprs, block. At the
@@ -173,7 +177,7 @@ conditional   = leadQuestion, condExpr, block
 jump          = leadBang, expression | leadCaret, [ expression ]
               | leadLt | leadGt ;
 loop          = leadStar, ( ident, ":", nl, condExpr | [ condExpr ] ),
-                { nl, invariant }, nl, block ;
+                [ nl, invariantList ], nl, block ;
 
 match         = leadPipe, condExpr, "{", nl, { arm, ( sep | ? at "}" ? ) }, "}" ;
 arm           = ( leadDollar | leadBang | leadPercent ), ident, block
@@ -274,7 +278,7 @@ atom(noStruct)    = pathExpr(noStruct) | object | list | group
 pathExpr(allowStruct) = path, [ object ] ;
 pathExpr(noStruct)    = ident ;
 
-function      = "(", nl, [ paramList ], ")", { nl, contract }, nl, block ;
+function      = "(", nl, [ paramList ], ")", [ nl, contractList ], nl, block ;
 object        = "{", nl, [ field, nl, { ",", nl, field, nl } ], "}" ;
 field         = ident, ":", nl, expression ;
 list          = "[", nl, [ exprList ], "]" ;

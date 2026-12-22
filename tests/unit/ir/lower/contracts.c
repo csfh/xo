@@ -29,12 +29,12 @@ static bool message_is(const ir_module_t *ir, uint32_t clause, const char *part)
 
 static void test_function_contracts(void) {
     checked_t c;
-    checked_source(&c, "$ f = (x)\n"
-                       "  ? x > 0\n"
-                       "  ? x < 9\n"
-                       "  ^ . > x\n"
+    checked_source(&c, "$ f = (x) [\n"
+                       "  ? x > 0,\n"
+                       "  ? x < 9,\n"
+                       "  ^ . > x,\n"
                        "  ! . == 'no'\n"
-                       "{\n"
+                       "] {\n"
                        "  ? x == 1 {\n    ! 'no'\n  }\n"
                        "  ^ x + 1\n"
                        "}\n"
@@ -63,7 +63,7 @@ static void test_function_contracts(void) {
 
 static void test_loop_invariants(void) {
     checked_t c;
-    checked_source(&c, "~ s = 0\n* i: 0..3 ? s >= 0 {\n  ~ s = s + i\n}\n");
+    checked_source(&c, "~ s = 0\n* i: 0..3 [? s >= 0] {\n  ~ s = s + i\n}\n");
     REQUIRE(c.arena != nullptr && c.diags.len == 0);
     ir_module_t ir = ir_lower(c.arena, &c.check);
     REQUIRE(ir.ok);
@@ -80,7 +80,7 @@ static void test_loop_invariants(void) {
 
 static void test_shape_invariants(void) {
     checked_t c;
-    checked_source(&c, "% R {\n  ~ lo\n  ~ hi\n} ? .lo <= .hi\n"
+    checked_source(&c, "% R [? .lo <= .hi] {\n  ~ lo\n  ~ hi\n}\n"
                        "~ r = R { lo: 1, hi: 2 }\n"
                        "~ r.hi = 3\n");
     REQUIRE(c.arena != nullptr && c.diags.len == 0);

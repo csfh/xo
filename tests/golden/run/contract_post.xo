@@ -2,9 +2,9 @@
 
 / std/io
 
-$ tag = (n)
+$ tag = (n) [
   ^ . != "tag 3"
-{
+] {
   ? n < 0 {
     ^ "negative {n}"
   }

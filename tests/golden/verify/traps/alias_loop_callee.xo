@@ -1,9 +1,9 @@
 / std/io
 
-$ poke = (a, b)
-  ? a.len > 0 && b.len > 0
+$ poke = (a, b) [
+  ? a.len > 0 && b.len > 0,
   ^ . == 1
-{
+] {
   ~ p = a
   * i: 0..1 {
     ~ p[0] = 5
@@ -12,10 +12,10 @@ $ poke = (a, b)
   ^ 1
 }
 
-$ f = (a, b)
-  ? a.len > 0 && b.len > 0
+$ f = (a, b) [
+  ? a.len > 0 && b.len > 0,
   ^ . == 0
-{
+] {
   ~ b[0] = 0
   $ n = poke(a, b)
   ^ b[0]

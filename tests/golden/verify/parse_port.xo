@@ -1,9 +1,9 @@
 / std/io
 
-$ parse_port = (n)
-  ^ . >= 1 && . <= 65535
+$ parse_port = (n) [
+  ^ . >= 1 && . <= 65535,
   ! . == 'port out of range'
-{
+] {
   ? n < 1 || n > 65535 {
     ! 'port out of range'
   }

@@ -5,9 +5,9 @@
 % Range {
   ~ lo
   ~ hi
-  $ grow = (n)
+  $ grow = (n) [
     ^ .hi >= .lo
-  {
+  ] {
     ~ .hi = .hi + n
   }
 }

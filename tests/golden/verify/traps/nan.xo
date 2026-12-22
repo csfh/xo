@@ -1,8 +1,8 @@
 / std/io
 
-$ same_list = (v)
+$ same_list = (v) [
   ^ .
-{
+] {
   ^ v == v
 }
 
@@ -16,9 +16,9 @@ $ maybe = (x) {
   ^ x
 }
 
-$ same_res = (x)
+$ same_res = (x) [
   ^ .
-{
+] {
   $ r = maybe(x)
   ^ r == r
 }

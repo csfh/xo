@@ -4,21 +4,21 @@
   ~ xs
 }
 
-$ mk = ()
+$ mk = () [
   ^ .len == 1
-{
+] {
   ^ [0]
 }
 
-$ box = ()
+$ box = () [
   ^ .xs.len == 1
-{
+] {
   ^ Box { xs: [0] }
 }
 
-$ same = (v)
+$ same = (v) [
   ^ .len == v.len
-{
+] {
   ^ v
 }
 
@@ -30,18 +30,18 @@ $ total = (v) {
   ^ n
 }
 
-$ taken_for_mine = ()
+$ taken_for_mine = () [
   ^ . == 1
-{
+] {
   ~ a = [1]
   ~ b = mk()
   ~ b[0] = 5
   ^ a[0]
 }
 
-$ inside_a_shape = ()
+$ inside_a_shape = () [
   ^ . == 1
-{
+] {
   ~ a = [1]
   $ b = box()
   ~ xs = b.xs
@@ -49,9 +49,9 @@ $ inside_a_shape = ()
   ^ a[0]
 }
 
-$ given_away_later = ()
+$ given_away_later = () [
   ^ . == 1
-{
+] {
   ~ a = [1]
   ~ b = mk()
   ~ b[0] = 5
@@ -60,18 +60,18 @@ $ given_away_later = ()
   ^ first
 }
 
-$ taken_for_a_parameter = (xs)
-  ? xs.len > 0 && xs[0] == 1
+$ taken_for_a_parameter = (xs) [
+  ? xs.len > 0 && xs[0] == 1,
   ^ . == 1
-{
+] {
   ~ b = mk()
   ~ b[0] = 5
   ^ xs[0]
 }
 
-$ taken_for_each_other = ()
+$ taken_for_each_other = () [
   ^ . == 1
-{
+] {
   ~ b = mk()
   ~ b[0] = 1
   ~ c = mk()
@@ -79,18 +79,18 @@ $ taken_for_each_other = ()
   ^ b[0]
 }
 
-$ still_wrong = ()
+$ still_wrong = () [
   ^ . == 1
-{
+] {
   ~ a = [1]
   ~ b = mk()
   ~ b[0] = 5
   ^ a[0] + 1
 }
 
-$ really_mine = ()
+$ really_mine = () [
   ^ . == 1
-{
+] {
   ~ a = [1]
   ~ c = a
   ~ b = same(c)
@@ -98,12 +98,12 @@ $ really_mine = ()
   ^ a[0]
 }
 
-$ given_in_a_loop = ()
+$ given_in_a_loop = () [
   ^ . == 1
-{
+] {
   ~ a = [1]
   ~ b = [1]
-  * i: 0..1 ? b.len == 1 && a.len == 1 {
+  * i: 0..1 [? b.len == 1 && a.len == 1] {
     ~ b[0] = 5
     ~ b = same(a)
   }

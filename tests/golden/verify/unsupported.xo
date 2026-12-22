@@ -1,19 +1,19 @@
 / std/io
 / std/time
 
-$ scale = (x)
+$ scale = (x) [
   ^ . > 0.0
-{
+] {
   ^ x * 2.0
 }
 
-$ apply = (f, n)
+$ apply = (f, n) [
   ^ . == n
-{
+] {
   ^ f(n)
 }
 
-$ clock = () ^ . > 0 {
+$ clock = () [^ . > 0] {
   ^ time.now_ms()
 }
 
@@ -24,16 +24,16 @@ $ fib = (n) {
   ^ fib(n - 1) + fib(n - 2)
 }
 
-$ use_fib = () ^ . >= 0 {
+$ use_fib = () [^ . >= 0] {
   ^ fib(10)
 }
 
-$ chatty = (n) ^ . == n {
+$ chatty = (n) [^ . == n] {
   io.print(n)
   ^ n
 }
 
-$ unused = (n) ? n > 0 {
+$ unused = (n) [? n > 0] {
   ^ n
 }
 

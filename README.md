@@ -292,14 +292,14 @@ pass (such as unreachable code) have no notes.
 
 ## Contracts
 
-Functions, loops and shapes can say what must hold. The clauses sit between
-the header and `{`, and add no keywords:
+Functions, loops and shapes can say what must hold. The clauses sit in a
+comma-separated `[ ... ]` list between the header and `{`, and add no keywords:
 
 ```
-$ clamp = (x, lo, hi)
-  ? lo <= hi
+$ clamp = (x, lo, hi) [
+  ? lo <= hi,
   ^ . >= lo && . <= hi
-{
+] {
   ? x < lo {
     ^ lo
   }
@@ -309,12 +309,12 @@ $ clamp = (x, lo, hi)
   ^ x
 }
 
-% Range {
+% Range [? .lo <= .hi] {
   ~ lo
   ~ hi
-} ? .lo <= .hi
+}
 
-* i: 0..xs.len - 1 ? best >= 0 && best < xs.len {
+* i: 0..xs.len - 1 [? best >= 0 && best < xs.len] {
 ```
 
 | Clause | On | Holds |
@@ -336,10 +336,10 @@ ends the program with status 1. For example, `half.xo` breaks its own promise
 at zero:
 
 ```
-$ half = (n)
-  ? n >= 0
+$ half = (n) [
+  ? n >= 0,
   ^ . < n
-{
+] {
   ^ n / 2
 }
 
@@ -350,9 +350,8 @@ half(0)
 xo runtime: half.xo:3: postcondition of 'half' failed: ^ . < n
 ```
 
-The `{` may end the last clause line, with one exception. A single name and a
-single clause line, as in `(x)` followed by `? x > 0 {` on the next line,
-already means a group and then an `if`: put that `{` on its own line.
+Clauses inside `[ ... ]` are always comma-separated; newlines are up to the
+user, both inside and around `[ ... ]`, and `[]` is allowed.
 
 ### `xo verify`
 

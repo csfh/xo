@@ -93,15 +93,15 @@ static void test_confirmed_runtime_failures(void) {
                  SMT_RUN_FAILED);
 
     /* Direct callee precondition failure. */
-    check_run_ob("$ half = (n)\n  ? n >= 0\n{\n  ^ n / 2\n}\n"
+    check_run_ob("$ half = (n) [\n  ? n >= 0\n] {\n  ^ n / 2\n}\n"
                  "$ f = (n) {\n  ^ half(n - 1)\n}\nf(3)\n",
                  "f", "precondition of 'half'", "echo 0", SMT_RUN_FAILED);
 
     /* Aliased entry lists (same integer reference ID in the model). */
-    check_run_ob("$ f = (xs, ys)\n"
-                 "  ? xs.len == 1 && xs[0] == 1 && ys.len == 1\n"
+    check_run_ob("$ f = (xs, ys) [\n"
+                 "  ? xs.len == 1 && xs[0] == 1 && ys.len == 1,\n"
                  "  ^ . == 1\n"
-                 "{\n  ~ ys[0] = 5\n  ^ xs[0]\n}\n"
+                 "] {\n  ~ ys[0] = 5\n  ^ xs[0]\n}\n"
                  "f([1], [1])\n",
                  "f", "postcondition of 'f'",
                  "case $q in\n"
@@ -112,8 +112,8 @@ static void test_confirmed_runtime_failures(void) {
                  SMT_RUN_FAILED);
 
     /* Argument shape invariant broken after mutating an underlying list. */
-    check_run_ob("% Pos {\n  ~ xs\n} ? .xs.len > 0 && .xs[0] > 0\n"
-                 "$ use = (p)\n  ^ . == 0\n{\n  ^ 0\n}\n"
+    check_run_ob("% Pos [? .xs.len > 0 && .xs[0] > 0] {\n  ~ xs\n}\n"
+                 "$ use = (p) [\n  ^ . == 0\n] {\n  ^ 0\n}\n"
                  "$ f = () {\n"
                  "  ~ a = [5]\n"
                  "  $ p = Pos { xs: a }\n"
@@ -125,17 +125,17 @@ static void test_confirmed_runtime_failures(void) {
 
 static void test_spurious_and_inconclusive_runs(void) {
     /* Weak callee postcondition: running `f` passes. */
-    check_run_ob("$ id_pos = (x)\n  ^ . >= 0\n{\n  ^ x\n}\n"
-                 "$ f = ()\n  ^ . == 5\n{\n  ^ id_pos(5)\n}\nf()\n",
+    check_run_ob("$ id_pos = (x) [\n  ^ . >= 0\n] {\n  ^ x\n}\n"
+                 "$ f = () [\n  ^ . == 5\n] {\n  ^ id_pos(5)\n}\nf()\n",
                  "f", "postcondition of 'f'", "echo 0", SMT_RUN_PASSED);
 
     /* Earlier loop invariant fails first, so the postcondition itself is not blamed. */
-    check_run_ob("$ f = (n)\n"
-                 "  ? n == 1\n"
+    check_run_ob("$ f = (n) [\n"
+                 "  ? n == 1,\n"
                  "  ^ . == 1\n"
-                 "{\n"
+                 "] {\n"
                  "  ~ s = 0\n"
-                 "  * i: 1..n ? s == 99 {\n"
+                 "  * i: 1..n [? s == 99] {\n"
                  "    ~ s = s + 1\n"
                  "  }\n"
                  "  ^ s\n"
@@ -143,12 +143,12 @@ static void test_spurious_and_inconclusive_runs(void) {
                  "f", "postcondition of 'f'", "echo 1", SMT_RUN_PASSED);
 
     /* Step bound on non-terminating loop -> inconclusive. */
-    check_run_ob("$ spin = ()\n  ^ . == 0\n{\n  * | {\n  }\n  ^ 0\n}\n"
-                 "$ f = ()\n  ^ . == 1\n{\n  ^ spin()\n}\nf()\n",
+    check_run_ob("$ spin = () [\n  ^ . == 0\n] {\n  * | {\n  }\n  ^ 0\n}\n"
+                 "$ f = () [\n  ^ . == 1\n] {\n  ^ spin()\n}\nf()\n",
                  "f", "postcondition of 'f'", "echo 0", SMT_RUN_INCONCLUSIVE);
 
     /* Incomplete/error solver model -> inconclusive. */
-    check_run_ob("$ f = (n)\n  ^ . > n\n{\n  ^ n\n}\nf(0)\n", "f", "postcondition of 'f'",
+    check_run_ob("$ f = (n) [\n  ^ . > n\n] {\n  ^ n\n}\nf(0)\n", "f", "postcondition of 'f'",
                  "echo '(error \"no model\")'", SMT_RUN_INCONCLUSIVE);
 }
 

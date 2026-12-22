@@ -5,10 +5,10 @@
 #include "smt_fixture.h"
 
 static const char *const CLAMP =
-    "$ clamp = (x, lo, hi)\n"
-    "  ? lo <= hi\n"
+    "$ clamp = (x, lo, hi) [\n"
+    "  ? lo <= hi,\n"
     "  ^ . >= lo && . <= hi\n"
-    "{\n"
+    "] {\n"
     "  ? x < lo {\n"
     "    ^ lo\n"
     "  }\n"
@@ -73,11 +73,11 @@ static void test_preconditions_are_the_callers(void) {
 
 static void test_loop_invariants_on_entry_and_after(void) {
     smt_fixture_t f;
-    fixture_compile(&f, "$ f = (n)\n"
+    fixture_compile(&f, "$ f = (n) [\n"
                         "  ? n >= 0\n"
-                        "{\n"
+                        "] {\n"
                         "  ~ i = 0\n"
-                        "  * i < n ? i <= n {\n"
+                        "  * i < n [? i <= n] {\n"
                         "    ~ i = i + 1\n"
                         "  }\n"
                         "  ^ i\n"
@@ -97,9 +97,9 @@ static void test_loop_invariants_on_entry_and_after(void) {
 /* What a loop changes and no invariant mentions makes a failure doubtful. */
 static void test_unmentioned_loop_writes_are_doubted(void) {
     smt_fixture_t f;
-    fixture_compile(&f, "$ f = (n)\n"
+    fixture_compile(&f, "$ f = (n) [\n"
                         "  ^ . == 0\n"
-                        "{\n"
+                        "] {\n"
                         "  ~ s = 0\n"
                         "  * i: 1..n {\n"
                         "    ~ s = s + i\n"
@@ -170,9 +170,9 @@ static const char *doubt_of(const char *src, const char *fn, const char *part) {
 
 /* A parameter a loop reassigns may hold a list of the caller's afterwards. */
 static void test_reassigned_parameters_are_forgotten(void) {
-    const char *doubt = doubt_of("$ f = (a, b)\n"
+    const char *doubt = doubt_of("$ f = (a, b) [\n"
                                  "  ? a.len == 1 && b.len == 1 && a[0] == 1\n"
-                                 "{\n"
+                                 "] {\n"
                                  "  * i: 0..1 {\n"
                                  "    ? i == 0 {\n"
                                  "      ~ b[] = 99\n"
@@ -196,10 +196,10 @@ static void test_doubt_follows_lists_that_may_be_one(void) {
                                  "  }\n"
                                  "  ^ 0\n"
                                  "}\n"
-                                 "$ f = (a, b)\n"
-                                 "  ? a.len == 1 && a[0] == 1 && b.len == 1\n"
+                                 "$ f = (a, b) [\n"
+                                 "  ? a.len == 1 && a[0] == 1 && b.len == 1,\n"
                                  "  ^ . == 1\n"
-                                 "{\n"
+                                 "] {\n"
                                  "  $ n = set(b)\n"
                                  "  ^ a[0]\n"
                                  "}\n"
@@ -210,10 +210,10 @@ static void test_doubt_follows_lists_that_may_be_one(void) {
 
 /* What was assumed inexactly says less than the program knows. */
 static void test_assumptions_carry_doubt(void) {
-    const char *doubt = doubt_of("$ f = (a, b)\n"
-                                 "  ? a == b\n"
+    const char *doubt = doubt_of("$ f = (a, b) [\n"
+                                 "  ? a == b,\n"
                                  "  ^ a.len == b.len\n"
-                                 "{\n"
+                                 "] {\n"
                                  "  ^ 0\n"
                                  "}\n"
                                  "f([1], [1])\n",
@@ -224,11 +224,11 @@ static void test_assumptions_carry_doubt(void) {
 /* An invariant that builds a value checks it, and no one else does. */
 static void test_checks_inside_invariants(void) {
     smt_fixture_t f;
-    fixture_compile(&f, "% R {\n  ~ x\n} ? .x > 0\n"
-                        "% S {\n  ~ a\n} ? [R { x: .a }].len == 1\n"
-                        "$ f = (n)\n"
+    fixture_compile(&f, "% R [? .x > 0] {\n  ~ x\n}\n"
+                        "% S [? [R { x: .a }].len == 1] {\n  ~ a\n}\n"
+                        "$ f = (n) [\n"
                         "  ? n == 0\n"
-                        "{\n"
+                        "] {\n"
                         "  $ s = S { a: n }\n"
                         "  ^ s.a\n"
                         "}\n"
@@ -260,9 +260,9 @@ static bool has_apart(const char *src) {
 static bool asks_again(const char *f_body) {
     char src[1024];
     snprintf(src, sizeof src,
-             "$ mk = ()\n  ^ .len == 1\n{\n  ^ [0]\n}\n"
-             "$ give = (v)\n  ^ . == 0\n{\n  ^ 0\n}\n"
-             "$ f = ()\n  ^ . == 1\n{\n  ~ a = [1]\n%s}\nf()\n",
+             "$ mk = () [\n  ^ .len == 1\n] {\n  ^ [0]\n}\n"
+             "$ give = (v) [\n  ^ . == 0\n] {\n  ^ 0\n}\n"
+             "$ f = () [\n  ^ . == 1\n] {\n  ~ a = [1]\n%s}\nf()\n",
              f_body);
     return has_apart(src);
 }
@@ -283,45 +283,45 @@ static void test_returned_lists_are_kept_apart(void) {
 
     /* Parameter lists: kept apart unless a parameter that may hold one is shared,
      * or the callee may reach an outer list through captures or a function value. */
-    CHECK(has_apart("$ mk = ()\n  ^ .len == 1\n{\n  ^ [0]\n}\n"
-                    "$ f = (xs)\n  ? xs.len > 0\n  ^ . == 1\n{\n"
+    CHECK(has_apart("$ mk = () [\n  ^ .len == 1\n] {\n  ^ [0]\n}\n"
+                    "$ f = (xs) [\n  ? xs.len > 0,\n  ^ . == 1\n] {\n"
                     "  ~ b = mk()\n  ^ xs[0]\n}\nf([1])\n"));
-    CHECK(!has_apart("$ mk = ()\n  ^ .len == 1\n{\n  ^ [0]\n}\n"
-                     "$ give = (v)\n  ^ . == 0\n{\n  ^ 0\n}\n"
-                     "$ f = (xs)\n  ? xs.len > 0\n  ^ . == 1\n{\n"
+    CHECK(!has_apart("$ mk = () [\n  ^ .len == 1\n] {\n  ^ [0]\n}\n"
+                     "$ give = (v) [\n  ^ . == 0\n] {\n  ^ 0\n}\n"
+                     "$ f = (xs) [\n  ? xs.len > 0,\n  ^ . == 1\n] {\n"
                      "  $ n = give(xs)\n  ~ b = mk()\n  ^ xs[0]\n}\nf([1])\n"));
-    CHECK(!has_apart("$ same = (v)\n  ^ .len == v.len\n{\n  ^ v\n}\n"
-                     "$ f = (xs, ys)\n  ? xs.len > 0 && ys.len > 0\n  ^ . == 1\n{\n"
+    CHECK(!has_apart("$ same = (v) [\n  ^ .len == v.len\n] {\n  ^ v\n}\n"
+                     "$ f = (xs, ys) [\n  ? xs.len > 0 && ys.len > 0,\n  ^ . == 1\n] {\n"
                      "  ~ b = same(ys)\n  ^ xs[0]\n}\nf([1], [1])\n"));
     CHECK(!has_apart("$ outer = () {\n"
                      "  ~ shared = [1]\n"
-                     "  $ sneaky = ()\n    ^ .len == 1\n  {\n    ^ shared\n  }\n"
-                     "  $ f = (xs)\n    ? xs.len > 0\n    ^ . == 1\n  {\n"
+                     "  $ sneaky = () [\n    ^ .len == 1\n  ] {\n    ^ shared\n  }\n"
+                     "  $ f = (xs) [\n    ? xs.len > 0,\n    ^ . == 1\n  ] {\n"
                      "    ~ b = sneaky()\n    ^ xs[0]\n  }\n"
                      "  ^ f(shared)\n}\nouter()\n"));
 
     /* Lists returned by earlier fresh calls, directly or inside a shape. */
-    CHECK(has_apart("$ mk = ()\n  ^ .len == 1\n{\n  ^ [0]\n}\n"
-                    "$ f = ()\n  ^ . == 1\n{\n"
+    CHECK(has_apart("$ mk = () [\n  ^ .len == 1\n] {\n  ^ [0]\n}\n"
+                    "$ f = () [\n  ^ . == 1\n] {\n"
                     "  ~ b = mk()\n  ~ c = mk()\n  ^ b[0]\n}\nf()\n"));
-    CHECK(!has_apart("$ mk = ()\n  ^ .len == 1\n{\n  ^ [0]\n}\n"
-                     "$ give = (v)\n  ^ . == 0\n{\n  ^ 0\n}\n"
-                     "$ f = ()\n  ^ . == 1\n{\n"
+    CHECK(!has_apart("$ mk = () [\n  ^ .len == 1\n] {\n  ^ [0]\n}\n"
+                     "$ give = (v) [\n  ^ . == 0\n] {\n  ^ 0\n}\n"
+                     "$ f = () [\n  ^ . == 1\n] {\n"
                      "  ~ b = mk()\n  $ n = give(b)\n  ~ c = mk()\n  ^ b[0]\n}\nf()\n"));
-    CHECK(!has_apart("$ same = (v)\n  ^ .len == v.len\n{\n  ^ v\n}\n"
-                     "$ give = (v)\n  ^ . == 0\n{\n  ^ 0\n}\n"
-                     "$ f = ()\n  ^ . == 1\n{\n"
+    CHECK(!has_apart("$ same = (v) [\n  ^ .len == v.len\n] {\n  ^ v\n}\n"
+                     "$ give = (v) [\n  ^ . == 0\n] {\n  ^ 0\n}\n"
+                     "$ f = () [\n  ^ . == 1\n] {\n"
                      "  ~ a = [1]\n  $ n = give(a)\n"
                      "  ~ b = same(a)\n  ~ c = same(a)\n  ^ b[0]\n}\nf()\n"));
     CHECK(has_apart("% Box {\n  ~ xs\n}\n"
-                    "$ box = ()\n  ^ .xs.len == 1\n{\n  ^ Box { xs: [0] }\n}\n"
-                    "$ f = ()\n  ^ . == 1\n{\n"
+                    "$ box = () [\n  ^ .xs.len == 1\n] {\n  ^ Box { xs: [0] }\n}\n"
+                    "$ f = () [\n  ^ . == 1\n] {\n"
                     "  $ b1 = box()\n  ~ xs1 = b1.xs\n  $ b2 = box()\n"
                     "  ^ xs1[0]\n}\nf()\n"));
     CHECK(!has_apart("% Box {\n  ~ xs\n}\n"
-                     "$ box = ()\n  ^ .xs.len == 1\n{\n  ^ Box { xs: [0] }\n}\n"
-                     "$ give = (v)\n  ^ . == 0\n{\n  ^ 0\n}\n"
-                     "$ f = ()\n  ^ . == 1\n{\n"
+                     "$ box = () [\n  ^ .xs.len == 1\n] {\n  ^ Box { xs: [0] }\n}\n"
+                     "$ give = (v) [\n  ^ . == 0\n] {\n  ^ 0\n}\n"
+                     "$ f = () [\n  ^ . == 1\n] {\n"
                      "  $ b1 = box()\n  ~ xs1 = b1.xs\n  $ n = give(xs1)\n"
                      "  $ b2 = box()\n  ^ xs1[0]\n}\nf()\n"));
 }
