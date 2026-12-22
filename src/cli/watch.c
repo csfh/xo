@@ -346,6 +346,8 @@ int xo_cli_cmd_run_watch(const char *src_path, bool use_cache) {
         fflush(stdout);
         exit_code = 0;
     }
+    /* Wait for detached/running tasks before releasing JIT memory. */
+    exit_code = xo_task_shutdown(exit_code);
     atomic_store_explicit(&watch_main_done, 1, memory_order_release);
     xo_rt_request_stop();
     if (have_thread) {

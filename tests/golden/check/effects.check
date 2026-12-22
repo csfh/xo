@@ -22,14 +22,14 @@ instance 0 <main>() -> unit
   #125 binary: i64
   #126 effect: str $ sym 17 fail_only slot 0:10
   #130 string: str
-  #131 effect: str $ sym 19 same_ty slot 0:12
+  #131 effect: result(str, str) $ sym 19 same_ty slot 0:12
   #135 bind_item: i64 $ sym 18 q slot 13:11
   #137 ident: fn#44 sym 0 div
   #138 call: result(i64, str) -> instance 1
   #139 number: i64
   #140 number: i64
   #142 string: str
-  #143 effect: i64 $ sym 20 same_int slot 0:13
+  #143 effect: result(i64, i64) $ sym 20 same_int slot 0:13
   #147 number: i64
   #148 number: i64
   #149 binary: bool

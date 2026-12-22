@@ -72,6 +72,11 @@ static bool type_has_pending_rec(const type_table_t *types, type_id_t ty, uint32
         return rs != nullptr && (type_has_pending_rec(types, rs->ok, depth + 1) ||
                                  type_has_pending_rec(types, rs->err, depth + 1));
     }
+    case TYPE_KIND_TASK: {
+        const task_sig_t *ts = type_task_sig(types, ty);
+        return ts != nullptr && (type_has_pending_rec(types, ts->ok, depth + 1) ||
+                                 type_has_pending_rec(types, ts->err, depth + 1));
+    }
     case TYPE_KIND_UNION: {
         const union_sig_t *us = type_union_sig(types, ty);
         if (us == nullptr) {
@@ -167,6 +172,28 @@ static type_id_t unwrap_pending_rec(checker_t *k, type_id_t ty, bool finalizing,
                 return TYPE_ERROR;
             }
             return res_ty;
+        }
+        return ty;
+    }
+    if (t->kind == TYPE_KIND_TASK) {
+        const task_sig_t *ts = type_task_sig(&k->c->types, ty);
+        if (ts == nullptr) {
+            return ty;
+        }
+        type_id_t ok_ty = ts->ok;
+        type_id_t err_ty = ts->err;
+        type_id_t new_ok = unwrap_pending_rec(k, ok_ty, finalizing, depth + 1);
+        type_id_t new_err = unwrap_pending_rec(k, err_ty, finalizing, depth + 1);
+        if (new_ok == TYPE_ERROR || new_err == TYPE_ERROR) {
+            return TYPE_ERROR;
+        }
+        if (new_ok != ok_ty || new_err != err_ty) {
+            type_id_t task_ty = type_task(&k->c->types, new_ok, new_err);
+            if (task_ty == TYPE_NONE) {
+                ck_set_oom(k);
+                return TYPE_ERROR;
+            }
+            return task_ty;
         }
         return ty;
     }
@@ -979,6 +1006,17 @@ void ck_finalize_fn_groups(checker_t *k) {
         }
         for (uint32_t j = 0; j < inst->count; j++) {
             inst->types[j] = unwrap_pending_rec(k, inst->types[j], true, 0);
+        }
+        if (inst->join_err_types != nullptr) {
+            for (uint32_t j = 0; j < inst->count; j++) {
+                if (inst->join_err_types[j] != TYPE_NONE) {
+                    type_id_t uw = unwrap_pending_rec(k, inst->join_err_types[j], true, 0);
+                    inst->join_err_types[j] = uw;
+                    if (uw != TYPE_NONE && uw != TYPE_NEVER && !type_is_sentinel(uw)) {
+                        (void)type_result(&k->c->types, TYPE_UNIT, uw);
+                    }
+                }
+            }
         }
         for (uint32_t j = 0; j < inst->nslots; j++) {
             inst->slot_types[j] = unwrap_pending_rec(k, inst->slot_types[j], true, 0);

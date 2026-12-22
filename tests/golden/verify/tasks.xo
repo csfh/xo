@@ -1,0 +1,133 @@
+; SMT verification tests for `+` spawn and `-` join tasks.
+
+$ inc_pos = (x) [
+  ? x > 0 && x < 1000,
+  ^ . > x
+] {
+  ^ x + 1
+}
+
+$ checked_div = (a, b) [
+  ? a > 0 && a < 1000,
+  ^ . >= 0,
+  ! . == 'div by zero'
+] {
+  ? b == 0 {
+    ! 'div by zero'
+  }
+  ? b < 0 {
+    ! 'div by zero'
+  }
+  ^ a / b
+}
+
+$ positive_work = (x) [
+  ? x > 0 && x < 1000,
+  ^ . > 0
+] {
+  + h = {
+    ^ x + 1
+  }
+  - v = h
+  ^ v
+}
+
+$ call_task_post = (x) [
+  ? x > 0 && x < 1000,
+  ^ . > x
+] {
+  + h = inc_pos(x)
+  - v = h
+  ^ v
+}
+
+$ fallible_task = (x) [
+  ? x < 1000,
+  ^ . > 0,
+  ! . == 'non-positive'
+] {
+  + h = {
+    ? x <= 0 {
+      ! 'non-positive'
+    }
+    ^ x + 1
+  }
+  - r = h
+  | r {
+    $ v {
+      ^ v
+    }
+    ! e {
+      ! e
+    }
+  }
+}
+
+$ join_block_ok = (x) [
+  ? x > 0 && x < 1000,
+  ^ . >= 1,
+  ! . == 'div by zero'
+] {
+  - r = {
+    + checked_div(x, 2)
+    ^ x + 1
+  }
+  | r {
+    $ v {
+      ^ v
+    }
+    ! e {
+      ! e
+    }
+  }
+}
+
+$ set0 = (xs, val) [
+  ? xs.len > 0,
+  ^ |
+] {
+  ~ xs[0] = val
+  ^ |
+}
+
+; A task that writes a captured list the spawner reads must produce `unknown`, never `ok`.
+$ racy_list_task = () [
+  ^ . == 1
+] {
+  ~ xs = [1, 2, 3]
+  + h = {
+    $ ok = set0(xs, 99)
+    ^ 0
+  }
+  $ before = xs[0]
+  - h
+  ^ before
+}
+
+; A task whose unjoined child can fail must not be falsely proven `ok`.
+$ nested_child_fail = () [
+  ^ . == 1
+] {
+  + h = {
+    + {
+      ! 'child boom'
+    }
+    ^ 1
+  }
+  - r = h
+  | r {
+    $ v {
+      ^ v
+    }
+    ! e {
+      ^ 0
+    }
+  }
+}
+
+$ a = positive_work(5)
+$ b = call_task_post(5)
+$ c = fallible_task(3)
+$ d = join_block_ok(2)
+$ e = racy_list_task()
+$ f = nested_child_fail()

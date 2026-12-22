@@ -72,6 +72,13 @@ type_id_t ck_check_binary(checker_t *k, node_id_t id, const ast_node_t *node) {
             } else if (type_is_list(&k->c->types, sides[i])) {
                 REPORT(k, id, "operator '%.*s' on list %s is not supported yet", STR_ARG(op),
                        ck_tname(k, sides[i], a));
+            } else if (type_is_task(&k->c->types, sides[i])) {
+                if (cls == OPS_EQUALITY) {
+                    REPORT(k, id, "cannot compare task handles");
+                } else {
+                    REPORT(k, id, "operator '%.*s' needs %s, found %s", STR_ARG(op),
+                           ck_class_needs(cls), ck_tname(k, sides[i], a));
+                }
             } else {
                 REPORT(k, id, "operator '%.*s' needs %s, found %s", STR_ARG(op), ck_class_needs(cls),
                        ck_tname(k, sides[i], a));
@@ -83,7 +90,15 @@ type_id_t ck_check_binary(checker_t *k, node_id_t id, const ast_node_t *node) {
         for (int i = 0; i < 2; i++) {
             if (type_is_list(&k->c->types, sides[i]) &&
                 !ck_list_supports_eq(&k->c->types, sides[i])) {
-                REPORT(k, id, "equality on lists of shapes is not supported yet");
+                type_id_t elem = sides[i];
+                while (type_is_list(&k->c->types, elem)) {
+                    elem = type_list_elem(&k->c->types, elem);
+                }
+                if (type_is_task(&k->c->types, elem)) {
+                    REPORT(k, id, "cannot compare task handles");
+                } else {
+                    REPORT(k, id, "equality on lists of shapes is not supported yet");
+                }
                 return failed;
             }
             if (type_is_sum(&k->c->types, sides[i]) && !ck_sum_supports_eq(k, sides[i])) {
@@ -205,10 +220,12 @@ static type_id_t check_call_at(checker_t *k, node_id_t id, const ast_node_t *nod
                 if (t != nullptr && (t->kind == TYPE_KIND_FN || t->kind == TYPE_KIND_CLOSURE ||
                                      t->kind == TYPE_KIND_FN_PENDING)) {
                     REPORT(k, args.items[i], "cannot print a function value");
+                } else if (t != nullptr && t->kind == TYPE_KIND_TASK) {
+                    REPORT(k, args.items[i], "cannot print a task handle");
                 } else if (!ck_is_printable_type(&k->c->types, aty)) {
-                    char buf[32];
+                    char buf[64];
                     REPORT(k, args.items[i], "cannot print a value of type %s",
-                           ck_tname(k, aty, buf));
+                           type_name(&k->c->types, aty, buf, sizeof buf));
                 }
             }
         }
@@ -381,6 +398,9 @@ static type_id_t check_call_at(checker_t *k, node_id_t id, const ast_node_t *nod
     fn_instance_t *inst = k->inst;
     if (id >= inst->lo && id - inst->lo < inst->count) {
         inst->targets[id - inst->lo] = callee_inst->id;
+    }
+    if (!k->in_spawn_call) {
+        ck_propagate_callee_spawns(k, callee_inst);
     }
     type_id_t ret = ck_unwrap_pending(k, callee_inst->return_type);
     if (ret == TYPE_UNKNOWN || ck_type_has_pending(&k->c->types, ret)) {

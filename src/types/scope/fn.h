@@ -53,6 +53,9 @@ typedef struct fn_info_t {
     /* True when this function is a method declared inside a `%` or `@` block. */
     bool is_method;
 
+    /* True when this function record is a spawned task body (`+ { ... }`). */
+    bool is_task;
+
     /* Flat ordered capture list for nested functions / closures. */
     fn_capture_array_t captures;
 

@@ -118,7 +118,17 @@ typedef struct fn_ctx_t {
     /* True when the innermost `&` effect block contains a reachable `^`. */
     bool effect_has_return;
 
-    /* True when the function has a reachable unbound `& { ... }` not inside a bound `&`. */
+    /* Active `- { ... }` join block nesting inside this function (and bound subset). */
+    uint32_t join_depth;
+    uint32_t bound_join_depth;
+
+    /* True when the innermost `- { ... }` join block contains a reachable `^`. */
+    bool join_has_return;
+
+    /* True when the innermost exit block (`&` or `- { ... }`) is a join block. */
+    bool innermost_is_join;
+
+    /* True when the function has a reachable unbound `&`, `- h`, or `- { ... }` not inside a bound block. */
     bool has_unbound_effect;
 
     /* True when a `%` match with all-terminating arms guards the function end. */

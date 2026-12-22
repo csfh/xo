@@ -106,8 +106,10 @@ void xo_rt_mem_reset(void) {
 
 [[noreturn]]
 void xo_rt_fatal(const char *msg) {
+    fflush(stdout);
     fprintf(stderr, "xo runtime: %s\n", msg);
-    exit(1);
+    fflush(stderr);
+    _Exit(1);
 }
 
 void xo_rt_contract_fail(const char *msg, int64_t len) {
@@ -161,11 +163,31 @@ static size_t xo_next_chunk_size(size_t current) {
     return current * 2;
 }
 
+typedef struct xo_rt_atomic_stats_t {
+    _Atomic(uint64_t) region_inits;
+    _Atomic(uint64_t) region_allocs;
+    _Atomic(uint64_t) region_bytes;
+    _Atomic(uint64_t) region_chunks;
+    _Atomic(uint64_t) rc_allocs;
+    _Atomic(uint64_t) rc_bytes;
+    _Atomic(uint64_t) rc_retains;
+    _Atomic(uint64_t) rc_releases;
+    _Atomic(uint64_t) rc_frees;
+} xo_rt_atomic_stats_t;
+
 uint8_t xo_rt_stats_enabled = 0;
-static xo_rt_stats_t xo_rt_stats = {0};
+static xo_rt_atomic_stats_t xo_rt_stats = {0};
 
 void xo_rt_stats_reset(bool enable) {
-    xo_rt_stats = (xo_rt_stats_t){0};
+    atomic_store_explicit(&xo_rt_stats.region_inits, 0, memory_order_relaxed);
+    atomic_store_explicit(&xo_rt_stats.region_allocs, 0, memory_order_relaxed);
+    atomic_store_explicit(&xo_rt_stats.region_bytes, 0, memory_order_relaxed);
+    atomic_store_explicit(&xo_rt_stats.region_chunks, 0, memory_order_relaxed);
+    atomic_store_explicit(&xo_rt_stats.rc_allocs, 0, memory_order_relaxed);
+    atomic_store_explicit(&xo_rt_stats.rc_bytes, 0, memory_order_relaxed);
+    atomic_store_explicit(&xo_rt_stats.rc_retains, 0, memory_order_relaxed);
+    atomic_store_explicit(&xo_rt_stats.rc_releases, 0, memory_order_relaxed);
+    atomic_store_explicit(&xo_rt_stats.rc_frees, 0, memory_order_relaxed);
     xo_rt_stats_enabled = enable ? 1u : 0u;
     if (enable) {
         xo_rt_mem_reset();
@@ -173,8 +195,18 @@ void xo_rt_stats_reset(bool enable) {
 }
 
 xo_rt_stats_t xo_rt_stats_get(void) {
-    xo_rt_stats_t st = xo_rt_stats;
-    st.peak_bytes = (uint64_t)xo_rt_mem_peak();
+    xo_rt_stats_t st = {
+        .region_inits = atomic_load_explicit(&xo_rt_stats.region_inits, memory_order_relaxed),
+        .region_allocs = atomic_load_explicit(&xo_rt_stats.region_allocs, memory_order_relaxed),
+        .region_bytes = atomic_load_explicit(&xo_rt_stats.region_bytes, memory_order_relaxed),
+        .region_chunks = atomic_load_explicit(&xo_rt_stats.region_chunks, memory_order_relaxed),
+        .rc_allocs = atomic_load_explicit(&xo_rt_stats.rc_allocs, memory_order_relaxed),
+        .rc_bytes = atomic_load_explicit(&xo_rt_stats.rc_bytes, memory_order_relaxed),
+        .rc_retains = atomic_load_explicit(&xo_rt_stats.rc_retains, memory_order_relaxed),
+        .rc_releases = atomic_load_explicit(&xo_rt_stats.rc_releases, memory_order_relaxed),
+        .rc_frees = atomic_load_explicit(&xo_rt_stats.rc_frees, memory_order_relaxed),
+        .peak_bytes = (uint64_t)xo_rt_mem_peak(),
+    };
     return st;
 }
 
@@ -183,7 +215,7 @@ void xo_region_init(xo_region_t *r) {
         xo_rt_fatal("xo_region_init called with NULL region");
     }
     if (xo_rt_stats_enabled) {
-        xo_rt_stats.region_inits++;
+        atomic_fetch_add_explicit(&xo_rt_stats.region_inits, 1, memory_order_relaxed);
     }
     r->head = nullptr;
     r->cur = r->inline_buf;
@@ -204,8 +236,8 @@ void *xo_region_alloc(xo_region_t *r, uint64_t size, uint64_t align) {
     }
     size_t sz = (size_t)size;
     if (xo_rt_stats_enabled) {
-        xo_rt_stats.region_allocs++;
-        xo_rt_stats.region_bytes += size;
+        atomic_fetch_add_explicit(&xo_rt_stats.region_allocs, 1, memory_order_relaxed);
+        atomic_fetch_add_explicit(&xo_rt_stats.region_bytes, size, memory_order_relaxed);
     }
 
     /* Fast path: bump inside the active chunk. */
@@ -242,7 +274,7 @@ void *xo_region_alloc(xo_region_t *r, uint64_t size, uint64_t align) {
         }
         chunk->alloc_size = total;
         if (xo_rt_stats_enabled) {
-            xo_rt_stats.region_chunks++;
+            atomic_fetch_add_explicit(&xo_rt_stats.region_chunks, 1, memory_order_relaxed);
         }
         /*
          * Insert dedicated chunks behind the active chunk so bumping keeps
@@ -268,7 +300,7 @@ void *xo_region_alloc(xo_region_t *r, uint64_t size, uint64_t align) {
     }
     chunk->alloc_size = next_sz;
     if (xo_rt_stats_enabled) {
-        xo_rt_stats.region_chunks++;
+        atomic_fetch_add_explicit(&xo_rt_stats.region_chunks, 1, memory_order_relaxed);
     }
     chunk->next = r->head;
     r->head = chunk;
@@ -320,17 +352,44 @@ void *xo_rc_alloc(uint64_t size, uint64_t align, void (*drop_fn)(void *payload))
         xo_rt_fatal("out of memory in refcount allocation");
     }
     if (xo_rt_stats_enabled) {
-        xo_rt_stats.rc_allocs++;
-        xo_rt_stats.rc_bytes += size;
+        atomic_fetch_add_explicit(&xo_rt_stats.rc_allocs, 1, memory_order_relaxed);
+        atomic_fetch_add_explicit(&xo_rt_stats.rc_bytes, size, memory_order_relaxed);
     }
     uintptr_t base = (uintptr_t)raw + hdr_size;
     uintptr_t payload = xo_align_up(base, eff_align);
     xo_rc_header_t *hdr = ((xo_rc_header_t *)payload) - 1;
-    hdr->count = 1;
+    atomic_init(&hdr->count, 1);
     hdr->drop_fn = drop_fn;
     hdr->raw_alloc = raw;
     hdr->alloc_size = total;
     return (void *)payload;
+}
+
+void xo_rc_bad_retain(void) {
+    xo_rt_fatal("xo_rc_retain on released object");
+}
+
+void xo_rc_bad_overflow(void) {
+    xo_rt_fatal("refcount overflow");
+}
+
+void xo_rc_bad_release(void) {
+    xo_rt_fatal("xo_rc_release on already-released object");
+}
+
+void xo_rc_release_zero(void *payload) {
+    if (payload == nullptr) {
+        return;
+    }
+    xo_rc_header_t *hdr = ((xo_rc_header_t *)payload) - 1;
+    void (*drop_fn)(void *) = hdr->drop_fn;
+    void *raw = hdr->raw_alloc;
+    size_t alloc_size = hdr->alloc_size;
+    if (drop_fn != nullptr) {
+        drop_fn(payload);
+    }
+    free(raw);
+    xo_rt_mem_release(alloc_size);
 }
 
 void xo_rc_retain(void *payload) {
@@ -338,16 +397,16 @@ void xo_rc_retain(void *payload) {
         return;
     }
     xo_rc_header_t *hdr = ((xo_rc_header_t *)payload) - 1;
-    if (hdr->count == 0) {
-        xo_rt_fatal("xo_rc_retain on released object");
+    size_t prev = atomic_fetch_add_explicit(&hdr->count, 1, memory_order_relaxed);
+    if (prev == 0) {
+        xo_rc_bad_retain();
     }
-    if (hdr->count == SIZE_MAX) {
-        xo_rt_fatal("refcount overflow");
+    if (prev == SIZE_MAX) {
+        xo_rc_bad_overflow();
     }
     if (xo_rt_stats_enabled) {
-        xo_rt_stats.rc_retains++;
+        atomic_fetch_add_explicit(&xo_rt_stats.rc_retains, 1, memory_order_relaxed);
     }
-    hdr->count++;
 }
 
 void xo_rc_release(void *payload) {
@@ -355,25 +414,18 @@ void xo_rc_release(void *payload) {
         return;
     }
     xo_rc_header_t *hdr = ((xo_rc_header_t *)payload) - 1;
-    if (hdr->count == 0) {
-        xo_rt_fatal("xo_rc_release on already-released object");
-    }
     if (xo_rt_stats_enabled) {
-        xo_rt_stats.rc_releases++;
+        atomic_fetch_add_explicit(&xo_rt_stats.rc_releases, 1, memory_order_relaxed);
     }
-    hdr->count--;
-    if (hdr->count == 0) {
+    size_t prev = atomic_fetch_sub_explicit(&hdr->count, 1, memory_order_acq_rel);
+    if (prev == 0) {
+        xo_rc_bad_release();
+    }
+    if (prev == 1) {
         if (xo_rt_stats_enabled) {
-            xo_rt_stats.rc_frees++;
+            atomic_fetch_add_explicit(&xo_rt_stats.rc_frees, 1, memory_order_relaxed);
         }
-        void (*drop_fn)(void *) = hdr->drop_fn;
-        void *raw = hdr->raw_alloc;
-        size_t alloc_size = hdr->alloc_size;
-        if (drop_fn != nullptr) {
-            drop_fn(payload);
-        }
-        free(raw);
-        xo_rt_mem_release(alloc_size);
+        xo_rc_release_zero(payload);
     }
 }
 

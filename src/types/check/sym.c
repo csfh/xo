@@ -89,7 +89,7 @@ const char *ck_fn_label(checker_t *k, const fn_instance_t *inst) {
         return "the script";
     }
     if (info->name.len == 0) {
-        return "this function";
+        return info->is_task ? "this task" : "this function";
     }
     char *label = arena_alloc(k->c->arena, info->name.len + 3);
     if (label == nullptr) {
@@ -288,7 +288,8 @@ bool ck_is_printable_type(const type_table_t *types, type_id_t ty) {
     }
     const type_t *t = type_get(types, ty);
     if (t == nullptr || t->kind == TYPE_KIND_FN || t->kind == TYPE_KIND_CLOSURE ||
-        t->kind == TYPE_KIND_FN_PENDING) {
+        t->kind == TYPE_KIND_FN_PENDING || t->kind == TYPE_KIND_TASK ||
+        t->kind == TYPE_KIND_NEVER) {
         return false;
     }
     if (t->kind == TYPE_KIND_LIST) {
@@ -403,12 +404,12 @@ type_id_t ck_unify_shape_types(checker_t *k, type_id_t a, type_id_t b) {
     return u;
 }
 
-/* True when a list type supports deep equality (rejects lists of shapes). */
+/* True when a list type supports deep equality (rejects lists of shapes and task handles). */
 bool ck_list_supports_eq(const type_table_t *types, type_id_t ty) {
     while (type_is_list(types, ty)) {
         ty = type_list_elem(types, ty);
     }
-    return !type_is_shape(types, ty);
+    return !type_is_shape(types, ty) && !type_is_task(types, ty);
 }
 
 bool ck_class_accepts(const type_table_t *types, op_class_t cls, type_id_t type) {

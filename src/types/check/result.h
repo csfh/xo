@@ -117,11 +117,16 @@ symbol_id_t check_symbol_of(const check_t *check, instance_id_t inst, node_id_t 
 instance_id_t check_call_target(const check_t *check, instance_id_t inst, node_id_t node);
 
 /*
- * True when bound AST_EFFECT `node` in instance `inst` wraps its success
- * and failure exits into `result(Ok, Err)` (false when it stores its exit
- * value directly as a single type or plain union).
+ * True when bound AST_EFFECT or AST_JOIN `node` in instance `inst` wraps its
+ * success and failure exits into `result(Ok, Err)`.
  */
 bool check_effect_wraps_result(const check_t *check, instance_id_t inst, node_id_t node);
+
+/* True when bound handle AST_JOIN `node` in instance `inst` auto-unwraps inside `&`. */
+bool check_join_unwraps(const check_t *check, instance_id_t inst, node_id_t node);
+
+/* Returns the joined error type of tasks owned by join block `node`, or TYPE_NEVER. */
+type_id_t check_join_owned_err(const check_t *check, instance_id_t inst, node_id_t node);
 
 /* The resolved type of field `field_index` on shape `sid`, or TYPE_NONE. */
 type_id_t check_field_type(const check_t *check, shape_id_t sid, uint32_t field_index);

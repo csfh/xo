@@ -1,4 +1,4 @@
-; Error diagnostics for `&` effect blocks, plus spawn/join still unsupported.
+; Error diagnostics for `&` effect blocks.
 
 $ fail_str = (n) {
   ? n == 0 {
@@ -87,10 +87,6 @@ $ err_post_infallible_eff = (n) [
   }
   ^ n
 }
-
-; Spawn and join remain unsupported
-+ spawned = fail_str(1)
-- spawned
 
 $ r1 = mismatch_explicit(1)
 $ r2 = mismatch_two(1)

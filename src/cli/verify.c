@@ -109,6 +109,14 @@ static const char *type_label(const verify_t *v, type_id_t type, uint32_t depth)
         return format(v->arena, "result(%s, %s)", type_label(v, rs->ok, depth + 1),
                       type_label(v, rs->err, depth + 1));
     }
+    if (type_is_task(types, type)) {
+        const task_sig_t *ts = type_task_sig(types, type);
+        return format(v->arena, "task(%s, %s)", type_label(v, ts->ok, depth + 1),
+                      type_label(v, ts->err, depth + 1));
+    }
+    if (type == TYPE_NEVER) {
+        return "never";
+    }
     const type_t *t = type_get(types, type);
     if (t != nullptr && (t->kind == TYPE_KIND_FN || t->kind == TYPE_KIND_CLOSURE)) {
         return "fn";
@@ -570,8 +578,9 @@ static int verify_module(verify_t *v) {
     for (uint32_t id = 0; id < ir->fns.len && !v->oom; id++) {
         const ir_fn_t *fn = &ir->fns.items[id];
         const ast_node_t *node = ast_get(v->check->ast, fn->node);
-        /* A shape invariant is proven where values are built. */
-        if ((node != nullptr && node->kind == AST_CONTRACT) || from_std(v, fn->node)) {
+        /* Shape invariants are proven where values are built; tasks where spawned. */
+        if (fn->is_task || (node != nullptr && node->kind == AST_CONTRACT) ||
+            from_std(v, fn->node)) {
             continue;
         }
         verify_function(v, prog, id, hashes[id]);

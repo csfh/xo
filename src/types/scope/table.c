@@ -91,12 +91,6 @@ const char *resolve_unsupported(const ast_t *ast, node_id_t id) {
     case AST_DOT:
     case AST_DOT_DOT:
         return "import paths are not supported yet in check v0";
-    case AST_SPAWN:
-        return "spawn is not supported yet in check v0";
-    case AST_JOIN:
-        return "join is not supported yet in check v0";
-    case AST_CLOSURE:
-        return "closures are not supported yet in check v0";
     case AST_BINARY:
         return node->op == TOK_DOT_DOT ? "'..' ranges are only supported as a for-in iterable"
                                        : nullptr;
@@ -344,7 +338,7 @@ static bool index_later(resolver_t *r, scope_t *scope) {
         if (stmt == nullptr) {
             continue;
         }
-        if (stmt->kind == AST_EFFECT) {
+        if (stmt->kind == AST_EFFECT || stmt->kind == AST_SPAWN || stmt->kind == AST_JOIN) {
             str_t name = stmt->a != NODE_NONE ? sc_ident_name(r->ast, stmt->a) : (str_t){0};
             if (name.ptr == nullptr) {
                 continue;
@@ -424,10 +418,12 @@ static later_t declared_later(resolver_t *r, str_t name) {
         }
         /* The rules of sc_lookup(), for a binding not declared yet. */
         const ast_node_t *stmt = ast_get(r->ast, entry->at->stmt);
-        const ast_node_t *init = stmt->kind == AST_EFFECT
+        bool is_task_stmt = stmt->kind == AST_EFFECT || stmt->kind == AST_SPAWN ||
+                            stmt->kind == AST_JOIN;
+        const ast_node_t *init = is_task_stmt
                                      ? nullptr
                                      : ast_get(r->ast, ast_get(r->ast, entry->at->item)->b);
-        bool function = stmt->kind != AST_TILDE_BIND && stmt->kind != AST_EFFECT &&
+        bool function = stmt->kind != AST_TILDE_BIND && !is_task_stmt &&
                         init != nullptr && init->kind == AST_FUNCTION;
         bool usable = scope->fn == r->fn->fn || stmt->kind == AST_HASH_BIND || function;
         return usable ? LATER_USABLE : LATER_CAPTURE;

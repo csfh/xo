@@ -270,6 +270,8 @@ bool xo_cli_collect_reachable_fns(arena_t *arena, const ir_module_t *ir,
                 tgt = in->fn_ref.target;
             } else if (in->op == IR_CLOSURE_NEW) {
                 tgt = in->closure_new.target;
+            } else if (in->op == IR_SPAWN) {
+                tgt = in->spawn.target;
             }
             if (tgt < nfns && !seen[tgt]) {
                 seen[tgt] = true;

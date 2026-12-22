@@ -333,6 +333,33 @@ bool region_solve_points_to(fn_ctx_t *ctx, const call_summary_t *summaries, regi
                         changed = true;
                     }
                     break;
+                case IR_SPAWN:
+                    /* Every capture / call-body arg escapes across threads onto the RC heap. */
+                    for (uint32_t k = 0; k < in->spawn.arg_count; k++) {
+                        ir_val_t av = fn->args.items[in->spawn.arg_start + k];
+                        if (av >= fn->nvalues) {
+                            continue;
+                        }
+                        for (uint32_t a = 0; a < nalloc; a++) {
+                            if (bitset_test(&pts_val[av * nw], a)) {
+                                changed |= region_promote_alloc_to_rc(a, place_kind, place_ls);
+                            }
+                        }
+                    }
+                    if (in->result < fn->nvalues && !is_rc_val[in->result]) {
+                        is_rc_val[in->result] = true;
+                        changed = true;
+                    }
+                    break;
+                case IR_JOIN:
+                case IR_JOIN_FRAME_EXIT:
+                    /* Task outcomes and child task errors live on the RC heap. */
+                    if (in->result < fn->nvalues && ir_type_is_rc_capable(mod, in->type) &&
+                        !is_rc_val[in->result]) {
+                        is_rc_val[in->result] = true;
+                        changed = true;
+                    }
+                    break;
                 default:
                     break;
                 }

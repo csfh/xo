@@ -142,6 +142,7 @@ static void lower_fn(lower_t *l, const fn_instance_t *inst, ir_fn_t *fn) {
     l->loops.len = 0;
     l->effects.len = 0;
     l->cap_snaps.len = 0;
+    l->next_join_frame = 0;
     l->node = NODE_NONE;
     l->in_post = false;
     l->use_entry = false;
@@ -154,6 +155,11 @@ static void lower_fn(lower_t *l, const fn_instance_t *inst, ir_fn_t *fn) {
     fn->return_type = inst->return_type;
     fn->has_err_return = inst->has_err_return;
     fn->is_method = info->is_method;
+    fn->is_task = info->is_task;
+    fn->is_task_call_wrapper = false;
+    fn->has_unjoined_err_children = inst->has_unjoined_err_children;
+    fn->task_ok_type = info->is_task ? inst->ok_type : TYPE_NONE;
+    fn->task_err_type = info->is_task ? inst->err_type : TYPE_NONE;
     fn->shape = info->shape;
     fn->falls_off = info->falls_off;
     fn->recv_slot = UINT32_MAX;
@@ -283,12 +289,27 @@ static void lower_fn(lower_t *l, const fn_instance_t *inst, ir_fn_t *fn) {
             lw_emit_ret(l, IR_VAL_NONE);
         } else if (!l->is_main && inst->has_err_return &&
                    type_is_result(&l->check->types, inst->return_type) &&
-                   type_result_sig(&l->check->types, inst->return_type)->ok == TYPE_UNIT) {
+                   (type_result_sig(&l->check->types, inst->return_type)->ok == TYPE_UNIT ||
+                    (info->is_task &&
+                     type_is_union(&l->check->types,
+                                   type_result_sig(&l->check->types, inst->return_type)->ok)))) {
+            type_id_t ok_ty = type_result_sig(&l->check->types, inst->return_type)->ok;
             (void)lw_lower_postconditions(l, IR_VAL_NONE, TYPE_UNIT, false);
             ir_inst_t u = {.op = IR_CONST_UNIT, .tok_op = TOK_EOF, .type = TYPE_UNIT,
                            .aux_type = TYPE_NONE};
             ir_val_t unit_v = lw_emit_inst(l, u, true);
-            ir_val_t wrapped = lw_emit_union_wrap(l, unit_v, TYPE_UNIT, inst->return_type, 0);
+            ir_val_t ok_v = lw_maybe_wrap_sum(l, unit_v, TYPE_UNIT, ok_ty);
+            ir_val_t wrapped = lw_emit_union_wrap(l, ok_v, ok_ty, inst->return_type, 0);
+            if (pushed) {
+                lw_emit_scope_exit(l, body_scope);
+            }
+            lw_emit_ret(l, wrapped);
+        } else if (info->is_task && type_is_union(&l->check->types, inst->return_type)) {
+            /* Infallible task with a union return type containing `unit`. */
+            ir_inst_t u = {.op = IR_CONST_UNIT, .tok_op = TOK_EOF, .type = TYPE_UNIT,
+                           .aux_type = TYPE_NONE};
+            ir_val_t unit_v = lw_emit_inst(l, u, true);
+            ir_val_t wrapped = lw_maybe_wrap_sum(l, unit_v, TYPE_UNIT, inst->return_type);
             if (pushed) {
                 lw_emit_scope_exit(l, body_scope);
             }

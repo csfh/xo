@@ -1,4 +1,4 @@
-instance 0 <main>() -> <error>
+instance 0 <main>() -> unit
   #2 bind_item: fn#4 $ sym 0 fail_str slot 0:0
   #4 function: fn#4
   #17 bind_item: fn#19 $ sym 1 fail_int slot 0:1
@@ -28,26 +28,26 @@ instance 0 <main>() -> <error>
   #142 function: fn#142
   #153 bind_item: fn#155 $ sym 7 err_post_infallible_eff slot 0:7
   #155 function: fn#155
-  #181 bind_item: result(i64, str) $ sym 27 r1 slot 0:14
-  #183 ident: fn#34 sym 2 mismatch_explicit
-  #184 call: result(i64, str) -> instance 1
-  #185 number: i64
-  #187 bind_item: result(i64, str) $ sym 28 r2 slot 0:15
-  #189 ident: fn#59 sym 3 mismatch_two
-  #190 call: result(i64, str) -> instance 3
-  #191 number: i64
-  #193 bind_item: i64 $ sym 29 r3 slot 0:16
-  #195 ident: fn#127 sym 5 bad_contract
-  #196 call: i64 -> instance 5
-  #197 number: i64
-  #199 bind_item: i64 $ sym 30 r4 slot 0:17
-  #201 ident: fn#142 sym 6 err_post_plain
-  #202 call: i64 -> instance 7
-  #203 number: i64
-  #205 bind_item: i64 $ sym 31 r5 slot 0:18
-  #207 ident: fn#155 sym 7 err_post_infallible_eff
-  #208 call: i64 -> instance 8
-  #209 number: i64
+  #174 bind_item: result(i64, str) $ sym 27 r1 slot 0:14
+  #176 ident: fn#34 sym 2 mismatch_explicit
+  #177 call: result(i64, str) -> instance 1
+  #178 number: i64
+  #180 bind_item: result(i64, str) $ sym 28 r2 slot 0:15
+  #182 ident: fn#59 sym 3 mismatch_two
+  #183 call: result(i64, str) -> instance 3
+  #184 number: i64
+  #186 bind_item: i64 $ sym 29 r3 slot 0:16
+  #188 ident: fn#127 sym 5 bad_contract
+  #189 call: i64 -> instance 5
+  #190 number: i64
+  #192 bind_item: i64 $ sym 30 r4 slot 0:17
+  #194 ident: fn#142 sym 6 err_post_plain
+  #195 call: i64 -> instance 7
+  #196 number: i64
+  #198 bind_item: i64 $ sym 31 r5 slot 0:18
+  #200 ident: fn#155 sym 7 err_post_infallible_eff
+  #201 call: i64 -> instance 8
+  #202 number: i64
 instance 1 mismatch_explicit(i64) -> result(i64, str)
   #35 ident: i64 param sym 10 n slot 5:0
   #38 ident: i64 sym 10 n

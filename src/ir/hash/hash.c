@@ -225,6 +225,8 @@ bool ir_hash_functions(arena_t *arena, const ir_module_t *mod,
                     tgt = in->fn_ref.target;
                 } else if (in->op == IR_CLOSURE_NEW) {
                     tgt = in->closure_new.target;
+                } else if (in->op == IR_SPAWN) {
+                    tgt = in->spawn.target;
                 }
                 if (tgt < nfns && tj.fn_scc[tgt] != sid) {
                     ext_cap++;
@@ -249,6 +251,8 @@ bool ir_hash_functions(arena_t *arena, const ir_module_t *mod,
                         tgt = in->fn_ref.target;
                     } else if (in->op == IR_CLOSURE_NEW) {
                         tgt = in->closure_new.target;
+                    } else if (in->op == IR_SPAWN) {
+                        tgt = in->spawn.target;
                     }
                     if (tgt < nfns && tj.fn_scc[tgt] != sid) {
                         memcpy(ext_hashes[n_ext++], out[tgt], XO_BLAKE3_OUT_LEN);

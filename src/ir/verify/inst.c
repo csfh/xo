@@ -340,6 +340,75 @@ bool ir_verify_inst(const ir_module_t *mod, const ir_fn_t *fn, ir_block_id_t b,
         }
         break;
     }
+    case IR_SPAWN: {
+        const task_sig_t *ts = type_task_sig(mod->types, in->type);
+        if (ts == nullptr || in->spawn.target >= mod->fns.len ||
+            in->spawn.arg_start > fn->args.len ||
+            in->spawn.arg_count > fn->args.len - in->spawn.arg_start) {
+            ir_verify_report(mod->arena, diags, "ir verify: fn %" PRIu32
+                      " spawn invalid handle type, target, or args", fn->id);
+            ok = false;
+            break;
+        }
+        const ir_fn_t *callee = &mod->fns.items[in->spawn.target];
+        if (!callee->is_task || in->spawn.arg_count != callee->ncaptures) {
+            ir_verify_report(mod->arena, diags, "ir verify: fn %" PRIu32
+                      " spawn target %" PRIu32 " is not a matching task body",
+                      fn->id, callee->id);
+            ok = false;
+            break;
+        }
+        for (uint32_t k = 0; k < in->spawn.arg_count; k++) {
+            ir_val_t av = fn->args.items[in->spawn.arg_start + k];
+            type_id_t ct = callee->slots.items[callee->captures[k]].type;
+            if (!ir_verify_check_val_use(mod, fn, b, def_bb, val_ty, av, ct, diags,
+                                         "spawn capture")) {
+                ok = false;
+            }
+        }
+        break;
+    }
+    case IR_JOIN: {
+        const task_sig_t *ts = type_task_sig(mod->types, in->aux_type);
+        if (ts == nullptr) {
+            ir_verify_report(mod->arena, diags, "ir verify: fn %" PRIu32
+                      " join expects task handle aux_type", fn->id);
+            ok = false;
+            produces_val = in->type != TYPE_UNIT;
+            break;
+        }
+        type_id_t want_ty = ts->err == TYPE_NEVER
+                                ? ts->ok
+                                : (ts->ok == TYPE_NEVER
+                                       ? ts->err
+                                       : type_find_result(mod->types, ts->ok, ts->err));
+        if (in->type != want_ty) {
+            ir_verify_report(mod->arena, diags, "ir verify: fn %" PRIu32
+                      " join result type mismatch", fn->id);
+            ok = false;
+        }
+        if (!ir_verify_check_val_use(mod, fn, b, def_bb, val_ty, in->unop.operand, in->aux_type,
+                                     diags, "join handle")) {
+            ok = false;
+        }
+        produces_val = in->type != TYPE_UNIT;
+        break;
+    }
+    case IR_JOIN_FRAME_ENTER:
+        produces_val = false;
+        break;
+    case IR_JOIN_FRAME_EXIT: {
+        produces_val = in->type != TYPE_UNIT;
+        if (produces_val) {
+            const result_sig_t *rs = type_result_sig(mod->types, in->type);
+            if (rs == nullptr || rs->ok != TYPE_UNIT) {
+                ir_verify_report(mod->arena, diags, "ir verify: fn %" PRIu32
+                          " join.frame.exit invalid result type", fn->id);
+                ok = false;
+            }
+        }
+        break;
+    }
     case IR_UNION_WRAP: {
         uint32_t nv = type_sum_variant_count(mod->types, in->type);
         if (nv == 0 || in->union_op.variant_idx >= nv) {
@@ -412,7 +481,8 @@ bool ir_verify_inst(const ir_module_t *mod, const ir_fn_t *fn, ir_block_id_t b,
         produces_val = false;
         const type_t *pt = type_get(mod->types, in->aux_type);
         if (in->aux_type == TYPE_UNIT || pt == nullptr || pt->kind == TYPE_KIND_FN ||
-            pt->kind == TYPE_KIND_CLOSURE || type_is_sentinel(in->aux_type)) {
+            pt->kind == TYPE_KIND_CLOSURE || pt->kind == TYPE_KIND_TASK ||
+            pt->kind == TYPE_KIND_NEVER || type_is_sentinel(in->aux_type)) {
             ir_verify_report(mod->arena, diags, "ir verify: fn %" PRIu32
                       " print has non-printable type", fn->id);
             ok = false;

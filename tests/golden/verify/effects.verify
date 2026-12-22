@@ -1,12 +1,13 @@
 ok      main: 4 obligations
-ok      double_pos(i64): 1 obligation
+ok      double_pos(i64): 2 obligations
 ok      require_pos(i64): 2 obligations
 ok      inc_pos(i64): 2 obligations
 ok      check_pos(i64): 2 obligations
 FAIL    bad_err_post(i64)
-  effects.xo:54: error postcondition of 'bad_err_post' failed: ! . == 'other', at effects.xo:58
+  effects.xo:61: error postcondition of 'bad_err_post' failed: ! . == 'other', at effects.xo:65
     counterexample: <values>
 ok      match_bound(i64): 3 obligations
 unknown unknown_eff()
-  effects.xo:88: postcondition of 'unknown_eff': ^ . > 0, at effects.xo:97: cannot be proven; it depends on the clock
+  effects.xo:95: postcondition of 'unknown_eff': ^ . > 0, at effects.xo:109: cannot be proven; it depends on the clock
+  effects.xo:95: postcondition of 'unknown_eff': ^ . > 0, at effects.xo:106: cannot be proven; it depends on the clock
 6 ok, 1 failed, 1 unknown

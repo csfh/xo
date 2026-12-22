@@ -77,8 +77,8 @@ bool ir_print(const ir_module_t *mod, FILE *out) {
     if (mod == nullptr || out == nullptr || !mod->ok) {
         return false;
     }
-    char a[32];
-    char b[32];
+    char a[128];
+    char b[128];
 
     for (size_t s = 0; s < mod->strings.len; s++) {
         fprintf(out, "str %zu ", s);
@@ -93,6 +93,8 @@ bool ir_print(const ir_module_t *mod, FILE *out) {
             fputs("<main>", out);
         } else if (fn->name.len > 0) {
             fprintf(out, "%.*s", STR_ARG(fn->name));
+        } else if (fn->is_task) {
+            fprintf(out, "<task#%" PRIu32 ">", fn->id);
         } else {
             fprintf(out, "<fn#%" PRIu32 ">", fn->id);
         }
@@ -188,6 +190,35 @@ bool ir_print(const ir_module_t *mod, FILE *out) {
                                 fn->args.items[in->call_indirect.arg_start + k]);
                     }
                     fputc(')', out);
+                    break;
+                case IR_SPAWN:
+                    fprintf(out, "%%%" PRIu32 " = spawn fn %" PRIu32 "(", in->result,
+                            in->spawn.target);
+                    for (uint32_t k = 0; k < in->spawn.arg_count; k++) {
+                        fprintf(out, "%s%%%" PRIu32, k > 0 ? ", " : "",
+                                fn->args.items[in->spawn.arg_start + k]);
+                    }
+                    fprintf(out, ") %s", type_name(mod->types, in->type, a, sizeof a));
+                    break;
+                case IR_JOIN:
+                    if (in->result != IR_VAL_NONE) {
+                        fprintf(out, "%%%" PRIu32 " = join %s %%%" PRIu32, in->result,
+                                type_name(mod->types, in->type, a, sizeof a), in->unop.operand);
+                    } else {
+                        fprintf(out, "join %%%" PRIu32, in->unop.operand);
+                    }
+                    break;
+                case IR_JOIN_FRAME_ENTER:
+                    fprintf(out, "join.frame.enter %" PRIu32, in->scope_id);
+                    break;
+                case IR_JOIN_FRAME_EXIT:
+                    if (in->result != IR_VAL_NONE) {
+                        fprintf(out, "%%%" PRIu32 " = join.frame.exit %" PRIu32 " %s", in->result,
+                                in->scope_id, type_name(mod->types, in->type, a, sizeof a));
+                    } else {
+                        fprintf(out, "join.frame.exit %" PRIu32 "%s", in->scope_id,
+                                (in->flags & IR_F_JOIN_DISCARD) != 0 ? " discard" : "");
+                    }
                     break;
                 case IR_ALLOC:
                     fprintf(out, "%%%" PRIu32 " = alloc %s", in->result,

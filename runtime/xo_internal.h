@@ -26,4 +26,11 @@ bool xo_rt_parse_cgroup_max(const char *text, bool *out_unlimited, uint64_t *out
 bool xo_rt_parse_cgroup_v2_path(const char *text, char *out_path, size_t out_cap);
 size_t xo_rt_clamp_default_mem_limit(uint64_t avail_bytes);
 
+/* Invokes the thread-local stop hook if shutdown has been requested. */
+void xo_rt_check_stop(void);
+
+/* Per-worker alternate signal stack and TLS stack-bounds registration. */
+void *xo_rt_worker_stack_guard_init(void);
+void xo_rt_worker_stack_guard_destroy(void *alt_mem);
+
 #endif

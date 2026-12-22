@@ -38,7 +38,8 @@ static bool rc_capable_rec(const ir_module_t *mod, type_id_t tid, uint32_t depth
         return false;
     }
     if (tid == TYPE_STR || type_is_list(mod->types, tid) ||
-        type_is_closure(mod->types, tid) || is_capturing_fn_type(mod, tid)) {
+        type_is_closure(mod->types, tid) || type_is_task(mod->types, tid) ||
+        is_capturing_fn_type(mod, tid)) {
         return true;
     }
     if (type_is_shape(mod->types, tid)) {

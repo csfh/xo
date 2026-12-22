@@ -237,6 +237,8 @@ bool bounds_clone_loop_unchecked(arena_t *arena, ir_fn_t *fn,
             case IR_SCOPE_EXIT:
             case IR_REGION_ENTER:
             case IR_REGION_EXIT:
+            case IR_JOIN_FRAME_ENTER:
+            case IR_JOIN_FRAME_EXIT:
                 break;
             case IR_UNION_WRAP:
             case IR_UNION_UNWRAP:
@@ -251,6 +253,7 @@ bool bounds_clone_loop_unchecked(arena_t *arena, ir_fn_t *fn,
             case IR_CAST:
             case IR_PRINT:
             case IR_SLEEP_MS:
+            case IR_JOIN:
                 in.unop.operand = RM(in.unop.operand);
                 break;
             case IR_NOW_MS:
@@ -337,6 +340,20 @@ bool bounds_clone_loop_unchecked(arena_t *arena, ir_fn_t *fn,
                     }
                 }
                 in.closure_new.arg_start = start;
+                break;
+            }
+            case IR_SPAWN: {
+                uint32_t start = (uint32_t)fn->args.len;
+                uint32_t orig_start = in.spawn.arg_start;
+                uint32_t count = in.spawn.arg_count;
+                for (uint32_t a = 0; a < count; a++) {
+                    ir_val_t av = fn->args.items[orig_start + a];
+                    if (!array_push(arena, &fn->args, RM(av))) {
+                        *oom = true;
+                        return false;
+                    }
+                }
+                in.spawn.arg_start = start;
                 break;
             }
             case IR_CALL_INDIRECT: {

@@ -122,11 +122,19 @@ void lw_emit_scope_exit(lower_t *l, uint32_t scope_id) {
     (void)lw_emit_inst(l, in, false);
 }
 
-/* Emits scope exits down to `target_depth` without mutating `l->scope_stack`. */
-void lw_emit_unwind_scopes(lower_t *l, uint32_t target_depth) {
-    for (size_t i = l->scope_stack.len; i > target_depth; i--) {
+/* Emits scope exits from `from_depth` down to `to_depth` without mutating `l->scope_stack`. */
+void lw_emit_unwind_scope_range(lower_t *l, uint32_t from_depth, uint32_t to_depth) {
+    if (from_depth > l->scope_stack.len) {
+        from_depth = (uint32_t)l->scope_stack.len;
+    }
+    for (uint32_t i = from_depth; i > to_depth; i--) {
         lw_emit_scope_exit(l, l->scope_stack.items[i - 1]);
     }
+}
+
+/* Emits scope exits down to `target_depth` without mutating `l->scope_stack`. */
+void lw_emit_unwind_scopes(lower_t *l, uint32_t target_depth) {
+    lw_emit_unwind_scope_range(l, (uint32_t)l->scope_stack.len, target_depth);
 }
 
 void lw_set_term(lower_t *l, ir_term_t term) {

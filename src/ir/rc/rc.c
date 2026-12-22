@@ -121,6 +121,15 @@ static bool insert_rc_for_fn(arena_t *arena, const ir_module_t *mod, ir_fn_t *fn
                     if (av < fn->nvalues) total_uses[av]++;
                 }
                 break;
+            case IR_SPAWN:
+                for (uint32_t k = 0; k < in->spawn.arg_count; k++) {
+                    ir_val_t av = fn->args.items[in->spawn.arg_start + k];
+                    if (av < fn->nvalues) total_uses[av]++;
+                }
+                break;
+            case IR_JOIN:
+                if (in->unop.operand < fn->nvalues) total_uses[in->unop.operand]++;
+                break;
             case IR_CALL_INDIRECT:
                 if (in->call_indirect.callee < fn->nvalues) {
                     total_uses[in->call_indirect.callee]++;
@@ -306,6 +315,7 @@ static bool insert_rc_for_fn(arena_t *arena, const ir_module_t *mod, ir_fn_t *fn
             case IR_SLEEP_MS:
             case IR_UNION_TAG:
             case IR_LIST_LEN:
+            case IR_JOIN:
                 if (in.unop.operand < fn->nvalues && val_rc[in.unop.operand] &&
                     !elided_borrow[in.unop.operand]) {
                     if (!push_release(arena, &rebuilt, in.unop.operand, val_ty[in.unop.operand])) {

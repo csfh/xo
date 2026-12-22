@@ -114,6 +114,33 @@ $ dive = (n, k) {
 $ r = dive(2000000, 1)
 EOF
 
+# 6. Memory limit exceeded inside a spawned task.
+task_mem_xo="$tmp_dir/task_mem.xo"
+cat >"$task_mem_xo" <<'EOF'
++ h = {
+  ~ xs = [0]
+  * i: 1..300000 {
+    ~ xs[] = i
+  }
+  ^ xs[0]
+}
+- r = h
+EOF
+
+# 7. Stack overflow inside a spawned worker task (release + AOT).
+task_stack_xo="$tmp_dir/task_stack_ovf.xo"
+cat >"$task_stack_xo" <<'EOF'
+$ dive = (n, k) {
+  ? n <= 0 {
+    ^ k
+  }
+  $ a = dive(n - 1, k + 1)
+  ^ dive(0 - a, a)
+}
++ h = dive(2000000, 1)
+- r = h
+EOF
+
 for entry in "debug:$DEBUG_BIN" "release:$REL_BIN"; do
     tag=${entry%%:*}
     bin=${entry#*:}
@@ -124,6 +151,8 @@ for entry in "debug:$DEBUG_BIN" "release:$REL_BIN"; do
         "$bin" run --mem-limit=1M "$str_xo"
     run_expect "${tag}_region_exceeds_1m" 1 "xo runtime: memory limit exceeded" \
         "$bin" run --mem-limit 1M "$reg_xo"
+    run_expect "${tag}_task_exceeds_1m" 1 "xo runtime: memory limit exceeded" \
+        "$bin" run --mem-limit 1M "$task_mem_xo"
     run_expect "${tag}_churn_passes_under_2m" 0 "" \
         "$bin" run --mem-limit 2M "$churn_xo"
     run_expect "${tag}_unlimited_flag_passes" 0 "" \
@@ -193,7 +222,7 @@ else
     fail "aot_build_list: $(cat "$tmp_err")"
 fi
 
-# Stack-overflow guard on non-ASan release `xo run` and AOT binary.
+# Stack-overflow guard on non-ASan release `xo run` and AOT binary (main + worker task).
 run_expect "release_run_stack_overflow" 1 "xo runtime: stack overflow" \
     "$REL_BIN" run "$stack_xo"
 
@@ -202,6 +231,28 @@ if "$REL_BIN" build "$stack_xo" -o "$aot_stack" >"$tmp_out" 2>"$tmp_err"; then
     run_expect "aot_stack_overflow" 1 "xo runtime: stack overflow" "$aot_stack"
 else
     fail "aot_build_stack: $(cat "$tmp_err")"
+fi
+
+run_expect "release_run_task_stack_overflow" 1 "xo runtime: stack overflow" \
+    "$REL_BIN" run "$task_stack_xo"
+
+aot_task_stack="$tmp_dir/aot_task_stack"
+if "$REL_BIN" build "$task_stack_xo" -o "$aot_task_stack" >"$tmp_out" 2>"$tmp_err"; then
+    run_expect "aot_task_stack_overflow" 1 "xo runtime: stack overflow" "$aot_task_stack"
+else
+    fail "aot_build_task_stack: $(cat "$tmp_err")"
+fi
+
+aot_task_mem="$tmp_dir/aot_task_mem"
+if "$REL_BIN" build "$task_mem_xo" -o "$aot_task_mem" >"$tmp_out" 2>"$tmp_err"; then
+    XO_MEM_LIMIT=1M "$aot_task_mem" >"$tmp_out" 2>"$tmp_err"
+    if [ "$?" -eq 1 ] && grep -q "xo runtime: memory limit exceeded" "$tmp_err"; then
+        pass "aot_task_mem_limit_enforced"
+    else
+        fail "aot_task_mem_limit_enforced: err=$(cat "$tmp_err")"
+    fi
+else
+    fail "aot_build_task_mem: $(cat "$tmp_err")"
 fi
 
 if [ "$failures" -ne 0 ]; then

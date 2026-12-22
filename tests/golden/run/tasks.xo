@@ -1,0 +1,351 @@
+; End-to-end runtime tests for `+` spawn and `-` join tasks.
+
+/ std/io
+
+% counter {
+  ~ base = 0
+  $ add = (x) {
+    ^ .base + x
+  }
+}
+
+% box {
+  ~ h
+}
+
+$ add = (a, b) {
+  ^ a + b
+}
+
+$ div = (a, b) {
+  ? b == 0 {
+    ! 'div by zero'
+  }
+  ^ a / b
+}
+
+$ same_str = (ok) {
+  ? !ok {
+    ! 'err_tag'
+  }
+  ^ 'ok_tag'
+}
+
+$ spawn_multi_err = (k) {
+  + h = {
+    ? k == 0 {
+      ! 'zero'
+    }
+    ? k < 0 {
+      ! k
+    }
+    ^ k * 10
+  }
+  ^ h
+}
+
+$ spawn_helper = (x) {
+  + {
+    $ y = x + 1
+  }
+}
+
+$ spawn_fail_helper = (msg) {
+  + {
+    ! msg
+  }
+}
+
+$ propagate_join = (b) {
+  + h = div(20, b)
+  - h
+  ^ 100
+}
+
+$ propagate_jb = (b) {
+  - {
+    + div(20, b)
+  }
+  ^ 200
+}
+
+$ make_adder_task = (k) {
+  + h = {
+    ^ (n) {
+      ^ n + k
+    }
+  }
+  ^ h
+}
+
+$ make_list_task = (n) {
+  + h = {
+    ^ [n, n + 1, n + 2]
+  }
+  ^ h
+}
+
+; 1. All body kinds: block, closure, closure with [caps], call, method call.
+$ base = 10
+$ c = counter{ base: 5 }
+~ eval_log = [0]
+$ bump = (log, step) {
+  ~ log[0] = log[0] * 10 + step
+  ^ step
+}
+
++ h_block = {
+  ^ base + 1
+}
++ h_clos = () {
+  ^ base + 2
+}
++ h_caps = () [base] {
+  ^ base + 3
+}
++ h_call = add(bump(eval_log, 1), bump(eval_log, 2))
++ h_meth = c.add(7)
+
+- v_block = h_block
+- v_clos = h_clos
+- v_caps = h_caps
+- v_call = h_call
+- v_meth = h_meth
+io.print("bodies:{v_block},{v_clos},{v_caps},{v_call},{v_meth},order={eval_log[0]}")
+
+; 2. Captures: scalars copied at spawn, shared lists & strings.
+~ mut_scalar = 40
+$ shared_list = [10, 20, 30]
+$ shared_str = "hello"
++ h_cap_test = {
+  ^ "{shared_str}:{mut_scalar}:{shared_list[1]}"
+}
+~ mut_scalar = 999
+- cap_out = h_cap_test
+io.print("cap:{cap_out},after={mut_scalar}")
+
+; 3. Failing tasks joined in plain binding, same-type result, and union error.
++ h_ok = div(12, 3)
++ h_err = div(12, 0)
+- r_ok = h_ok
+- r_err = h_err
+io.print(r_ok)
+io.print(r_err)
+
++ h_s1 = same_str(|)
++ h_s2 = same_str(_)
+- rs1 = h_s1
+- rs2 = h_s2
+| rs1 {
+  $ v {
+    io.print("same_ok:{v}")
+  }
+  ! e {
+    io.print("same_err:{e}")
+  }
+}
+| rs2 {
+  $ v {
+    io.print("same_ok:{v}")
+  }
+  ! e {
+    io.print("same_err:{e}")
+  }
+}
+
+$ h_u0 = spawn_multi_err(0)
+$ h_un = spawn_multi_err(-7)
+$ h_up = spawn_multi_err(4)
+- ru0 = h_u0
+- run = h_un
+- rup = h_up
+io.print(ru0)
+io.print(run)
+io.print(rup)
+
+; 4. Join inside `&` blocks (Option B auto-unwrap, unbound propagation, error boundary).
+& e_ok = {
+  + h = div(30, 5)
+  - q = h
+  ^ q + 1
+}
+& e_fail = {
+  + h = div(30, 0)
+  - q = h
+  ^ q + 1
+}
+& e_unbound = {
+  + h = div(30, 0)
+  - h
+  ^ 99
+}
+& e_jb_boundary = {
+  - inner = {
+    + div(10, 0)
+    ^ 'ok'
+  }
+  ^ inner
+}
+& e_spawn_no_unwrap = {
+  + h = div(15, 3)
+  - r = {
+    - v = h
+    ^ v
+  }
+  ^ r
+}
+io.print(e_ok)
+io.print(e_fail)
+io.print(e_unbound)
+io.print(e_jb_boundary)
+io.print(e_spawn_no_unwrap)
+
+; 5. Propagation out of functions returning results.
+io.print(propagate_join(4))
+io.print(propagate_join(0))
+io.print(propagate_jb(4))
+io.print(propagate_jb(0))
+
+; 6. Join blocks: value captured before join, helper spawning, first failed in spawn order,
+;    and already-joined task not waited twice.
+- jb_val = {
+  ~ x = 10
+  spawn_helper(x)
+  + h_explicit = {
+    ^ 5
+  }
+  - ex = h_explicit
+  ~ x = x + ex
+  ^ x
+}
+io.print("jb_val:{jb_val}")
+
+- jb_err_order = {
+  spawn_fail_helper('first_err')
+  spawn_fail_helper('second_err')
+  ^ 'should_not_win'
+}
+io.print(jb_err_order)
+
+; 7. Nested spawns: detached child inside a task failing wraps as `task failed: ...`.
++ h_nested_ok = {
+  + {
+    $ k = 1 + 2
+  }
+  ^ 77
+}
+- nested_ok = h_nested_ok
+io.print("nested_ok:{nested_ok}")
+
++ h_nested_fail_str = {
+  + {
+    ! 'child boom'
+  }
+  ^ 1
+}
+- nested_fail_str = h_nested_fail_str
+io.print(nested_fail_str)
+
++ h_nested_fail_int = {
+  + {
+    ! 404
+  }
+  ^ 1
+}
+- nested_fail_int = h_nested_fail_int
+io.print(nested_fail_int)
+
+; Task with its own inner join block catching a child error.
++ h_nested_jb = {
+  - inner = {
+    + {
+      ! 'inner fail'
+    }
+    ^ 1
+  }
+  | inner {
+    $ v {
+      ^ "ok:{v}"
+    }
+    ! e {
+      ^ "caught:{e}"
+    }
+  }
+}
+- nested_jb = h_nested_jb
+io.print(nested_jb)
+
+; 8. Dropping and detaching handles (scope end, reassign, list, shape).
+? | {
+  + h_drop_scope = {
+    $ s = "scoped {base}"
+    ^ s
+  }
+}
+
++ h_re1 = {
+  ^ [1, 2]
+}
+~ h_mut = h_re1
++ h_re2 = {
+  ^ [3, 4]
+}
+~ h_mut = h_re2
+- re2_val = h_mut
+io.print(re2_val)
+
++ h_in_list1 = {
+  ^ "a"
+}
++ h_in_list2 = {
+  ^ "b"
+}
+? | {
+  $ drop_list = [h_in_list1, h_in_list2]
+}
+
++ h_in_box = {
+  ^ [9, 8]
+}
+? | {
+  $ drop_box = box{ h: h_in_box }
+}
+
+; 9. Tasks returning closures and RC lists/strings (LSan verified).
+$ h_fn = make_adder_task(25)
+- add25 = h_fn
+io.print("closure:{add25(17)}")
+
+$ h_lst = make_list_task(5)
+- lst = h_lst
+io.print(lst)
+
+; 10. Tasks returning union Ok types (both infallible and fallible).
++ h_uok1 = {
+  ? base > 5 {
+    ^ "big"
+  }
+  ^ base
+}
++ h_uok2 = {
+  ? base < 5 {
+    ^ "small"
+  }
+  ^ base
+}
+- uok1 = h_uok1
+- uok2 = h_uok2
+io.print(uok1)
+io.print(uok2)
+
++ h_uok_fall = {
+  ? base == 0 {
+    ! 'bad'
+  }
+  ? base > 5 {
+    ^ "ok_union"
+  }
+  ^ base
+}
+- uok_fall = h_uok_fall
+io.print(uok_fall)

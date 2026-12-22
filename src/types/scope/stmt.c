@@ -110,6 +110,59 @@ static void resolve_block(resolver_t *r, node_id_t id) {
 }
 
 
+/* Resolves a spawned task body (`AST_BLOCK` or `AST_CLOSURE`) as its own function record. */
+static void resolve_task_body(resolver_t *r, node_id_t spawn_id, node_id_t block_id) {
+    fn_info_t info = {
+        .node = spawn_id,
+        .body = block_id,
+        .is_task = true,
+        .shape = SHAPE_NONE,
+        .recv_sym = SYMBOL_NONE,
+    };
+    sc_subtree_range(r, block_id, &info.lo, &info.hi);
+    uint32_t index = (uint32_t)r->out->fns.len;
+    if (r->out->oom || !array_push(r->arena, &r->out->fns, info)) {
+        sc_set_oom(r);
+        return;
+    }
+    r->out->fn_index[spawn_id] = index;
+
+    fn_ctx_t *outer_fn = r->fn;
+    fn_ctx_t ctx = {
+        .parent = outer_fn,
+        .fn = spawn_id,
+        .loop = NODE_NONE,
+        .bare_return = NODE_NONE,
+        .shape = SHAPE_NONE,
+    };
+    r->fn = &ctx;
+    scope_t *scope = sc_push_scope(r, block_id, false);
+    if (scope != nullptr) {
+        ctx.body_scope = scope->id;
+        const ast_node_t *body = ast_get(r->ast, block_id);
+        if (body != nullptr && body->kind == AST_BLOCK) {
+            sc_resolve_stmts(r, block_id);
+        } else {
+            ctx.cut = true;
+        }
+        sc_pop_scope(r, scope);
+    }
+    r->fn = outer_fn;
+
+    bool falls_off = sc_walked_completes(r, block_id);
+    fn_info_t *done = &r->out->fns.items[index];
+    done->nslots = ctx.nslots;
+    done->captures = ctx.captures;
+    done->parent_fn = outer_fn != nullptr ? outer_fn->fn : NODE_NONE;
+    done->body_scope = ctx.body_scope;
+    done->falls_off = falls_off;
+    done->has_err_return = ctx.error_return;
+    done->has_unbound_effect = ctx.has_unbound_effect;
+    done->has_val_return = ctx.value_return;
+    /* Task bodies allow `^ val` together with bare `^` or falling off (unit). */
+    done->return_unsupported = ctx.cut;
+}
+
 /* Resolves statement `id`. */
 static void resolve_stmt(resolver_t *r, node_id_t id) {
     const ast_node_t *node = ast_get(r->ast, id);
@@ -119,7 +172,7 @@ static void resolve_stmt(resolver_t *r, node_id_t id) {
     /* Unreachable code adds nothing to the function's returns. */
     bool live = r->dead == 0;
     if (node->kind == AST_ERR_RETURN) {
-        if (r->fn->bound_effect_depth == 0) {
+        if (r->fn->bound_effect_depth == 0 && r->fn->bound_join_depth == 0) {
             r->fn->error_return = r->fn->error_return || live;
         }
         if (sc_enter(r, id)) {
@@ -131,8 +184,7 @@ static void resolve_stmt(resolver_t *r, node_id_t id) {
     const char *unsupported = resolve_unsupported(r->ast, id);
     if (unsupported != nullptr) {
         REPORT(r, id, "%s", unsupported);
-        if (live && (node->kind == AST_LOOP || node->kind == AST_SPAWN ||
-                     node->kind == AST_JOIN)) {
+        if (live && node->kind == AST_LOOP) {
             r->fn->cut = true;
         }
         return;
@@ -161,13 +213,18 @@ static void resolve_stmt(resolver_t *r, node_id_t id) {
         break;
     case AST_RETURN:
         /*
-         * Inside an `&` effect block, `^` ends the block rather than the
-         * enclosing function. Outside one, `^ value` returns and a bare `^`
-         * returns unit (or "none" in a function that also returns values).
+         * Inside an `&` effect block or `- { ... }` join block, `^` ends the
+         * innermost block rather than the enclosing function. Outside one,
+         * `^ value` returns and a bare `^` returns unit (or "none" in a
+         * function that also returns values).
          */
-        if (r->fn->effect_depth > 0) {
+        if (r->fn->effect_depth > 0 || r->fn->join_depth > 0) {
             if (live) {
-                r->fn->effect_has_return = true;
+                if (r->fn->innermost_is_join) {
+                    r->fn->join_has_return = true;
+                } else {
+                    r->fn->effect_has_return = true;
+                }
             }
         } else if (!live) {
             /* Unreachable: not one of the function's returns. */
@@ -181,15 +238,17 @@ static void resolve_stmt(resolver_t *r, node_id_t id) {
         break;
     case AST_EFFECT: {
         bool is_bound = node->a != NODE_NONE;
-        if (!is_bound && r->fn->bound_effect_depth == 0 && live) {
+        if (!is_bound && r->fn->bound_effect_depth == 0 && r->fn->bound_join_depth == 0 && live) {
             r->fn->has_unbound_effect = true;
         }
         bool outer_eff_ret = r->fn->effect_has_return;
+        bool outer_is_join = r->fn->innermost_is_join;
         r->fn->effect_depth++;
         if (is_bound) {
             r->fn->bound_effect_depth++;
         }
         r->fn->effect_has_return = false;
+        r->fn->innermost_is_join = false;
         resolve_block(r, node->b);
         bool eff_has_ret = r->fn->effect_has_return;
         bool body_completes = sc_walked_completes(r, node->b);
@@ -198,10 +257,101 @@ static void resolve_stmt(resolver_t *r, node_id_t id) {
         }
         r->reach[id] = REACH_WALKED | ((is_bound || body_completes || eff_has_ret) ? REACH_COMPLETES : 0);
         r->fn->effect_has_return = outer_eff_ret;
+        r->fn->innermost_is_join = outer_is_join;
         if (is_bound) {
             r->fn->bound_effect_depth--;
         }
         r->fn->effect_depth--;
+        if (is_bound) {
+            const ast_node_t *name_node = ast_get(r->ast, node->a);
+            if (name_node != nullptr && name_node->kind == AST_IDENT) {
+                (void)sc_declare(r, node->a, id, BIND_DOLLAR, NODE_NONE);
+            }
+        }
+        break;
+    }
+    case AST_SPAWN: {
+        if (r->contract != CONTRACT_NONE) {
+            REPORT(r, id, "a contract cannot spawn a task (contracts must be pure)");
+            r->out->flags[id] |= RESOLVE_F_REJECTED;
+            break;
+        }
+        const ast_node_t *body = ast_get(r->ast, node->b);
+        if (body != nullptr && (body->kind == AST_BLOCK || body->kind == AST_CLOSURE)) {
+            node_id_t block_id = node->b;
+            if (body->kind == AST_CLOSURE) {
+                /* Validate optional `[caps]` names in the spawner's scope. */
+                node_list_t caps = ast_kids(r->ast, node->b);
+                for (uint32_t i = 0; i < caps.len; i++) {
+                    str_t cname = sc_ident_name(r->ast, caps.items[i]);
+                    symbol_id_t csym = SYMBOL_NONE;
+                    if (cname.len > 0 && sc_lookup(r, cname, &csym) == LOOKUP_MISSING) {
+                        REPORT(r, caps.items[i], "unknown capture '%.*s' in spawn",
+                               STR_ARG(cname));
+                    }
+                }
+                block_id = body->a;
+            }
+            resolve_task_body(r, id, block_id);
+        } else if (body != nullptr && body->kind == AST_CALL) {
+            sc_resolve_expr(r, node->b);
+        } else if (body != nullptr && body->kind == AST_ERROR) {
+            r->out->has_errors = true;
+            r->out->flags[id] |= RESOLVE_F_REJECTED;
+        } else {
+            REPORT(r, node->b != NODE_NONE ? node->b : id, "spawn expects a block or a call");
+            r->out->flags[id] |= RESOLVE_F_REJECTED;
+        }
+        if (node->a != NODE_NONE) {
+            const ast_node_t *name_node = ast_get(r->ast, node->a);
+            if (name_node != nullptr && name_node->kind == AST_IDENT) {
+                (void)sc_declare(r, node->a, id, BIND_DOLLAR, NODE_NONE);
+            }
+        }
+        break;
+    }
+    case AST_JOIN: {
+        if (r->contract != CONTRACT_NONE) {
+            REPORT(r, id, "a contract cannot join a task (contracts must be pure)");
+            r->out->flags[id] |= RESOLVE_F_REJECTED;
+            break;
+        }
+        bool is_bound = node->a != NODE_NONE;
+        const ast_node_t *body = ast_get(r->ast, node->b);
+        if (body != nullptr && body->kind == AST_BLOCK) {
+            if (!is_bound && r->fn->bound_effect_depth == 0 && r->fn->bound_join_depth == 0 &&
+                live) {
+                r->fn->has_unbound_effect = true;
+            }
+            bool outer_join_ret = r->fn->join_has_return;
+            bool outer_is_join = r->fn->innermost_is_join;
+            r->fn->join_depth++;
+            if (is_bound) {
+                r->fn->bound_join_depth++;
+            }
+            r->fn->join_has_return = false;
+            r->fn->innermost_is_join = true;
+            resolve_block(r, node->b);
+            bool join_has_ret = r->fn->join_has_return;
+            bool body_completes = sc_walked_completes(r, node->b);
+            if (body_completes) {
+                r->out->flags[id] |= RESOLVE_F_FALLS_OFF;
+            }
+            r->reach[id] = REACH_WALKED |
+                           ((is_bound || body_completes || join_has_ret) ? REACH_COMPLETES : 0);
+            r->fn->join_has_return = outer_join_ret;
+            r->fn->innermost_is_join = outer_is_join;
+            if (is_bound) {
+                r->fn->bound_join_depth--;
+            }
+            r->fn->join_depth--;
+        } else {
+            sc_resolve_expr(r, node->b);
+            if ((!is_bound || r->fn->effect_depth > 0) &&
+                r->fn->bound_effect_depth == 0 && r->fn->bound_join_depth == 0 && live) {
+                r->fn->has_unbound_effect = true;
+            }
+        }
         if (is_bound) {
             const ast_node_t *name_node = ast_get(r->ast, node->a);
             if (name_node != nullptr && name_node->kind == AST_IDENT) {
@@ -534,14 +684,24 @@ void sc_resolve_stmts(resolver_t *r, node_id_t block) {
             stop = id;
             break;
         case AST_ERR_RETURN:
-            /* Inside a function or effect block, `!` ends the current block. */
-            stop = (r->fn->fn != 0 || r->fn->effect_depth > 0) ? id : NODE_NONE;
+            /* Inside a function, task, effect block, or join block, `!` ends the current block. */
+            stop = (r->fn->fn != 0 || r->fn->effect_depth > 0 || r->fn->join_depth > 0)
+                       ? id
+                       : NODE_NONE;
             break;
         case AST_EFFECT:
             if (stmt->a == NODE_NONE && !sc_walked_completes(r, id)) {
                 stop = id;
             }
             break;
+        case AST_JOIN: {
+            const ast_node_t *jbody = ast_get(r->ast, stmt->b);
+            if (stmt->a == NODE_NONE && jbody != nullptr && jbody->kind == AST_BLOCK &&
+                !sc_walked_completes(r, id)) {
+                stop = id;
+            }
+            break;
+        }
         case AST_BREAK:
         case AST_CONTINUE:
             /* Outside a loop it was reported and leaves nothing. */

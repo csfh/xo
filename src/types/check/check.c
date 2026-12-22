@@ -380,7 +380,7 @@ symbol_id_t check_symbol_of(const check_t *check, instance_id_t id, node_id_t no
     }
     const ast_node_t *n = ast_get(check->ast, node);
     if (n == nullptr || (n->kind != AST_IDENT && n->kind != AST_BIND_ITEM &&
-                         n->kind != AST_EFFECT &&
+                         n->kind != AST_EFFECT && n->kind != AST_SPAWN && n->kind != AST_JOIN &&
                          !(n->kind == AST_FIELD &&
                            (check->names.flags[node] & RESOLVE_F_MOD_REF) != 0))) {
         return SYMBOL_NONE;
@@ -403,6 +403,25 @@ bool check_effect_wraps_result(const check_t *check, instance_id_t id, node_id_t
         return false;
     }
     return (inst->node_flags[node - inst->lo] & CHECK_F_EFFECT_RESULT) != 0;
+}
+
+bool check_join_unwraps(const check_t *check, instance_id_t id, node_id_t node) {
+    const fn_instance_t *inst = check_instance(check, id);
+    if (inst == nullptr || inst->node_flags == nullptr || node < inst->lo ||
+        node - inst->lo >= inst->count) {
+        return false;
+    }
+    return (inst->node_flags[node - inst->lo] & CHECK_F_JOIN_UNWRAP) != 0;
+}
+
+type_id_t check_join_owned_err(const check_t *check, instance_id_t id, node_id_t node) {
+    const fn_instance_t *inst = check_instance(check, id);
+    if (inst == nullptr || inst->join_err_types == nullptr || node < inst->lo ||
+        node - inst->lo >= inst->count) {
+        return TYPE_NEVER;
+    }
+    type_id_t t = inst->join_err_types[node - inst->lo];
+    return t == TYPE_NONE ? TYPE_NEVER : t;
 }
 
 type_id_t check_field_type(const check_t *check, shape_id_t sid, uint32_t field_index) {

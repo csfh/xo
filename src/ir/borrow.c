@@ -118,6 +118,14 @@ bool ir_compute_borrowed_params(arena_t *arena, const ir_module_t *mod,
                         }
                     }
                     break;
+                case IR_SPAWN:
+                    for (uint32_t k = 0; k < in->spawn.arg_count; k++) {
+                        ir_val_t av = fn->args.items[in->spawn.arg_start + k];
+                        if (av < fn->nvalues && vp[av] >= 0) {
+                            br[vp[av]] = false;
+                        }
+                    }
+                    break;
                 case IR_FIELD_SET: {
                     /* Storing into a field of a param still borrows the param if non-capturing,
                      * but storing the param *value* captures it. */

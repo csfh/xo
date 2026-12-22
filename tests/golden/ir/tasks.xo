@@ -1,0 +1,23 @@
+; IR lowering for spawn, join, join blocks, and RC placement of task captures.
+
+$ add = (a, b) {
+  ^ a + b
+}
+
+$ xs = [1, 2, 3]
+$ k = 10
+
++ h1 = {
+  ^ xs[0] + k
+}
++ h2 = add(k, 5)
+
+- v1 = h1
+- v2 = h2
+
+- jb = {
+  + {
+    ^ xs[1]
+  }
+  ^ v1 + v2
+}

@@ -114,6 +114,10 @@ static const char *mangle(smt_enc_t *e, type_id_t type, uint32_t depth) {
     case TYPE_KIND_FN:
     case TYPE_KIND_CLOSURE:
         return "fn";
+    case TYPE_KIND_TASK:
+        return "task";
+    case TYPE_KIND_NEVER:
+        return "never";
     default: {
         char buf[32];
         return smt_fmt(e->arena, "%s", type_name(types, type, buf, sizeof buf));

@@ -1,0 +1,227 @@
+; Task spawn (`+`) and join (`-`) typing, handle forms, and `&` interactions.
+
+% box {
+  ~ n = 0
+  $ get = (delta) {
+    ^ .n + delta
+  }
+}
+
+% holder {
+  ~ h
+}
+
+$ add = (a, b) {
+  ^ a + b
+}
+
+$ maybe_div = (a, b) {
+  ? b == 0 {
+    ! 'div by zero'
+  }
+  ^ a / b
+}
+
+$ same_str = (ok) {
+  ? !ok {
+    ! 'bad'
+  }
+  ^ 'good'
+}
+
+$ spawn_multi_err = (k) {
+  + h = {
+    ? k == 0 {
+      ! 'zero'
+    }
+    ? k < 0 {
+      ! k
+    }
+    ^ k * 2
+  }
+  ^ h
+}
+
+$ join_it = (h) {
+  - v = h
+  ^ v
+}
+
+$ make_task = (x) {
+  + h = {
+    ^ x + 10
+  }
+  ^ h
+}
+
+$ make_adder_task = (k) {
+  + h = {
+    ^ (n) {
+      ^ n + k
+    }
+  }
+  ^ h
+}
+
+$ make_res_closure_task = (ok, k) {
+  + h = {
+    ? !ok {
+      ! 'no fn'
+    }
+    ^ (n) {
+      ^ n + k
+    }
+  }
+  ^ h
+}
+
+$ base = 10
+$ bx = box{ n: 7 }
+
+; All named spawn forms.
++ h_block = {
+  ^ base + 1
+}
++ h_clos = () {
+  ^ base + 2
+}
++ h_caps = () [base] {
+  ^ base + 3
+}
++ h_call = add(base, 4)
++ h_meth = bx.get(5)
++ h_unit = {
+  $ tmp = base + 1
+}
++ h_fall = maybe_div(20, 4)
++ h_same = same_str(|)
++ h_fail_only = {
+  ! 'always'
+}
+$ h_union_err = spawn_multi_err(3)
+
+; Joined-value typing for handle joins.
+- v_block = h_block
+- v_clos = h_clos
+- v_caps = h_caps
+- v_call = h_call
+- v_meth = h_meth
+- h_unit
+- v_fall = h_fall
+- v_same = h_same
+- v_fail_only = h_fail_only
+- v_union_err = h_union_err
+
+; Join blocks: unbound and bound (infallible, fallible, same-type, fail-only).
+- {
+  + {
+    $ z = base
+  }
+  + () {
+    $ z = base
+  }
+  + () [base] {
+    $ z = base
+  }
+  + add(1, 2)
+  + bx.get(1)
+}
+
+- jb_ok = {
+  + {
+    ^ 1
+  }
+  ^ 42
+}
+
+- jb_res = {
+  + maybe_div(10, 2)
+  ^ 42
+}
+
+- jb_same = {
+  + maybe_div(10, 2)
+  ^ 'ok'
+}
+
+- jb_fail = {
+  + maybe_div(10, 2)
+  ! 'boom'
+}
+
+; Interactions inside `&` blocks (Option B).
+& eff_unwrap = {
+  + hf = maybe_div(12, 3)
+  - q = hf
+  ^ q + 1
+}
+
+& eff_jb_boundary = {
+  - inner = {
+    + maybe_div(12, 3)
+    ^ 'done'
+  }
+  ^ inner
+}
+
+& eff_no_double_unwrap = {
+  + h_infallible_res = {
+    ^ maybe_div(12, 3)
+  }
+  - r = h_infallible_res
+  ^ r
+}
+
+& eff_unbound_join = {
+  + hf = maybe_div(12, 3)
+  - hf
+  - {
+    + maybe_div(12, 3)
+  }
+  ^ 1
+}
+
+; Handles passed, returned, stored in lists and shapes, and captured.
+$ h_from_fn = make_task(5)
+$ from_fn_val = join_it(h_from_fn)
+
++ h_list_a = {
+  ^ 1
+}
++ h_list_b = {
+  ^ 2
+}
+$ hlist = [h_list_a, h_list_b]
+- h0 = hlist[0]
+- h1 = hlist[1]
+
++ h_in_shape = {
+  ^ 99
+}
+$ hold = holder{ h: h_in_shape }
+- held_val = hold.h
+
++ h_cap = {
+  ^ 77
+}
+$ cap_join = () {
+  - v = h_cap
+  ^ v
+}
+$ cap_val = cap_join()
+
+; Tasks returning closures (plain and through result).
+$ h_fn = make_adder_task(5)
+- adder = h_fn
+$ added = adder(10)
+
+$ h_rfn = make_res_closure_task(|, 3)
+- rfn = h_rfn
+| rfn {
+  $ f {
+    $ y = f(4)
+  }
+  ! e {
+    $ m = e
+  }
+}

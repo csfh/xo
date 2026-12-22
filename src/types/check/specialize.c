@@ -40,12 +40,27 @@ static void check_pass(checker_t *k, fn_instance_t *inst) {
     type_id_t outer_result = k->result_type;
     size_t outer_effect_base = k->effect_base;
     size_t outer_effects_len = k->effects.len;
+    effect_exit_array_t outer_task_ok = k->task_ok_exits;
+    effect_exit_array_t outer_task_err = k->task_err_exits;
+    spawned_handle_array_t outer_fn_spawned = k->fn_spawned;
+    bool outer_fn_spawn_unk = k->fn_spawn_unknown;
+    symbol_id_array_t outer_joined = k->joined_syms;
+    bool outer_in_spawn_call = k->in_spawn_call;
     k->result_type = TYPE_NONE;
     k->effect_base = k->effects.len;
+    k->task_ok_exits = (effect_exit_array_t){0};
+    k->task_err_exits = (effect_exit_array_t){0};
+    k->fn_spawned = (spawned_handle_array_t){0};
+    k->fn_spawn_unknown = false;
+    k->joined_syms = (symbol_id_array_t){0};
+    k->in_spawn_call = false;
 
     ck_fill_u32(inst->types, inst->count, TYPE_NONE);
     ck_fill_u32(inst->targets, inst->count, INSTANCE_NONE);
     memset(inst->node_flags, 0, inst->count);
+    if (inst->join_err_types != nullptr) {
+        ck_fill_u32(inst->join_err_types, inst->count, TYPE_NONE);
+    }
     ck_fill_u32(inst->slot_types, inst->nslots, TYPE_NONE);
     inst->diags.len = 0;
     inst->saw_unknown = false;
@@ -54,7 +69,8 @@ static void check_pass(checker_t *k, fn_instance_t *inst) {
     inst->returned_literal = false;
     inst->returned_err_unknown = false;
     inst->returned_err_literal = false;
-    if (inst->has_err_return && !ck_is_main(inst)) {
+    inst->has_unjoined_err_children = false;
+    if (inst->has_err_return && !ck_is_main(inst) && !info->is_task) {
         if (!info->has_val_return && inst->ok_type == TYPE_UNKNOWN) {
             inst->ok_type = TYPE_UNIT;
         }
@@ -101,15 +117,86 @@ static void check_pass(checker_t *k, fn_instance_t *inst) {
             inst->return_type = TYPE_BOOL;
             k->effects.len = outer_effects_len;
             k->effect_base = outer_effect_base;
+            k->task_ok_exits = outer_task_ok;
+            k->task_err_exits = outer_task_err;
+            k->fn_spawned = outer_fn_spawned;
+            k->fn_spawn_unknown = outer_fn_spawn_unk;
+            k->joined_syms = outer_joined;
+            k->in_spawn_call = outer_in_spawn_call;
             k->result_type = outer_result;
             k->inst = outer;
             return;
         }
-        ck_check_preconditions(k);
+        if (!info->is_task) {
+            ck_check_preconditions(k);
+        }
         ck_check_block(k, info->body);
     }
 
-    if (inst->has_err_return && !ck_is_main(inst)) {
+    if (info->is_task) {
+        if (info->falls_off) {
+            ck_task_add_exit(k, info->node, NODE_NONE, TYPE_UNIT, false);
+        }
+        if (k->fn_spawn_unknown) {
+            inst->returned_err_unknown = true;
+            ck_saw_unknown(k);
+        } else {
+            for (size_t si = 0; si < k->fn_spawned.len; si++) {
+                if (!k->fn_spawned.items[si].joined &&
+                    k->fn_spawned.items[si].err_ty != TYPE_NEVER) {
+                    inst->has_unjoined_err_children = true;
+                    break;
+                }
+            }
+            if (inst->has_unjoined_err_children) {
+                ck_task_add_exit(k, info->node, NODE_NONE, TYPE_STR, true);
+            }
+        }
+        if (inst->returned_error) {
+            ck_fail_return(k, inst);
+            inst->ok_type = TYPE_ERROR;
+            inst->err_type = TYPE_ERROR;
+        } else if (inst->returned_unknown || inst->returned_err_unknown) {
+            ck_saw_unknown(k);
+        } else {
+            bool saw_pending = false;
+            type_id_t ok_ty = ck_join_exit_types(k, &k->task_ok_exits, &saw_pending);
+            type_id_t err_ty = ck_join_exit_types(k, &k->task_err_exits, &saw_pending);
+            if (ok_ty == TYPE_ERROR || err_ty == TYPE_ERROR) {
+                ck_fail_return(k, inst);
+                inst->ok_type = TYPE_ERROR;
+                inst->err_type = TYPE_ERROR;
+            } else if (saw_pending) {
+                ck_saw_unknown(k);
+            } else {
+                if (ok_ty == TYPE_NONE) {
+                    ok_ty = TYPE_NEVER;
+                }
+                if (err_ty == TYPE_NONE) {
+                    err_ty = TYPE_NEVER;
+                }
+                inst->ok_type = ok_ty;
+                inst->err_type = err_ty;
+                inst->has_err_return = err_ty != TYPE_NEVER;
+                if (err_ty == TYPE_NEVER) {
+                    inst->return_type = ok_ty;
+                } else if (ok_ty == TYPE_NEVER) {
+                    inst->return_type = err_ty;
+                } else {
+                    type_id_t rty = type_result(&k->c->types, ok_ty, err_ty);
+                    if (rty == TYPE_NONE) {
+                        ck_set_oom(k);
+                        ck_fail_return(k, inst);
+                    } else {
+                        inst->return_type = rty;
+                    }
+                }
+                if (ck_type_has_pending(&k->c->types, inst->return_type)) {
+                    ck_saw_unknown(k);
+                }
+            }
+        }
+    } else if (inst->has_err_return && !ck_is_main(inst)) {
         if (!info->has_val_return && inst->ok_type == TYPE_UNKNOWN) {
             inst->ok_type = TYPE_UNIT;
         }
@@ -173,12 +260,54 @@ static void check_pass(checker_t *k, fn_instance_t *inst) {
      * instances get TYPE_ERROR from the start (fn_info_t.return_unsupported),
      * so there is nothing left to report here.
      */
-    if (!ck_is_main(inst)) {
+    if (!info->is_task) {
+        /* Record unjoined fallible task error types spawned outside join blocks. */
+        type_id_array_t next_spawned = {0};
+        for (size_t si = 0; si < k->fn_spawned.len; si++) {
+            const spawned_handle_t *sh = &k->fn_spawned.items[si];
+            if (sh->joined || sh->err_ty == TYPE_NEVER || sh->err_ty == TYPE_ERROR ||
+                sh->err_ty == TYPE_UNKNOWN) {
+                continue;
+            }
+            bool dup = false;
+            for (size_t di = 0; di < next_spawned.len; di++) {
+                if (next_spawned.items[di] == sh->err_ty) {
+                    dup = true;
+                    break;
+                }
+            }
+            if (!dup && !array_push(k->c->arena, &next_spawned, sh->err_ty)) {
+                ck_set_oom(k);
+            }
+        }
+        bool spawned_changed = (inst->spawned_unknown != k->fn_spawn_unknown) ||
+                               (inst->spawned_err_types.len != next_spawned.len);
+        if (!spawned_changed) {
+            for (size_t si = 0; si < next_spawned.len; si++) {
+                if (inst->spawned_err_types.items[si] != next_spawned.items[si]) {
+                    spawned_changed = true;
+                    break;
+                }
+            }
+        }
+        if (spawned_changed) {
+            inst->spawned_err_types = next_spawned;
+            inst->spawned_unknown = k->fn_spawn_unknown;
+            k->field_progress = true;
+        }
+    }
+    if (!ck_is_main(inst) && !info->is_task) {
         /* Once the body has said what is returned. */
         ck_check_postconditions(k);
     }
     k->effects.len = outer_effects_len;
     k->effect_base = outer_effect_base;
+    k->task_ok_exits = outer_task_ok;
+    k->task_err_exits = outer_task_err;
+    k->fn_spawned = outer_fn_spawned;
+    k->fn_spawn_unknown = outer_fn_spawn_unk;
+    k->joined_syms = outer_joined;
+    k->in_spawn_call = outer_in_spawn_call;
     k->result_type = outer_result;
     k->inst = outer;
 }

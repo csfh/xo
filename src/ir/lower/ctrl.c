@@ -113,6 +113,7 @@ void lw_lower_for_in(lower_t *l, const ast_node_t *node) {
             .continue_bb = latch_bb,
             .break_bb = exit_bb,
             .scope_depth = outer_depth,
+            .effect_depth = (uint32_t)l->effects.len,
             .has_break = true,
         };
         if (!array_push(l->arena, &l->loops, ctx)) {
@@ -200,6 +201,7 @@ void lw_lower_for_in(lower_t *l, const ast_node_t *node) {
         .continue_bb = latch_bb,
         .break_bb = exit_bb,
         .scope_depth = outer_depth,
+        .effect_depth = (uint32_t)l->effects.len,
         .has_break = true,
     };
     if (!array_push(l->arena, &l->loops, ctx)) {
@@ -281,6 +283,7 @@ void lw_lower_loop(lower_t *l, const ast_node_t *node) {
         .continue_bb = inv.len > 0 ? latch_bb : again_bb,
         .break_bb = exit_bb,
         .scope_depth = (uint32_t)l->scope_stack.len,
+        .effect_depth = (uint32_t)l->effects.len,
         .has_break = has_cond,
     };
     if (!array_push(l->arena, &l->loops, ctx)) {

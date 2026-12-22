@@ -693,6 +693,18 @@ void smt_exec(smt_frame_t *f, const ir_inst_t *in) {
     case IR_CALL:
         smt_call(f, in);
         break;
+    case IR_SPAWN:
+        smt_spawn(f, in);
+        break;
+    case IR_JOIN:
+        smt_join(f, in);
+        break;
+    case IR_JOIN_FRAME_ENTER:
+        smt_join_frame_enter(f, in);
+        break;
+    case IR_JOIN_FRAME_EXIT:
+        smt_join_frame_exit(f, in);
+        break;
     case IR_CALL_INDIRECT:
         if (f->mode == SMT_WALK_CHECK || f->mode == SMT_WALK_OBLIGE) {
             const char *call = smt_fmt(e->arena, "%s: a call of a function value",

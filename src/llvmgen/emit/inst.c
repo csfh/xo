@@ -411,6 +411,254 @@ void lg_emit_ir_inst(gen_t *g, const ir_inst_t *in) {
         out = LLVMBuildCall2(g->builder, fn_ty, fp, args, total_argc, name);
         break;
     }
+    case IR_SPAWN: {
+        uint32_t target_id = in->spawn.target;
+        if (target_id >= g->ir->fns.len) {
+            lg_fail(g, "invalid spawn target %" PRIu32, target_id);
+            return;
+        }
+        const ir_fn_t *target = &g->ir->fns.items[target_id];
+        LLVMTypeRef ptr_ty = LLVMPointerTypeInContext(g->ctx, 0);
+        LLVMTypeRef i64_ty = LLVMInt64TypeInContext(g->ctx);
+        LLVMValueRef env_ptr = LLVMConstNull(ptr_ty);
+        if (in->spawn.arg_count > 0) {
+            LLVMTypeRef env_ty = lg_build_env_type(g, target);
+            LLVMTargetDataRef dl = lg_get_alloc_datalayout(g);
+            if (env_ty == nullptr || dl == nullptr) {
+                return;
+            }
+            uint64_t size = LLVMABISizeOfType(dl, env_ty);
+            if (size == 0) {
+                size = 1;
+            }
+            uint64_t align = LLVMABIAlignmentOfType(dl, env_ty);
+            if (align == 0) {
+                align = 1;
+            }
+            LLVMValueRef drop_fn = lg_get_env_drop_fn(g, target_id);
+            if (drop_fn == nullptr) {
+                return;
+            }
+            LLVMTypeRef rparams[3] = {i64_ty, i64_ty, ptr_ty};
+            LLVMTypeRef rfn_ty = nullptr;
+            LLVMValueRef rfn = lg_get_rt_fn(g->mod, g->ctx, "xo_rc_alloc", ptr_ty,
+                                            rparams, 3, &rfn_ty);
+            LLVMValueRef rargs[3] = {
+                LLVMConstInt(i64_ty, size, 0),
+                LLVMConstInt(i64_ty, align, 0),
+                drop_fn,
+            };
+            env_ptr = LLVMBuildCall2(g->builder, rfn_ty, rfn, rargs, 3, "tenv");
+            for (uint32_t c = 0; c < in->spawn.arg_count; c++) {
+                ir_val_t cv = fn->args.items[in->spawn.arg_start + c];
+                LLVMValueRef fp = LLVMBuildStructGEP2(g->builder, env_ty, env_ptr, c, "tecp");
+                LLVMBuildStore(g->builder, g->vals[cv], fp);
+            }
+        }
+        LLVMValueRef runner = lg_get_task_runner(g, target_id);
+        if (runner == nullptr) {
+            return;
+        }
+        LLVMTypeRef sparams[2] = {ptr_ty, ptr_ty};
+        LLVMTypeRef sfn_ty = nullptr;
+        LLVMValueRef sfn = lg_get_rt_fn(g->mod, g->ctx, "xo_task_spawn", ptr_ty,
+                                        sparams, 2, &sfn_ty);
+        LLVMValueRef sargs[2] = {runner, env_ptr};
+        out = LLVMBuildCall2(g->builder, sfn_ty, sfn, sargs, 2, "taskh");
+        break;
+    }
+    case IR_JOIN: {
+        const task_sig_t *ts = type_task_sig(g->ir->types, in->aux_type);
+        if (ts == nullptr) {
+            lg_fail(g, "join missing task handle signature");
+            return;
+        }
+        LLVMTypeRef ptr_ty = LLVMPointerTypeInContext(g->ctx, 0);
+        LLVMTypeRef i8_ty = LLVMInt8TypeInContext(g->ctx);
+        LLVMTypeRef i64_ty = LLVMInt64TypeInContext(g->ctx);
+        uint64_t ok_sz = 0;
+        if (ts->ok != TYPE_NONE && ts->ok != TYPE_UNIT && ts->ok != TYPE_NEVER &&
+            !type_is_sentinel(ts->ok)) {
+            LLVMTargetDataRef dl = lg_get_alloc_datalayout(g);
+            LLVMTypeRef olt = lg_llvm_type_of(g, ts->ok);
+            if (dl != nullptr && olt != nullptr) {
+                ok_sz = LLVMABISizeOfType(dl, olt);
+            }
+        }
+        uint64_t err_sz = lg_type_max_leaf_size(g, ts->err);
+        uint64_t buf_sz = ok_sz > err_sz ? ok_sz : err_sz;
+
+        LLVMBasicBlockRef entry = LLVMGetEntryBasicBlock(g->cur_fn);
+        LLVMValueRef first = LLVMGetFirstInstruction(entry);
+        LLVMBuilderRef eb = LLVMCreateBuilderInContext(g->ctx);
+        if (first != nullptr) {
+            LLVMPositionBuilderBefore(eb, first);
+        } else {
+            LLVMPositionBuilderAtEnd(eb, entry);
+        }
+        LLVMValueRef buf_ptr = LLVMConstNull(ptr_ty);
+        if (buf_sz > 0) {
+            buf_ptr = LLVMBuildAlloca(eb, LLVMArrayType2(i8_ty, buf_sz), "jbuf");
+            LLVMSetAlignment(buf_ptr, (unsigned)alignof(max_align_t));
+        }
+        LLVMValueRef hash_slot = LLVMBuildAlloca(eb, i64_ty, "jhash");
+        LLVMValueRef res_slot = nullptr;
+        LLVMTypeRef res_llvm_ty = nullptr;
+        if (ts->ok != TYPE_NEVER && ts->err != TYPE_NEVER) {
+            res_llvm_ty = lg_llvm_type_of(g, in->type);
+            if (res_llvm_ty != nullptr) {
+                res_slot = LLVMBuildAlloca(eb, res_llvm_ty, "jres");
+            }
+        }
+        LLVMDisposeBuilder(eb);
+
+        LLVMTypeRef jparams[4] = {ptr_ty, ptr_ty, i64_ty, ptr_ty};
+        LLVMTypeRef jfn_ty = nullptr;
+        LLVMValueRef jfn = lg_get_rt_fn(g->mod, g->ctx, "xo_task_join", i8_ty,
+                                        jparams, 4, &jfn_ty);
+        LLVMValueRef jargs[4] = {
+            g->vals[in->unop.operand],
+            buf_ptr,
+            LLVMConstInt(i64_ty, buf_sz, 0),
+            hash_slot,
+        };
+        LLVMValueRef status = LLVMBuildCall2(g->builder, jfn_ty, jfn, jargs, 4, "jstat");
+
+        if (ts->err == TYPE_NEVER) {
+            if (ts->ok != TYPE_UNIT && ts->ok != TYPE_NEVER) {
+                LLVMTypeRef olt = lg_llvm_type_of(g, ts->ok);
+                out = olt != nullptr ? LLVMBuildLoad2(g->builder, olt, buf_ptr, "jok") : nullptr;
+            }
+        } else if (ts->ok == TYPE_NEVER) {
+            if (ts->err != TYPE_UNIT) {
+                LLVMValueRef hv = LLVMBuildLoad2(g->builder, i64_ty, hash_slot, "jhv");
+                out = lg_decode_leaf_into_type(g, ts->err, buf_ptr, hv);
+            }
+        } else if (res_slot != nullptr && res_llvm_ty != nullptr) {
+            LLVMBuildStore(g->builder, LLVMConstNull(res_llvm_ty), res_slot);
+            LLVMValueRef is_ok = LLVMBuildICmp(g->builder, LLVMIntEQ, status,
+                                               LLVMConstInt(i8_ty, XO_TASK_OK, 0), "jisok");
+            LLVMBasicBlockRef ok_bb = LLVMAppendBasicBlockInContext(g->ctx, g->cur_fn, "join.okv");
+            LLVMBasicBlockRef err_bb = LLVMAppendBasicBlockInContext(g->ctx, g->cur_fn, "join.errv");
+            LLVMBasicBlockRef done_bb = LLVMAppendBasicBlockInContext(g->ctx, g->cur_fn, "join.done");
+            LLVMBuildCondBr(g->builder, is_ok, ok_bb, err_bb);
+
+            LLVMPositionBuilderAtEnd(g->builder, ok_bb);
+            LLVMBuildStore(g->builder, LLVMConstInt(i8_ty, 0, 0),
+                           LLVMBuildStructGEP2(g->builder, res_llvm_ty, res_slot, 0, "joktp"));
+            if (ts->ok != TYPE_UNIT) {
+                LLVMTypeRef olt = lg_llvm_type_of(g, ts->ok);
+                LLVMValueRef ov = LLVMBuildLoad2(g->builder, olt, buf_ptr, "jokv");
+                LLVMBuildStore(g->builder, ov,
+                               LLVMBuildStructGEP2(g->builder, res_llvm_ty, res_slot, 1, "jokpp"));
+            }
+            LLVMBuildBr(g->builder, done_bb);
+
+            LLVMPositionBuilderAtEnd(g->builder, err_bb);
+            LLVMBuildStore(g->builder, LLVMConstInt(i8_ty, 1, 0),
+                           LLVMBuildStructGEP2(g->builder, res_llvm_ty, res_slot, 0, "jerrtp"));
+            if (ts->err != TYPE_UNIT) {
+                LLVMValueRef hv = LLVMBuildLoad2(g->builder, i64_ty, hash_slot, "jhv");
+                LLVMValueRef ev = lg_decode_leaf_into_type(g, ts->err, buf_ptr, hv);
+                LLVMBuildStore(g->builder, ev,
+                               LLVMBuildStructGEP2(g->builder, res_llvm_ty, res_slot, 1, "jerrpp"));
+            }
+            LLVMBuildBr(g->builder, done_bb);
+
+            LLVMPositionBuilderAtEnd(g->builder, done_bb);
+            out = LLVMBuildLoad2(g->builder, res_llvm_ty, res_slot, "jresv");
+        }
+        break;
+    }
+    case IR_JOIN_FRAME_ENTER: {
+        LLVMValueRef jf = lg_find_join_frame_alloca(g, in->scope_id);
+        if (jf == nullptr) {
+            lg_fail(g, "IR_JOIN_FRAME_ENTER missing entry alloca for frame %" PRIu32, in->scope_id);
+            return;
+        }
+        LLVMTypeRef ptr_ty = LLVMPointerTypeInContext(g->ctx, 0);
+        LLVMTypeRef fn_ty = nullptr;
+        LLVMValueRef jfn = lg_get_rt_helper(g->mod, g->ctx, "xo_task_frame_enter",
+                                            &ptr_ty, 1, &fn_ty);
+        LLVMBuildCall2(g->builder, fn_ty, jfn, &jf, 1, "");
+        return;
+    }
+    case IR_JOIN_FRAME_EXIT: {
+        LLVMValueRef jf = lg_find_join_frame_alloca(g, in->scope_id);
+        if (jf == nullptr) {
+            lg_fail(g, "IR_JOIN_FRAME_EXIT missing entry alloca for frame %" PRIu32, in->scope_id);
+            return;
+        }
+        LLVMTypeRef ptr_ty = LLVMPointerTypeInContext(g->ctx, 0);
+        if (in->type == TYPE_UNIT) {
+            LLVMTypeRef fn_ty = nullptr;
+            LLVMValueRef jfn = lg_get_rt_helper(g->mod, g->ctx, "xo_task_frame_exit_discard",
+                                                &ptr_ty, 1, &fn_ty);
+            LLVMBuildCall2(g->builder, fn_ty, jfn, &jf, 1, "");
+            return;
+        }
+        const result_sig_t *rs = type_result_sig(g->ir->types, in->type);
+        if (rs == nullptr) {
+            lg_fail(g, "IR_JOIN_FRAME_EXIT expected result type");
+            return;
+        }
+        LLVMTypeRef i8_ty = LLVMInt8TypeInContext(g->ctx);
+        LLVMTypeRef i64_ty = LLVMInt64TypeInContext(g->ctx);
+        LLVMTypeRef res_llvm_ty = lg_llvm_type_of(g, in->type);
+        uint64_t buf_sz = lg_type_max_leaf_size(g, rs->err);
+
+        LLVMBasicBlockRef entry = LLVMGetEntryBasicBlock(g->cur_fn);
+        LLVMValueRef first = LLVMGetFirstInstruction(entry);
+        LLVMBuilderRef eb = LLVMCreateBuilderInContext(g->ctx);
+        if (first != nullptr) {
+            LLVMPositionBuilderBefore(eb, first);
+        } else {
+            LLVMPositionBuilderAtEnd(eb, entry);
+        }
+        LLVMValueRef buf_ptr = LLVMConstNull(ptr_ty);
+        if (buf_sz > 0) {
+            buf_ptr = LLVMBuildAlloca(eb, LLVMArrayType2(i8_ty, buf_sz), "jfbuf");
+            LLVMSetAlignment(buf_ptr, (unsigned)alignof(max_align_t));
+        }
+        LLVMValueRef hash_slot = LLVMBuildAlloca(eb, i64_ty, "jfhash");
+        LLVMValueRef res_slot = LLVMBuildAlloca(eb, res_llvm_ty, "jfres");
+        LLVMDisposeBuilder(eb);
+
+        LLVMTypeRef fparams[4] = {ptr_ty, ptr_ty, i64_ty, ptr_ty};
+        LLVMTypeRef ffn_ty = nullptr;
+        LLVMValueRef ffn = lg_get_rt_fn(g->mod, g->ctx, "xo_task_frame_exit", i8_ty,
+                                        fparams, 4, &ffn_ty);
+        LLVMValueRef fargs[4] = {jf, buf_ptr, LLVMConstInt(i64_ty, buf_sz, 0), hash_slot};
+        LLVMValueRef failed = LLVMBuildCall2(g->builder, ffn_ty, ffn, fargs, 4, "jffail");
+
+        LLVMBuildStore(g->builder, LLVMConstNull(res_llvm_ty), res_slot);
+        LLVMValueRef is_ok = LLVMBuildICmp(g->builder, LLVMIntEQ, failed,
+                                           LLVMConstInt(i8_ty, 0, 0), "jfisok");
+        LLVMBasicBlockRef ok_bb = LLVMAppendBasicBlockInContext(g->ctx, g->cur_fn, "jf.ok");
+        LLVMBasicBlockRef err_bb = LLVMAppendBasicBlockInContext(g->ctx, g->cur_fn, "jf.err");
+        LLVMBasicBlockRef done_bb = LLVMAppendBasicBlockInContext(g->ctx, g->cur_fn, "jf.done");
+        LLVMBuildCondBr(g->builder, is_ok, ok_bb, err_bb);
+
+        LLVMPositionBuilderAtEnd(g->builder, ok_bb);
+        LLVMBuildStore(g->builder, LLVMConstInt(i8_ty, 0, 0),
+                       LLVMBuildStructGEP2(g->builder, res_llvm_ty, res_slot, 0, "jfoktp"));
+        LLVMBuildBr(g->builder, done_bb);
+
+        LLVMPositionBuilderAtEnd(g->builder, err_bb);
+        LLVMBuildStore(g->builder, LLVMConstInt(i8_ty, 1, 0),
+                       LLVMBuildStructGEP2(g->builder, res_llvm_ty, res_slot, 0, "jferrtp"));
+        if (rs->err != TYPE_UNIT) {
+            LLVMValueRef hv = LLVMBuildLoad2(g->builder, i64_ty, hash_slot, "jfhv");
+            LLVMValueRef ev = lg_decode_leaf_into_type(g, rs->err, buf_ptr, hv);
+            LLVMBuildStore(g->builder, ev,
+                           LLVMBuildStructGEP2(g->builder, res_llvm_ty, res_slot, 1, "jferrpp"));
+        }
+        LLVMBuildBr(g->builder, done_bb);
+
+        LLVMPositionBuilderAtEnd(g->builder, done_bb);
+        out = LLVMBuildLoad2(g->builder, res_llvm_ty, res_slot, "jfresv");
+        break;
+    }
     case IR_UNION_WRAP: {
         LLVMTypeRef sum_ty = lg_llvm_type_of(g, in->type);
         if (sum_ty == nullptr) {

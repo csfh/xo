@@ -5,13 +5,14 @@
  * Zero LLVM dependency and zero link libraries beyond C23/libc.
  */
 
-#define _XOPEN_SOURCE 700
+#define _GNU_SOURCE
 
 #include "xo_internal.h"
 
 #include <ctype.h>
 #include <errno.h>
 #include <fcntl.h>
+#include <pthread.h>
 #include <signal.h>
 #include <stdatomic.h>
 #include <stdio.h>
@@ -359,8 +360,11 @@ static constexpr uintptr_t XO_STACK_GUARD_SLACK = 1024 * 1024;
 
 alignas(max_align_t) static uint8_t rt_alt_stack[XO_ALT_STACK_SIZE];
 static _Atomic(int) rt_stack_guard_installed = 0;
+static _Atomic(int) rt_sigaction_installed = 0;
 static uintptr_t rt_stack_guard_lo = 0;
 static uintptr_t rt_stack_hi = 0;
+static _Thread_local uintptr_t tls_stack_guard_lo = 0;
+static _Thread_local uintptr_t tls_stack_hi = 0;
 
 static void detect_main_stack_bounds(uintptr_t sp_hint) {
     uintptr_t mapped_lo = sp_hint;
@@ -410,7 +414,9 @@ static void detect_main_stack_bounds(uintptr_t sp_hint) {
 static void stack_segv_handler(int sig, siginfo_t *info, void *ucontext) {
     (void)ucontext;
     uintptr_t addr = info != nullptr ? (uintptr_t)info->si_addr : 0;
-    if (addr >= rt_stack_guard_lo && addr <= rt_stack_hi) {
+    uintptr_t lo = tls_stack_hi != 0 ? tls_stack_guard_lo : rt_stack_guard_lo;
+    uintptr_t hi = tls_stack_hi != 0 ? tls_stack_hi : rt_stack_hi;
+    if (hi != 0 && addr >= lo && addr <= hi) {
         static const char msg[] = "xo runtime: stack overflow\n";
         ssize_t n = write(STDERR_FILENO, msg, sizeof msg - 1);
         (void)n;
@@ -421,6 +427,19 @@ static void stack_segv_handler(int sig, siginfo_t *info, void *ucontext) {
     sigemptyset(&dfl.sa_mask);
     (void)sigaction(sig, &dfl, nullptr);
     (void)raise(sig);
+}
+
+static void install_segv_sigaction(void) {
+    int expected = 0;
+    if (!atomic_compare_exchange_strong_explicit(&rt_sigaction_installed, &expected, 1,
+                                                 memory_order_acq_rel, memory_order_acquire)) {
+        return;
+    }
+    struct sigaction sa = {0};
+    sa.sa_sigaction = stack_segv_handler;
+    sigemptyset(&sa.sa_mask);
+    sa.sa_flags = SA_ONSTACK | SA_SIGINFO;
+    (void)sigaction(SIGSEGV, &sa, nullptr);
 }
 
 #endif
@@ -436,6 +455,8 @@ void xo_rt_install_stack_guard(void) {
     }
     volatile uintptr_t marker = 0;
     detect_main_stack_bounds((uintptr_t)&marker);
+    tls_stack_guard_lo = rt_stack_guard_lo;
+    tls_stack_hi = rt_stack_hi;
 
     stack_t ss = {
         .ss_sp = rt_alt_stack,
@@ -445,11 +466,61 @@ void xo_rt_install_stack_guard(void) {
     if (sigaltstack(&ss, nullptr) != 0) {
         return;
     }
-    struct sigaction sa = {0};
-    sa.sa_sigaction = stack_segv_handler;
-    sigemptyset(&sa.sa_mask);
-    sa.sa_flags = SA_ONSTACK | SA_SIGINFO;
-    (void)sigaction(SIGSEGV, &sa, nullptr);
+    install_segv_sigaction();
+#endif
+}
+
+void *xo_rt_worker_stack_guard_init(void) {
+#ifdef XO_ASAN_ACTIVE
+    return nullptr;
+#else
+    void *alt = malloc(XO_ALT_STACK_SIZE);
+    if (alt == nullptr) {
+        return nullptr;
+    }
+    stack_t ss = {
+        .ss_sp = alt,
+        .ss_flags = 0,
+        .ss_size = XO_ALT_STACK_SIZE,
+    };
+    if (sigaltstack(&ss, nullptr) != 0) {
+        free(alt);
+        return nullptr;
+    }
+    pthread_attr_t attr;
+    if (pthread_getattr_np(pthread_self(), &attr) == 0) {
+        void *stack_addr = nullptr;
+        size_t stack_size = 0;
+        size_t guard_size = 0;
+        if (pthread_attr_getstack(&attr, &stack_addr, &stack_size) == 0 &&
+            stack_addr != nullptr && stack_size > 0) {
+            (void)pthread_attr_getguardsize(&attr, &guard_size);
+            uintptr_t floor_addr = (uintptr_t)stack_addr;
+            uintptr_t hi = floor_addr + stack_size;
+            uintptr_t slack = guard_size > XO_STACK_GUARD_SLACK ? guard_size : XO_STACK_GUARD_SLACK;
+            uintptr_t lo = floor_addr > slack + XO_MIN_NONNULL_ADDR
+                               ? floor_addr - slack
+                               : XO_MIN_NONNULL_ADDR;
+            tls_stack_guard_lo = lo;
+            tls_stack_hi = hi;
+        }
+        pthread_attr_destroy(&attr);
+    }
+    install_segv_sigaction();
+    return alt;
+#endif
+}
+
+void xo_rt_worker_stack_guard_destroy(void *alt_mem) {
+#ifdef XO_ASAN_ACTIVE
+    (void)alt_mem;
+    return;
+#else
+    stack_t ss = {.ss_flags = SS_DISABLE};
+    (void)sigaltstack(&ss, nullptr);
+    tls_stack_guard_lo = 0;
+    tls_stack_hi = 0;
+    free(alt_mem);
 #endif
 }
 

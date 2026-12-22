@@ -1,0 +1,341 @@
+shape box
+  ~ field n: i64 (default)
+  $ method get
+shape holder
+  ~ field h: task(i64, never)
+instance 0 <main>() -> unit
+  #26 bind_item: fn#28 $ sym 0 add slot 0:0
+  #28 function: fn#28
+  #37 bind_item: fn#39 $ sym 1 maybe_div slot 0:1
+  #39 function: fn#39
+  #55 bind_item: fn#57 $ sym 2 same_str slot 0:2
+  #57 function: fn#57
+  #69 bind_item: fn#71 $ sym 3 spawn_multi_err slot 0:3
+  #71 function: fn#71
+  #98 bind_item: fn#100 $ sym 4 join_it slot 0:4
+  #100 function: fn#100
+  #109 bind_item: fn#111 $ sym 5 make_task slot 0:5
+  #111 function: fn#111
+  #124 bind_item: fn#126 $ sym 6 make_adder_task slot 0:6
+  #126 function: fn#126
+  #143 bind_item: fn#145 $ sym 7 make_res_closure_task slot 0:7
+  #145 function: fn#145
+  #169 bind_item: i64 $ sym 36 base slot 0:9
+  #171 number: i64
+  #173 bind_item: box $ sym 37 bx slot 0:10
+  #180 number: i64
+  #181 named_struct: box
+  #182 spawn: task(i64, never) $ sym 39 h_block slot 0:11 -> instance 1
+  #189 spawn: task(i64, never) $ sym 41 h_clos slot 0:12 -> instance 2
+  #197 spawn: task(i64, never) $ sym 43 h_caps slot 0:13 -> instance 3
+  #206 spawn: task(i64, never) $ sym 44 h_call slot 0:14
+  #208 ident: fn#28 sym 0 add
+  #209 call: i64 -> instance 4
+  #210 ident: i64 sym 36 base
+  #211 number: i64
+  #212 spawn: task(i64, never) $ sym 45 h_meth slot 0:15
+  #214 ident: box sym 37 bx
+  #215 field: fn#11
+  #217 call: i64 -> instance 5
+  #218 number: i64
+  #219 spawn: task(unit, never) $ sym 48 h_unit slot 0:16 -> instance 6
+  #228 spawn: task(i64, str) $ sym 49 h_fall slot 0:17
+  #230 ident: fn#39 sym 1 maybe_div
+  #231 call: result(i64, str) -> instance 7
+  #232 number: i64
+  #233 number: i64
+  #234 spawn: task(str, str) $ sym 50 h_same slot 0:18
+  #236 ident: fn#57 sym 2 same_str
+  #237 call: result(str, str) -> instance 8
+  #238 true: bool
+  #239 spawn: task(never, str) $ sym 51 h_fail_only slot 0:19 -> instance 9
+  #245 bind_item: task(i64, union(i64, str)) $ sym 52 h_union_err slot 0:20
+  #247 ident: fn#71 sym 3 spawn_multi_err
+  #248 call: task(i64, union(i64, str)) -> instance 10
+  #249 number: i64
+  #250 join: i64 $ sym 53 v_block slot 0:21
+  #252 ident: task(i64, never) sym 39 h_block
+  #253 join: i64 $ sym 54 v_clos slot 0:22
+  #255 ident: task(i64, never) sym 41 h_clos
+  #256 join: i64 $ sym 55 v_caps slot 0:23
+  #258 ident: task(i64, never) sym 43 h_caps
+  #259 join: i64 $ sym 56 v_call slot 0:24
+  #261 ident: task(i64, never) sym 44 h_call
+  #262 join: i64 $ sym 57 v_meth slot 0:25
+  #264 ident: task(i64, never) sym 45 h_meth
+  #265 join: unit
+  #266 ident: task(unit, never) sym 48 h_unit
+  #267 join: result(i64, str) $ sym 58 v_fall slot 0:26
+  #269 ident: task(i64, str) sym 49 h_fall
+  #270 join: result(str, str) $ sym 59 v_same slot 0:27
+  #272 ident: task(str, str) sym 50 h_same
+  #273 join: str $ sym 60 v_fail_only slot 0:28
+  #275 ident: task(never, str) sym 51 h_fail_only
+  #276 join: result(i64, union(i64, str)) $ sym 61 v_union_err slot 0:29
+  #278 ident: task(i64, union(i64, str)) sym 52 h_union_err
+  #281 spawn: task(unit, never) -> instance 12
+  #287 spawn: task(unit, never) -> instance 13
+  #294 spawn: task(unit, never) -> instance 14
+  #302 spawn: task(i64, never)
+  #303 ident: fn#28 sym 0 add
+  #304 call: i64 -> instance 4
+  #305 number: i64
+  #306 number: i64
+  #307 spawn: task(i64, never)
+  #308 ident: box sym 37 bx
+  #309 field: fn#11
+  #311 call: i64 -> instance 5
+  #312 number: i64
+  #313 join: i64 $ sym 68 jb_ok slot 0:30
+  #316 spawn: task(i64, never) -> instance 15
+  #321 number: i64
+  #322 join: result(i64, str) $ sym 69 jb_res slot 0:31
+  #325 spawn: task(i64, str)
+  #326 ident: fn#39 sym 1 maybe_div
+  #327 call: result(i64, str) -> instance 7
+  #328 number: i64
+  #329 number: i64
+  #331 number: i64
+  #332 join: result(str, str) $ sym 70 jb_same slot 0:32
+  #335 spawn: task(i64, str)
+  #336 ident: fn#39 sym 1 maybe_div
+  #337 call: result(i64, str) -> instance 7
+  #338 number: i64
+  #339 number: i64
+  #341 string: str
+  #342 join: str $ sym 71 jb_fail slot 0:33
+  #345 spawn: task(i64, str)
+  #346 ident: fn#39 sym 1 maybe_div
+  #347 call: result(i64, str) -> instance 7
+  #348 number: i64
+  #349 number: i64
+  #351 string: str
+  #352 effect: result(i64, str) $ sym 74 eff_unwrap slot 0:36
+  #355 spawn: task(i64, str) $ sym 72 hf slot 35:34
+  #357 ident: fn#39 sym 1 maybe_div
+  #358 call: result(i64, str) -> instance 7
+  #359 number: i64
+  #360 number: i64
+  #361 join: i64 $ sym 73 q slot 35:35
+  #363 ident: task(i64, str) sym 72 hf
+  #365 ident: i64 sym 73 q
+  #366 number: i64
+  #367 binary: i64
+  #368 effect: result(str, str) $ sym 76 eff_jb_boundary slot 0:38
+  #371 join: result(str, str) $ sym 75 inner slot 36:37
+  #374 spawn: task(i64, str)
+  #375 ident: fn#39 sym 1 maybe_div
+  #376 call: result(i64, str) -> instance 7
+  #377 number: i64
+  #378 number: i64
+  #380 string: str
+  #382 ident: result(str, str) sym 75 inner
+  #383 effect: result(i64, str) $ sym 79 eff_no_double_unwrap slot 0:41
+  #386 spawn: task(result(i64, str), never) $ sym 77 h_infallible_res slot 38:39 -> instance 16
+  #394 join: result(i64, str) $ sym 78 r slot 38:40
+  #396 ident: task(result(i64, str), never) sym 77 h_infallible_res
+  #398 ident: result(i64, str) sym 78 r
+  #399 effect: result(i64, str) $ sym 81 eff_unbound_join slot 0:43
+  #402 spawn: task(i64, str) $ sym 80 hf slot 40:42
+  #404 ident: fn#39 sym 1 maybe_div
+  #405 call: result(i64, str) -> instance 7
+  #406 number: i64
+  #407 number: i64
+  #408 join: unit
+  #409 ident: task(i64, str) sym 80 hf
+  #412 spawn: task(i64, str)
+  #413 ident: fn#39 sym 1 maybe_div
+  #414 call: result(i64, str) -> instance 7
+  #415 number: i64
+  #416 number: i64
+  #418 number: i64
+  #420 bind_item: task(i64, never) $ sym 82 h_from_fn slot 0:44
+  #422 ident: fn#111 sym 5 make_task
+  #423 call: task(i64, never) -> instance 17
+  #424 number: i64
+  #426 bind_item: i64 $ sym 83 from_fn_val slot 0:45
+  #428 ident: fn#100 sym 4 join_it
+  #429 call: i64 -> instance 19
+  #430 ident: task(i64, never) sym 82 h_from_fn
+  #431 spawn: task(i64, never) $ sym 84 h_list_a slot 0:46 -> instance 20
+  #436 spawn: task(i64, never) $ sym 85 h_list_b slot 0:47 -> instance 21
+  #442 bind_item: [task(i64, never)] $ sym 86 hlist slot 0:48
+  #444 list: [task(i64, never)]
+  #445 ident: task(i64, never) sym 84 h_list_a
+  #446 ident: task(i64, never) sym 85 h_list_b
+  #447 join: i64 $ sym 87 h0 slot 0:49
+  #449 ident: [task(i64, never)] sym 86 hlist
+  #450 index: task(i64, never)
+  #451 number: i64
+  #452 join: i64 $ sym 88 h1 slot 0:50
+  #454 ident: [task(i64, never)] sym 86 hlist
+  #455 index: task(i64, never)
+  #456 number: i64
+  #457 spawn: task(i64, never) $ sym 89 h_in_shape slot 0:51 -> instance 22
+  #463 bind_item: holder $ sym 90 hold slot 0:52
+  #470 ident: task(i64, never) sym 89 h_in_shape
+  #471 named_struct: holder
+  #472 join: i64 $ sym 91 held_val slot 0:53
+  #474 ident: holder sym 90 hold
+  #475 field: task(i64, never)
+  #477 spawn: task(i64, never) $ sym 92 h_cap slot 0:54 -> instance 23
+  #483 bind_item: fn#485 $ sym 8 cap_join slot 0:8
+  #485 function: fn#485
+  #493 bind_item: i64 $ sym 95 cap_val slot 0:55
+  #495 ident: fn#485 sym 8 cap_join
+  #496 call: i64 -> instance 24
+  #498 bind_item: task(fn(i64) -> i64, never) $ sym 96 h_fn slot 0:56
+  #500 ident: fn#126 sym 6 make_adder_task
+  #501 call: task(fn(i64) -> i64, never) -> instance 25
+  #502 number: i64
+  #503 join: fn(i64) -> i64 $ sym 97 adder slot 0:57
+  #505 ident: task(fn(i64) -> i64, never) sym 96 h_fn
+  #507 bind_item: i64 $ sym 98 added slot 0:58
+  #509 ident: fn(i64) -> i64 sym 97 adder
+  #510 call: i64
+  #511 number: i64
+  #513 bind_item: task(fn(i64) -> i64, str) $ sym 99 h_rfn slot 0:59
+  #515 ident: fn#145 sym 7 make_res_closure_task
+  #516 call: task(fn(i64) -> i64, str) -> instance 28
+  #517 true: bool
+  #518 number: i64
+  #519 join: result(fn(i64) -> i64, str) $ sym 100 rfn slot 0:60
+  #521 ident: task(fn(i64) -> i64, str) sym 99 h_rfn
+  #523 ident: result(fn(i64) -> i64, str) sym 100 rfn
+  #525 ident: fn(i64) -> i64 param sym 101 f slot 47:61
+  #528 bind_item: i64 $ sym 102 y slot 47:62
+  #530 ident: fn(i64) -> i64 sym 101 f
+  #531 call: i64
+  #532 number: i64
+  #534 ident: str param sym 103 e slot 48:63
+  #537 bind_item: str $ sym 104 m slot 48:64
+  #539 ident: str sym 103 e
+instance 1 <task#182>() -> i64
+  #186 ident: i64 sym 38 base
+  #187 number: i64
+  #188 binary: i64
+instance 2 <task#189>() -> i64
+  #194 ident: i64 sym 40 base
+  #195 number: i64
+  #196 binary: i64
+instance 3 <task#197>() -> i64
+  #203 ident: i64 sym 42 base
+  #204 number: i64
+  #205 binary: i64
+instance 4 add(i64, i64) -> i64
+  #29 ident: i64 param sym 11 a slot 2:0
+  #30 ident: i64 param sym 12 b slot 2:1
+  #33 ident: i64 sym 11 a
+  #34 ident: i64 sym 12 b
+  #35 binary: i64
+instance 5 box.get(box, i64) -> i64
+  #12 ident: i64 param sym 10 delta slot 1:1
+  #15 receiver: i64
+  #17 ident: i64 sym 10 delta
+  #18 binary: i64
+instance 6 <task#219>() -> unit
+  #223 bind_item: i64 $ sym 47 tmp slot 24:1
+  #225 ident: i64 sym 46 base
+  #226 number: i64
+  #227 binary: i64
+instance 7 maybe_div(i64, i64) -> result(i64, str)
+  #40 ident: i64 param sym 13 a slot 3:0
+  #41 ident: i64 param sym 14 b slot 3:1
+  #44 ident: i64 sym 14 b
+  #45 number: i64
+  #46 binary: bool
+  #49 string: str
+  #51 ident: i64 sym 13 a
+  #52 ident: i64 sym 14 b
+  #53 binary: i64
+instance 8 same_str(bool) -> result(str, str)
+  #58 ident: bool param sym 15 ok slot 5:0
+  #61 ident: bool sym 15 ok
+  #62 unary: bool
+  #65 string: str
+  #67 string: str
+instance 9 <task#239>() -> str
+  #243 string: str
+instance 10 spawn_multi_err(i64) -> task(i64, union(i64, str))
+  #72 ident: i64 param sym 16 k slot 7:0
+  #74 spawn: task(i64, union(i64, str)) $ sym 18 h slot 7:1 -> instance 11
+  #96 ident: task(i64, union(i64, str)) sym 18 h
+instance 11 <task#74>() -> result(i64, union(i64, str))
+  #78 ident: i64 sym 17 k
+  #79 number: i64
+  #80 binary: bool
+  #83 string: str
+  #85 ident: i64 sym 17 k
+  #86 number: i64
+  #87 binary: bool
+  #90 ident: i64 sym 17 k
+  #92 ident: i64 sym 17 k
+  #93 number: i64
+  #94 binary: i64
+instance 12 <task#281>() -> unit
+  #284 bind_item: i64 $ sym 63 z slot 27:1
+  #286 ident: i64 sym 62 base
+instance 13 <task#287>() -> unit
+  #291 bind_item: i64 $ sym 65 z slot 28:1
+  #293 ident: i64 sym 64 base
+instance 14 <task#294>() -> unit
+  #299 bind_item: i64 $ sym 67 z slot 29:1
+  #301 ident: i64 sym 66 base
+instance 15 <task#316>() -> i64
+  #319 number: i64
+instance 16 <task#386>() -> result(i64, str)
+  #390 ident: fn#39 sym 1 maybe_div
+  #391 call: result(i64, str) -> instance 7
+  #392 number: i64
+  #393 number: i64
+instance 17 make_task(i64) -> task(i64, never)
+  #112 ident: i64 param sym 21 x slot 12:0
+  #114 spawn: task(i64, never) $ sym 23 h slot 12:1 -> instance 18
+  #122 ident: task(i64, never) sym 23 h
+instance 18 <task#114>() -> i64
+  #118 ident: i64 sym 22 x
+  #119 number: i64
+  #120 binary: i64
+instance 19 join_it(task(i64, never)) -> i64
+  #101 ident: task(i64, never) param sym 19 h slot 11:0
+  #103 join: i64 $ sym 20 v slot 11:1
+  #105 ident: task(i64, never) sym 19 h
+  #107 ident: i64 sym 20 v
+instance 20 <task#431>() -> i64
+  #435 number: i64
+instance 21 <task#436>() -> i64
+  #440 number: i64
+instance 22 <task#457>() -> i64
+  #461 number: i64
+instance 23 <task#477>() -> i64
+  #481 number: i64
+instance 24 cap_join() -> i64
+  #487 join: i64 $ sym 94 v slot 46:1
+  #489 ident: task(i64, never) sym 93 h_cap
+  #491 ident: i64 sym 94 v
+instance 25 make_adder_task(i64) -> task(fn(i64) -> i64, never)
+  #127 ident: i64 param sym 24 k slot 14:0
+  #129 spawn: task(fn(i64) -> i64, never) $ sym 28 h slot 14:1 -> instance 26
+  #141 ident: task(fn(i64) -> i64, never) sym 28 h
+instance 26 <task#129>() -> fn(i64) -> i64
+  #133 function: fn(i64) -> i64
+instance 27 <fn#133>(i64) -> i64
+  #134 ident: i64 param sym 25 n slot 16:0
+  #137 ident: i64 sym 25 n
+  #138 ident: i64 sym 27 k
+  #139 binary: i64
+instance 28 make_res_closure_task(bool, i64) -> task(fn(i64) -> i64, str)
+  #146 ident: bool param sym 29 ok slot 17:0
+  #147 ident: i64 param sym 30 k slot 17:1
+  #149 spawn: task(fn(i64) -> i64, str) $ sym 35 h slot 17:2 -> instance 29
+  #167 ident: task(fn(i64) -> i64, str) sym 35 h
+instance 29 <task#149>() -> result(fn(i64) -> i64, str)
+  #153 ident: bool sym 31 ok
+  #154 unary: bool
+  #157 string: str
+  #159 function: fn(i64) -> i64
+instance 30 <fn#159>(i64) -> i64
+  #160 ident: i64 param sym 32 n slot 20:0
+  #163 ident: i64 sym 32 n
+  #164 ident: i64 sym 34 k
+  #165 binary: i64

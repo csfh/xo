@@ -1,5 +1,5 @@
-val=5
-div by zero
+ok("val=5")
+err("div by zero")
 1
 ok(4)
 err("div by zero")
@@ -31,5 +31,5 @@ caught=err("div by zero")
 matched:div by zero
 42
 8
-hit 3
+err("hit 3")
 ok(42)

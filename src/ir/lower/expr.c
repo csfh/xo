@@ -50,8 +50,8 @@ static bool is_fn_type(const lower_t *l, type_id_t id) {
     return t != nullptr && t->kind == TYPE_KIND_FN;
 }
 
-static ir_val_t load_capture_arg(lower_t *l, node_id_t fn_node, uint32_t cap_idx,
-                                 symbol_id_t outer_sym, symbol_id_t root_sym) {
+ir_val_t lw_load_capture_arg(lower_t *l, node_id_t fn_node, uint32_t cap_idx,
+                             symbol_id_t outer_sym, symbol_id_t root_sym) {
     for (size_t i = 0; i < l->cap_snaps.len; i++) {
         if (l->cap_snaps.items[i].fn_node == fn_node &&
             l->cap_snaps.items[i].cap_idx == cap_idx) {
@@ -84,7 +84,7 @@ static instance_id_t find_cap_instance(const lower_t *l, node_id_t fn_node) {
     return INSTANCE_NONE;
 }
 
-static ir_val_t emit_closure_new_for(lower_t *l, instance_id_t target, type_id_t ty) {
+ir_val_t lw_emit_closure_new_for(lower_t *l, instance_id_t target, type_id_t ty) {
     if (target == INSTANCE_NONE || target >= l->check->instances.len) {
         return lw_emit_const_fn(l, ty, INSTANCE_NONE);
     }
@@ -100,9 +100,9 @@ static ir_val_t emit_closure_new_for(lower_t *l, instance_id_t target, type_id_t
         return IR_VAL_NONE;
     }
     for (uint32_t i = 0; i < ncaps; i++) {
-        vals[i] = load_capture_arg(l, tinfo->node, i,
-                                   tinfo->captures.items[i].outer_sym,
-                                   tinfo->captures.items[i].root_sym);
+        vals[i] = lw_load_capture_arg(l, tinfo->node, i,
+                                      tinfo->captures.items[i].outer_sym,
+                                      tinfo->captures.items[i].root_sym);
         if (l->oom || l->error != nullptr) {
             return IR_VAL_NONE;
         }
@@ -138,7 +138,7 @@ static ir_val_t lower_fn_value(lower_t *l, node_id_t id, type_id_t ty) {
                     id, l->inst->id);
             return IR_VAL_NONE;
         }
-        return emit_closure_new_for(l, target, ty);
+        return lw_emit_closure_new_for(l, target, ty);
     }
     node_id_t fn_node = type_fn_node(&l->check->types, ty);
     if (fn_node != NODE_NONE) {
@@ -150,7 +150,7 @@ static ir_val_t lower_fn_value(lower_t *l, node_id_t id, type_id_t ty) {
                 if (target == INSTANCE_NONE) {
                     target = find_cap_instance(l, fn_node);
                 }
-                return emit_closure_new_for(l, target, ty);
+                return lw_emit_closure_new_for(l, target, ty);
             }
         }
     }
@@ -569,7 +569,7 @@ static ir_val_t lower_expr(lower_t *l, node_id_t id) {
                     lw_fail(l, "missing function type for capturing fn node #%" PRIu32, tinfo->node);
                     return IR_VAL_NONE;
                 }
-                call_env = emit_closure_new_for(l, target, fty);
+                call_env = lw_emit_closure_new_for(l, target, fty);
             } else {
                 call_env = lw_lower_expr(l, node->a);
             }

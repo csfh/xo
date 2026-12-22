@@ -53,7 +53,8 @@ constexpr type_id_t TYPE_UI64 = 11;
 constexpr type_id_t TYPE_F32 = 12;
 constexpr type_id_t TYPE_F64 = 13;
 constexpr type_id_t TYPE_STR = 14;
-constexpr type_id_t TYPE_FIRST_FN = 15;
+constexpr type_id_t TYPE_NEVER = 15;
+constexpr type_id_t TYPE_FIRST_FN = 16;
 
 /* What a type is. The underlying type keeps type_t small. */
 typedef enum : uint8_t {
@@ -64,6 +65,7 @@ typedef enum : uint8_t {
     TYPE_KIND_INT,     /* signed or unsigned integer; see `is_signed`, `bits` */
     TYPE_KIND_FLOAT,   /* f32 or f64; see `bits` */
     TYPE_KIND_STR,     /* immutable UTF-8 slice `{ ptr, i64, ptr }` */
+    TYPE_KIND_NEVER,   /* TYPE_NEVER only (uninhabited ok/err slot in task(Ok, Err)) */
     TYPE_KIND_FN,      /* a function value; see `fn_node` */
     TYPE_KIND_SHAPE,   /* a named shape value type; see `shape_id` */
     TYPE_KIND_LIST,    /* heap list reference `[T]`; see `elem_type` */
@@ -71,6 +73,7 @@ typedef enum : uint8_t {
     TYPE_KIND_FN_PENDING, /* checker-only pending callable group; see `pending_id` */
     TYPE_KIND_RESULT,     /* tagged result sum `result(Ok, Err)`; see `result_id` */
     TYPE_KIND_UNION,      /* tagged shape union `union(S0, S1, ...)`; see `union_id` */
+    TYPE_KIND_TASK,       /* concurrent task handle `task(Ok, Err)`; see `task_id` */
 } type_kind_t;
 
 /*
@@ -97,8 +100,17 @@ typedef struct type_t {
         uint32_t pending_id;
         uint32_t result_id;
         uint32_t union_id;
+        uint32_t task_id;
     };
 } type_t;
+
+/* Structural signature of an interned `TYPE_KIND_TASK` (`task(Ok, Err)`). */
+typedef struct task_sig_t {
+    type_id_t ok;  /* TYPE_NEVER when the task has no success exit */
+    type_id_t err; /* TYPE_NEVER when the task cannot fail */
+} task_sig_t;
+
+typedef array_t(task_sig_t) task_sig_array_t;
 
 /* Structural signature of an interned `TYPE_KIND_RESULT`. */
 typedef struct result_sig_t {
@@ -152,6 +164,9 @@ typedef struct type_table_t {
 
     /* Union signatures indexed by `type_t.union_id`. */
     union_sig_array_t unions;
+
+    /* Task handle signatures indexed by `type_t.task_id`. */
+    task_sig_array_t tasks;
 
     /* Canonical key bytes -> id, stored as (void *)(uintptr_t)id. */
     map_t index;
@@ -227,11 +242,27 @@ uint32_t type_fn_pending_id(const type_table_t *table, type_id_t id);
  */
 [[nodiscard]] type_id_t type_result(type_table_t *table, type_id_t ok, type_id_t err);
 
+/* Looks up an already-interned `result(ok, err)` type without mutating `table`. */
+type_id_t type_find_result(const type_table_t *table, type_id_t ok, type_id_t err);
+
 /* True when `id` is a `TYPE_KIND_RESULT`. */
 bool type_is_result(const type_table_t *table, type_id_t id);
 
 /* Returns the signature of result type `id`, or NULL. */
 const result_sig_t *type_result_sig(const type_table_t *table, type_id_t id);
+
+/*
+ * Interns the concurrent task handle type `task(ok, err)`. `TYPE_NEVER` is
+ * permitted for `ok` (error-only task) or `err` (infallible task), and
+ * `TYPE_UNIT` is permitted for either. TYPE_NONE on OOM or invalid operands.
+ */
+[[nodiscard]] type_id_t type_task(type_table_t *table, type_id_t ok, type_id_t err);
+
+/* True when `id` is a `TYPE_KIND_TASK`. */
+bool type_is_task(const type_table_t *table, type_id_t id);
+
+/* Returns the signature of task handle type `id`, or NULL. */
+const task_sig_t *type_task_sig(const type_table_t *table, type_id_t id);
 
 /*
  * Interns a canonical, flattened, deduplicated tagged union of concrete types,

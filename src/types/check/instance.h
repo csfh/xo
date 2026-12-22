@@ -16,6 +16,7 @@
 
 /* Index of an instance in `check_t.instances`, or INSTANCE_NONE. */
 typedef uint32_t instance_id_t;
+typedef array_t(type_id_t) type_id_array_t;
 
 /* No instance. Never a valid index. */
 constexpr instance_id_t INSTANCE_NONE = UINT32_MAX;
@@ -24,7 +25,8 @@ constexpr instance_id_t INSTANCE_NONE = UINT32_MAX;
 constexpr uint32_t CHECK_MAX_NOTES = 8;
 
 /* Per-node checker flags stored in `fn_instance_t.node_flags`. */
-constexpr uint8_t CHECK_F_EFFECT_RESULT = 1u << 0; /* bound AST_EFFECT wraps exits in result(Ok, Err) */
+constexpr uint8_t CHECK_F_EFFECT_RESULT = 1u << 0; /* bound AST_EFFECT / AST_JOIN wraps exits in result(Ok, Err) */
+constexpr uint8_t CHECK_F_JOIN_UNWRAP = 1u << 1;   /* bound AST_JOIN handle auto-unwraps inside `&` */
 
 /*
  * Abstract identity of a function. Today it wraps the AST_FUNCTION node id
@@ -146,6 +148,9 @@ typedef struct fn_instance_t {
     /* Per covered node: CHECK_F_* flags. */
     uint8_t *node_flags;
 
+    /* Per covered node: for a join block, joined error type of owned tasks (or TYPE_NEVER); else NULL. */
+    type_id_t *join_err_types;
+
     /* Per covered node: for interpolated AST_STRING, per-hole types/targets; else NULL. */
     interp_instance_t **interp_types;
 
@@ -192,6 +197,13 @@ typedef struct fn_instance_t {
     /* True when a `!` return had TYPE_UNKNOWN or an untagged integer literal. */
     bool returned_err_unknown;
     bool returned_err_literal;
+
+    /* Error types of unjoined tasks spawned by this instance (outside inner join blocks). */
+    type_id_array_t spawned_err_types;
+    bool spawned_unknown;
+
+    /* For task bodies: true when unjoined child tasks can fail (producing `task failed: ...`). */
+    bool has_unjoined_err_children;
 
 } fn_instance_t;
 

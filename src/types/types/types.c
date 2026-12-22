@@ -40,7 +40,7 @@ static type_t canonical_type(type_t type) {
     if (type.kind != TYPE_KIND_FN && type.kind != TYPE_KIND_SHAPE &&
         type.kind != TYPE_KIND_LIST && type.kind != TYPE_KIND_CLOSURE &&
         type.kind != TYPE_KIND_FN_PENDING && type.kind != TYPE_KIND_RESULT &&
-        type.kind != TYPE_KIND_UNION) {
+        type.kind != TYPE_KIND_UNION && type.kind != TYPE_KIND_TASK) {
         type.fn_node = NODE_NONE;
     }
     return type;
@@ -56,7 +56,8 @@ type_id_t type_intern(type_table_t *table, type_t type) {
         (type.kind == TYPE_KIND_CLOSURE && type.closure_id == UINT32_MAX) ||
         (type.kind == TYPE_KIND_FN_PENDING && type.pending_id == UINT32_MAX) ||
         (type.kind == TYPE_KIND_RESULT && type.result_id == UINT32_MAX) ||
-        (type.kind == TYPE_KIND_UNION && type.union_id == UINT32_MAX)) {
+        (type.kind == TYPE_KIND_UNION && type.union_id == UINT32_MAX) ||
+        (type.kind == TYPE_KIND_TASK && type.task_id == UINT32_MAX)) {
         return TYPE_NONE;
     }
     type = canonical_type(type);
@@ -106,6 +107,7 @@ bool type_table_init(type_table_t *table, arena_t *arena) {
         {.kind = TYPE_KIND_FLOAT, .bits = 32, .fn_node = NODE_NONE},
         {.kind = TYPE_KIND_FLOAT, .bits = 64, .fn_node = NODE_NONE},
         {.kind = TYPE_KIND_STR, .fn_node = NODE_NONE},
+        {.kind = TYPE_KIND_NEVER, .fn_node = NODE_NONE},
     };
     static_assert(sizeof fixed / sizeof fixed[0] == TYPE_FIRST_FN,
                   "every fixed type id needs an entry");
@@ -126,7 +128,8 @@ type_id_t type_shape(type_table_t *table, uint32_t shape_id) {
 }
 
 type_id_t type_list(type_table_t *table, type_id_t elem) {
-    if (elem == TYPE_NONE || elem == TYPE_UNIT || type_is_sentinel(elem)) {
+    if (elem == TYPE_NONE || elem == TYPE_UNIT || elem == TYPE_NEVER ||
+        type_is_sentinel(elem)) {
         return TYPE_NONE;
     }
     return type_intern(table, (type_t){.kind = TYPE_KIND_LIST, .elem_type = elem});
@@ -230,6 +233,22 @@ type_id_t type_result(type_table_t *table, type_id_t ok, type_id_t err) {
     return type_intern(table, (type_t){.kind = TYPE_KIND_RESULT, .result_id = rid});
 }
 
+type_id_t type_find_result(const type_table_t *table, type_id_t ok, type_id_t err) {
+    if (table == nullptr) {
+        return TYPE_NONE;
+    }
+    for (size_t i = 0; i < table->types.len; i++) {
+        const type_t *t = &table->types.items[i];
+        if (t->kind == TYPE_KIND_RESULT && t->result_id < table->results.len) {
+            const result_sig_t *rs = &table->results.items[t->result_id];
+            if (rs->ok == ok && rs->err == err) {
+                return (type_id_t)i;
+            }
+        }
+    }
+    return TYPE_NONE;
+}
+
 bool type_is_result(const type_table_t *table, type_id_t id) {
     const type_t *type = type_get(table, id);
     return type != nullptr && type->kind == TYPE_KIND_RESULT;
@@ -242,6 +261,47 @@ const result_sig_t *type_result_sig(const type_table_t *table, type_id_t id) {
         return nullptr;
     }
     return &table->results.items[type->result_id];
+}
+
+type_id_t type_task(type_table_t *table, type_id_t ok, type_id_t err) {
+    if (table == nullptr || table->arena == nullptr ||
+        ok == TYPE_NONE || type_is_sentinel(ok) ||
+        err == TYPE_NONE || type_is_sentinel(err)) {
+        return TYPE_NONE;
+    }
+    /* Ensure `result(ok, err)` is already interned for IR lowering of join/spawn wrappers. */
+    if (ok != TYPE_NEVER && err != TYPE_NEVER) {
+        if (type_result(table, ok, err) == TYPE_NONE) {
+            return TYPE_NONE;
+        }
+    }
+    for (size_t i = 0; i < table->tasks.len; i++) {
+        const task_sig_t *ts = &table->tasks.items[i];
+        if (ts->ok == ok && ts->err == err) {
+            return type_intern(table, (type_t){.kind = TYPE_KIND_TASK,
+                                               .task_id = (uint32_t)i});
+        }
+    }
+    uint32_t tid = (uint32_t)table->tasks.len;
+    task_sig_t sig = {.ok = ok, .err = err};
+    if (!array_push(table->arena, &table->tasks, sig)) {
+        return TYPE_NONE;
+    }
+    return type_intern(table, (type_t){.kind = TYPE_KIND_TASK, .task_id = tid});
+}
+
+bool type_is_task(const type_table_t *table, type_id_t id) {
+    const type_t *type = type_get(table, id);
+    return type != nullptr && type->kind == TYPE_KIND_TASK;
+}
+
+const task_sig_t *type_task_sig(const type_table_t *table, type_id_t id) {
+    const type_t *type = type_get(table, id);
+    if (type == nullptr || type->kind != TYPE_KIND_TASK ||
+        type->task_id >= table->tasks.len) {
+        return nullptr;
+    }
+    return &table->tasks.items[type->task_id];
 }
 
 type_id_t type_union(type_table_t *table, const type_id_t *variants, uint32_t nvariants) {
@@ -514,7 +574,7 @@ const char *type_name(const type_table_t *table, type_id_t id, char *buf, size_t
     static const char *const fixed[] = {
         "<error>", "<unknown>", "unit", "bool", "i8",   "i16", "i32",
         "i64",     "ui8",       "ui16", "ui32", "ui64", "f32", "f64",
-        "str",
+        "str",     "never",
     };
     static_assert(sizeof fixed / sizeof fixed[0] == TYPE_FIRST_FN,
                   "every fixed type id needs a name");
@@ -562,11 +622,22 @@ const char *type_name(const type_table_t *table, type_id_t id, char *buf, size_t
         if (rs == nullptr) {
             snprintf(buf, size, "result(?)");
         } else {
-            char ob[64];
-            char eb[64];
+            char ob[128];
+            char eb[128];
             type_name(table, rs->ok, ob, sizeof ob);
             type_name(table, rs->err, eb, sizeof eb);
             snprintf(buf, size, "result(%s, %s)", ob, eb);
+        }
+    } else if (type->kind == TYPE_KIND_TASK) {
+        const task_sig_t *ts = type_task_sig(table, id);
+        if (ts == nullptr) {
+            snprintf(buf, size, "task(?)");
+        } else {
+            char ob[128];
+            char eb[128];
+            type_name(table, ts->ok, ob, sizeof ob);
+            type_name(table, ts->err, eb, sizeof eb);
+            snprintf(buf, size, "task(%s, %s)", ob, eb);
         }
     } else if (type->kind == TYPE_KIND_UNION) {
         const union_sig_t *us = type_union_sig(table, id);

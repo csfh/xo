@@ -633,3 +633,329 @@ void smt_call(smt_frame_t *f, const ir_inst_t *in) {
         f->vals[in->result] = ret;
     }
 }
+
+/*
+ * Forgets and taints every list that task `fn` may write through its captures.
+ * Used at both spawn and join so concurrent mutations on shared lists never
+ * produce a false `ok` or spurious `FAIL` (affected obligations become `unknown`).
+ */
+static void forget_task_writes(smt_frame_t *f, const ir_fn_t *fn, const smt_sym_t *caps,
+                               uint32_t ncaps, const char *why) {
+    smt_enc_t *e = f->e;
+    const ir_module_t *mod = e->prog->mod;
+    const smt_write_array_t *writes = &e->prog->fx[fn->id].writes;
+    for (size_t k = 0; k < writes->len; k++) {
+        const smt_write_t *w = &writes->items[k];
+        uint32_t list = smt_list_index(e->prog, w->elem);
+        if (list == UINT32_MAX) {
+            continue;
+        }
+        const char *ref = nullptr;
+        if (!w->any && w->param < ncaps && w->param < fn->ncaptures) {
+            ref = caps[w->param].term;
+            type_id_t type = fn->slots.items[fn->captures[w->param]].type;
+            for (uint32_t p = 0; p < w->path_len; p++) {
+                shape_id_t sid = type_shape_id(mod->types, type);
+                if (sid == UINT32_MAX) {
+                    ref = nullptr;
+                    break;
+                }
+                ref = smt_fmt(e->arena, "(%s %s)", smt_field_name(e, sid, w->path[p]), ref);
+                type = ir_field_type(mod, sid, w->path[p]);
+            }
+        }
+        const char *sort = smt_sort(e, w->elem);
+        if (w->len) {
+            if (ref == nullptr) {
+                const char *fresh = smt_fresh(e, "heap");
+                smt_sb_printf(&e->body, "(declare-const %s (Array Int Int))\n", fresh);
+                f->st.len[list].term = fresh;
+            } else {
+                const char *n = smt_declare(e, TYPE_I64);
+                smt_assume(e, f->pc,
+                           smt_fmt(e->arena, "(and (<= 0 %s) (<= %s 4611686018427387904))",
+                                   n, n));
+                f->st.len[list].term = smt_define(
+                    e, "(Array Int Int)",
+                    smt_fmt(e->arena, "(store %s %s %s)", smt_len_term(e, &f->st, list), ref,
+                            n));
+            }
+            smt_taint(e, &f->st.len[list], ref, why);
+        }
+        const char *fresh = smt_fresh(e, "heap");
+        if (ref == nullptr) {
+            smt_sb_printf(&e->body, "(declare-const %s (Array Int (Array Int %s)))\n", fresh,
+                          sort);
+            f->st.data[list].term = fresh;
+        } else {
+            smt_sb_printf(&e->body, "(declare-const %s (Array Int %s))\n", fresh, sort);
+            f->st.data[list].term = smt_define(
+                e, smt_fmt(e->arena, "(Array Int (Array Int %s))", sort),
+                smt_fmt(e->arena, "(store %s %s %s)", smt_data_term(e, &f->st, list), ref,
+                        fresh));
+        }
+        smt_taint(e, &f->st.data[list], ref, why);
+    }
+}
+
+/*
+ * Returns true if `fn` (or any function it calls) can spawn a task that may
+ * fail, outside an inner join block that catches it. Used to prevent `smt_spawn`
+ * from falsely assuming the task body's `ok` return when the runtime runner
+ * could override it with `"task failed: <child error>"`.
+ */
+static bool fn_may_spawn_fallible_dfs(const ir_module_t *mod, uint32_t fn_id,
+                                      uint8_t *visited, uint32_t depth) {
+    if (fn_id >= mod->fns.len || visited[fn_id] || depth > 32) {
+        return false;
+    }
+    visited[fn_id] = 1;
+    const ir_fn_t *fn = &mod->fns.items[fn_id];
+    uint32_t frame_depth = 0;
+    for (size_t b = 0; b < fn->blocks.len; b++) {
+        const ir_block_t *blk = &fn->blocks.items[b];
+        for (uint32_t i = 0; i < blk->inst_count; i++) {
+            const ir_inst_t *in = &fn->insts.items[blk->first_inst + i];
+            if (in->op == IR_JOIN_FRAME_ENTER) {
+                frame_depth++;
+            } else if (in->op == IR_JOIN_FRAME_EXIT && frame_depth > 0) {
+                frame_depth--;
+            } else if (in->op == IR_SPAWN && frame_depth == 0) {
+                if (in->spawn.target < mod->fns.len &&
+                    mod->fns.items[in->spawn.target].task_err_type != TYPE_NEVER) {
+                    return true;
+                }
+            } else if (in->op == IR_CALL && frame_depth == 0) {
+                if (fn_may_spawn_fallible_dfs(mod, in->call.target, visited, depth + 1)) {
+                    return true;
+                }
+            }
+        }
+    }
+    return false;
+}
+
+static bool fn_may_spawn_fallible(arena_t *arena, const ir_module_t *mod, uint32_t fn_id) {
+    if (mod->fns.len == 0) {
+        return false;
+    }
+    uint8_t *visited = arena_alloc_zeroed(arena, mod->fns.len * sizeof *visited);
+    if (visited == nullptr) {
+        return true; /* conservative on OOM */
+    }
+    return fn_may_spawn_fallible_dfs(mod, fn_id, visited, 0);
+}
+
+void smt_spawn(smt_frame_t *f, const ir_inst_t *in) {
+    smt_enc_t *e = f->e;
+    const ir_module_t *mod = e->prog->mod;
+    const ir_fn_t *target = &mod->fns.items[in->spawn.target];
+    uint32_t ncaps = in->spawn.arg_count;
+    smt_sym_t *caps = arena_alloc_zeroed(e->arena, ((size_t)ncaps + 1) * sizeof *caps);
+    if (caps == nullptr) {
+        e->script->oom = true;
+        return;
+    }
+    for (uint32_t i = 0; i < ncaps; i++) {
+        ir_val_t v = f->fn->args.items[in->spawn.arg_start + i];
+        caps[i] = v < f->fn->nvalues && f->vals[v].term != nullptr
+                      ? f->vals[v]
+                      : (smt_sym_t){.term = "true"};
+    }
+
+    const char *handle_term = smt_fmt(e->arena, "%" PRIu32, ++e->task_ids);
+    if (in->result != IR_VAL_NONE) {
+        f->vals[in->result] = (smt_sym_t){.term = handle_term};
+    }
+
+    /*
+     * Prove the task body under its spawn-site captures and heap snapshot,
+     * without applying its heap writes deterministically back to the spawner.
+     */
+    smt_sym_t outcome = {.term = "true"};
+    bool has_outcome = false;
+    bool checking = f->mode == SMT_WALK_CHECK || f->mode == SMT_WALK_OBLIGE;
+    smt_mode_t walk_mode = checking ? SMT_WALK_OBLIGE : f->mode;
+    if (e->depth < MAX_INLINE) {
+        smt_state_t entry;
+        if (smt_state_init(e, &entry, (uint32_t)target->slots.len)) {
+            if (e->prog->nlists > 0) {
+                memcpy(entry.len, f->st.len, e->prog->nlists * sizeof *entry.len);
+                memcpy(entry.data, f->st.data, e->prog->nlists * sizeof *entry.data);
+            }
+            entry.doubt = f->st.doubt;
+            for (uint32_t i = 0; i < target->ncaptures && i < ncaps; i++) {
+                entry.slots[target->captures[i]] = caps[i];
+            }
+            size_t tasks_before = e->tasks.len;
+            smt_returned_t out;
+            if (smt_walk(e, target, walk_mode, &entry, f->pc, f->pc_doubt, &out) && out.returns) {
+                /*
+                 * If the task body spawned any unjoined fallible child task (or
+                 * called a helper that may spawn one), the runtime runner waits
+                 * for those children and replaces a successful body return with
+                 * `"task failed: ..."`. Leave the join outcome unconstrained so
+                 * `xo verify` never proves a false `ok`.
+                 */
+                bool child_can_fail = fn_may_spawn_fallible(e->arena, mod, target->id);
+                for (size_t ti = tasks_before; !child_can_fail && ti < e->tasks.len; ti++) {
+                    const smt_task_rec_t *child = &e->tasks.items[ti];
+                    if (!child->joined && child->target_id < mod->fns.len &&
+                        mod->fns.items[child->target_id].task_err_type != TYPE_NEVER) {
+                        child_can_fail = true;
+                    }
+                }
+                if (!child_can_fail) {
+                    outcome =
+                        target->return_type == TYPE_UNIT ? (smt_sym_t){.term = "true"} : out.ret;
+                    has_outcome = true;
+                }
+            }
+        }
+    }
+
+    /*
+     * Any list the task may write concurrently becomes unknown to the spawner
+     * and to any sibling task spawned before the join.
+     */
+    forget_task_writes(f, target, caps, ncaps,
+                       "depends on a list concurrently written by a task");
+
+    uint32_t frame_id = f->join_frames.len > 0
+                            ? f->join_frames.items[f->join_frames.len - 1]
+                            : UINT32_MAX;
+    smt_task_rec_t rec = {
+        .handle_term = handle_term,
+        .target_id = target->id,
+        .frame_id = frame_id,
+        .caps = caps,
+        .ncaps = ncaps,
+        .outcome = outcome,
+        .has_outcome = has_outcome,
+        .joined = false,
+    };
+    if (!array_push(e->arena, &e->tasks, rec)) {
+        e->script->oom = true;
+    }
+}
+
+void smt_join(smt_frame_t *f, const ir_inst_t *in) {
+    smt_enc_t *e = f->e;
+    const ir_module_t *mod = e->prog->mod;
+    ir_val_t hv = in->unop.operand;
+    const char *hterm = hv < f->fn->nvalues ? f->vals[hv].term : nullptr;
+
+    smt_task_rec_t *rec = nullptr;
+    if (hterm != nullptr) {
+        for (size_t i = e->tasks.len; i-- > 0;) {
+            if (strcmp(e->tasks.items[i].handle_term, hterm) == 0) {
+                rec = &e->tasks.items[i];
+                break;
+            }
+        }
+    }
+
+    if (rec != nullptr) {
+        rec->joined = true;
+        const ir_fn_t *target = &mod->fns.items[rec->target_id];
+        /* Re-forget any lists the task may have written so post-join reads stay sound. */
+        forget_task_writes(f, target, rec->caps, rec->ncaps,
+                           "depends on a list written by a joined task");
+        if (in->result != IR_VAL_NONE) {
+            if (rec->has_outcome && rec->outcome.term != nullptr) {
+                f->vals[in->result] = rec->outcome;
+            } else {
+                smt_sym_t res = unknown(e, in->type, "depends on the result of a task");
+                const char *lossy =
+                    smt_facts(e, &f->st, res.term, in->type, SMT_FACT_INVARIANTS, f->pc);
+                f->st.doubt = either(f->st.doubt, lossy);
+                f->vals[in->result] = res;
+            }
+        }
+        return;
+    }
+
+    if (in->result != IR_VAL_NONE) {
+        smt_sym_t res = unknown(e, in->type, "depends on the result of an unknown task handle");
+        const char *lossy = smt_facts(e, &f->st, res.term, in->type, SMT_FACT_INVARIANTS, f->pc);
+        f->st.doubt = either(f->st.doubt, lossy);
+        f->vals[in->result] = res;
+    }
+}
+
+void smt_join_frame_enter(smt_frame_t *f, const ir_inst_t *in) {
+    if (!array_push(f->e->arena, &f->join_frames, in->scope_id)) {
+        f->e->script->oom = true;
+    }
+}
+
+void smt_join_frame_exit(smt_frame_t *f, const ir_inst_t *in) {
+    smt_enc_t *e = f->e;
+    const ir_module_t *mod = e->prog->mod;
+    uint32_t frame_id = in->scope_id;
+    if (f->join_frames.len > 0 && f->join_frames.items[f->join_frames.len - 1] == frame_id) {
+        f->join_frames.len--;
+    }
+
+    /* Re-forget any lists written by unjoined tasks owned by this join frame. */
+    uint32_t nfallible = 0;
+    smt_task_rec_t *only_fallible = nullptr;
+    for (size_t i = 0; i < e->tasks.len; i++) {
+        smt_task_rec_t *rec = &e->tasks.items[i];
+        if (rec->frame_id != frame_id || rec->joined) {
+            continue;
+        }
+        rec->joined = true;
+        const ir_fn_t *target = &mod->fns.items[rec->target_id];
+        forget_task_writes(f, target, rec->caps, rec->ncaps,
+                           "depends on a list written by a task in this join block");
+        if (target->task_err_type != TYPE_NEVER) {
+            nfallible++;
+            only_fallible = rec;
+        }
+    }
+
+    if (in->result == IR_VAL_NONE || in->type == TYPE_UNIT) {
+        return;
+    }
+
+    smt_sym_t res = {.term = smt_declare(e, in->type),
+                     .doubt = "depends on whether a spawned task failed"};
+    const char *lossy = smt_facts(e, &f->st, res.term, in->type, SMT_FACT_INVARIANTS, f->pc);
+    f->st.doubt = either(f->st.doubt, lossy);
+
+    /*
+     * When exactly one unjoined fallible task belongs to this join block and
+     * its outcome was modeled, tie the join-frame exit result directly to it
+     * so its error postcondition (or proven success) flows past the join block.
+     */
+    const result_sig_t *rs = type_result_sig(mod->types, in->type);
+    if (nfallible == 1 && only_fallible != nullptr && only_fallible->has_outcome &&
+        only_fallible->outcome.term != nullptr && rs != nullptr) {
+        const ir_fn_t *t = &mod->fns.items[only_fallible->target_id];
+        if (t->task_err_type == rs->err) {
+            const char *res_is_err = smt_fmt(e->arena, "((_ is %s) %s)",
+                                             smt_variant_cons(e, in->type, 1), res.term);
+            const char *res_err_v = smt_fmt(e->arena, "(%s %s)",
+                                            smt_variant_field(e, in->type, 1), res.term);
+            if (t->task_ok_type == TYPE_NEVER) {
+                smt_assume(e, f->pc, res_is_err);
+                smt_assume(e, f->pc, smt_fmt(e->arena, "(= %s %s)", res_err_v,
+                                             only_fallible->outcome.term));
+                res.doubt = only_fallible->outcome.doubt;
+            } else if (type_is_result(mod->types, t->return_type)) {
+                const char *t_is_err = smt_fmt(e->arena, "((_ is %s) %s)",
+                                               smt_variant_cons(e, t->return_type, 1),
+                                               only_fallible->outcome.term);
+                const char *t_err_v = smt_fmt(e->arena, "(%s %s)",
+                                              smt_variant_field(e, t->return_type, 1),
+                                              only_fallible->outcome.term);
+                smt_assume(e, f->pc, smt_fmt(e->arena, "(= %s %s)", res_is_err, t_is_err));
+                smt_assume(e, smt_and(e, f->pc, res_is_err),
+                           smt_fmt(e->arena, "(= %s %s)", res_err_v, t_err_v));
+                res.doubt = only_fallible->outcome.doubt;
+            }
+        }
+    }
+    f->vals[in->result] = res;
+}

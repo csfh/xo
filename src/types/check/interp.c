@@ -107,6 +107,8 @@ type_id_t ck_check_interp_string(checker_t *k, node_id_t id) {
             if (t != nullptr && (t->kind == TYPE_KIND_FN || t->kind == TYPE_KIND_CLOSURE ||
                                  t->kind == TYPE_KIND_FN_PENDING)) {
                 REPORT(k, p->hole_expr, "cannot interpolate a function value");
+            } else if (t != nullptr && t->kind == TYPE_KIND_TASK) {
+                REPORT(k, p->hole_expr, "cannot interpolate a task handle");
             } else if (!ck_is_printable_type(&k->c->types, hty)) {
                 char buf[128];
                 REPORT(k, p->hole_expr, "cannot interpolate a value of type %s",

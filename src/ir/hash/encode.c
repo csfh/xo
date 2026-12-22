@@ -97,6 +97,21 @@ static void hash_type(xo_blake3_t *h, const ir_module_t *mod, type_id_t tid, uin
         }
         return;
     }
+    if (t != nullptr && t->kind == TYPE_KIND_TASK) {
+        const task_sig_t *ts = type_task_sig(mod->types, tid);
+        xo_blake3_u8(h, 'T');
+        if (ts != nullptr) {
+            hash_type(h, mod, ts->ok, depth + 1);
+            hash_type(h, mod, ts->err, depth + 1);
+        } else {
+            xo_blake3_u32(h, UINT32_MAX);
+        }
+        return;
+    }
+    if (t != nullptr && t->kind == TYPE_KIND_NEVER) {
+        xo_blake3_u8(h, 'V');
+        return;
+    }
     if (t != nullptr && t->kind == TYPE_KIND_UNION) {
         const union_sig_t *us = type_union_sig(mod->types, tid);
         xo_blake3_u8(h, 'U');
@@ -232,8 +247,9 @@ static bool build_block_order(arena_t *arena, const ir_fn_t *fn,
 
 void hash_fn_stream(arena_t *arena, xo_blake3_t *h, const ir_module_t *mod,
                            const ir_fn_t *fn, const call_enc_ctx_t *cc, bool *ok) {
-    /* Discover max scope id present in this function for remapping. */
+    /* Discover max scope id and join-frame id present in this function for remapping. */
     uint32_t max_scope = 0;
+    uint32_t max_jframe = 0;
     for (size_t s = 0; s < fn->slots.len; s++) {
         if (fn->slots.items[s].scope_id != UINT32_MAX && fn->slots.items[s].scope_id > max_scope) {
             max_scope = fn->slots.items[s].scope_id;
@@ -245,16 +261,20 @@ void hash_fn_stream(arena_t *arena, xo_blake3_t *h, const ir_module_t *mod,
              in->op == IR_REGION_ENTER || in->op == IR_REGION_EXIT) &&
             in->scope_id != UINT32_MAX && in->scope_id > max_scope) {
             max_scope = in->scope_id;
+        } else if ((in->op == IR_JOIN_FRAME_ENTER || in->op == IR_JOIN_FRAME_EXIT) &&
+                   in->scope_id != UINT32_MAX && in->scope_id > max_jframe) {
+            max_jframe = in->scope_id;
         }
     }
 
-    canon_map_t slots = {0}, vals = {0}, blocks = {0}, scopes = {0};
+    canon_map_t slots = {0}, vals = {0}, blocks = {0}, scopes = {0}, jframes = {0};
     uint32_t *block_order = nullptr;
     size_t nblocks = 0;
     if (!canon_init(arena, &slots, fn->slots.len) ||
         !canon_init(arena, &vals, fn->nvalues) ||
         !canon_init(arena, &blocks, fn->blocks.len) ||
         !canon_init(arena, &scopes, (size_t)max_scope + 1) ||
+        !canon_init(arena, &jframes, (size_t)max_jframe + 1) ||
         !build_block_order(arena, fn, &block_order, &nblocks)) {
         *ok = false;
         return;
@@ -274,6 +294,14 @@ void hash_fn_stream(arena_t *arena, xo_blake3_t *h, const ir_module_t *mod,
         hash_type(h, mod, cs < fn->slots.len ? fn->slots.items[cs].type : TYPE_NONE, 0);
     }
     hash_type(h, mod, fn->return_type, 0);
+    /* Task metadata affects runner thunk codegen and error wrapping. */
+    xo_blake3_u8(h, fn->is_task ? 1u : 0u);
+    if (fn->is_task) {
+        xo_blake3_u8(h, fn->is_task_call_wrapper ? 1u : 0u);
+        xo_blake3_u8(h, fn->has_unjoined_err_children ? 1u : 0u);
+        hash_type(h, mod, fn->task_ok_type, 0);
+        hash_type(h, mod, fn->task_err_type, 0);
+    }
 
     /* Assign canonical block ids in deterministic DFS preorder from entry block 0. */
     for (size_t bi = 0; bi < nblocks; bi++) {
@@ -339,6 +367,20 @@ void hash_fn_stream(arena_t *arena, xo_blake3_t *h, const ir_module_t *mod,
                 for (uint32_t k = 0; k < in->call_indirect.arg_count; k++) {
                     xo_blake3_u32(h, canon_id(&vals, fn->args.items[in->call_indirect.arg_start + k]));
                 }
+                break;
+            case IR_SPAWN:
+                hash_call_target(h, cc, in->spawn.target);
+                xo_blake3_u32(h, in->spawn.arg_count);
+                for (uint32_t k = 0; k < in->spawn.arg_count; k++) {
+                    xo_blake3_u32(h, canon_id(&vals, fn->args.items[in->spawn.arg_start + k]));
+                }
+                break;
+            case IR_JOIN:
+                xo_blake3_u32(h, canon_id(&vals, in->unop.operand));
+                break;
+            case IR_JOIN_FRAME_ENTER:
+            case IR_JOIN_FRAME_EXIT:
+                xo_blake3_u32(h, canon_id(&jframes, in->scope_id));
                 break;
             case IR_UNION_WRAP:
             case IR_UNION_UNWRAP:

@@ -57,17 +57,30 @@ typedef struct effect_exit_t {
 
 typedef array_t(effect_exit_t) effect_exit_array_t;
 
-/* Active `&` effect block state during statement checking. */
+/* One spawned task tracked in an active join block or function/task frame. */
+typedef struct spawned_handle_t {
+    symbol_id_t sym; /* SYMBOL_NONE for unbound spawns or transitive callee spawns */
+    type_id_t err_ty;
+    bool joined;
+} spawned_handle_t;
+
+typedef array_t(spawned_handle_t) spawned_handle_array_t;
+
+/* Active `&` effect block or `- { ... }` join block state during statement checking. */
 typedef struct effect_ctx_t {
     node_id_t node;
     bool bound;
+    bool is_join;
     effect_exit_array_t ok_exits;
     effect_exit_array_t err_exits;
+    spawned_handle_array_t spawned;
+    bool saw_spawn_unknown;
     bool saw_unknown;
     bool saw_error;
 } effect_ctx_t;
 
 typedef array_t(effect_ctx_t) effect_array_t;
+typedef array_t(symbol_id_t) symbol_id_array_t;
 
 typedef struct checker_t {
     /* The result being built. */
@@ -132,9 +145,23 @@ typedef struct checker_t {
     /* Active `% Shape` match-arm subject narrowings (innermost last). */
     narrow_array_t narrow_stack;
 
-    /* Active `&` effect blocks for the current function (`effect_base..len`). */
+    /* Active `&` effect blocks and `- { ... }` join blocks for the current function. */
     effect_array_t effects;
     size_t effect_base;
+
+    /* For task bodies: accumulated ok and err exits during check_pass(). */
+    effect_exit_array_t task_ok_exits;
+    effect_exit_array_t task_err_exits;
+
+    /* Unjoined tasks spawned in the current function outside any active join block. */
+    spawned_handle_array_t fn_spawned;
+    bool fn_spawn_unknown;
+
+    /* Handle symbols joined on the current straight-line path (for static double-join). */
+    symbol_id_array_t joined_syms;
+
+    /* True while type-checking the call expression of `+ f(...)` (callee spawns belong to the task). */
+    bool in_spawn_call;
 
     /*
      * In a `^` or `!` clause, the type of `.` there, which is the returned
@@ -244,6 +271,11 @@ type_id_t ck_literal_pending(checker_t *k, node_id_t id);
 type_id_t ck_check_assigned(checker_t *k, node_id_t value, type_id_t target);
 type_id_t ck_check_effect_rhs(checker_t *k, node_id_t expr_id, type_id_t hint);
 type_id_t ck_check_effect_assigned(checker_t *k, node_id_t value, type_id_t target);
+void ck_propagate_callee_spawns(checker_t *k, const fn_instance_t *callee);
+void ck_clear_joined_sym(checker_t *k, symbol_id_t sym);
+void ck_set_join_owned_err(checker_t *k, node_id_t node, type_id_t err_ty);
+void ck_task_add_exit(checker_t *k, node_id_t at_id, node_id_t expr_id, type_id_t ty, bool is_err);
+type_id_t ck_join_exit_types(checker_t *k, const effect_exit_array_t *list, bool *saw_pending);
 void ck_check_assign_types(checker_t *k, node_id_t at, symbol_id_t symbol, type_id_t target,
                            type_id_t value);
 void ck_check_block(checker_t *k, node_id_t id);

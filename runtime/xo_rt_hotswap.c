@@ -141,6 +141,12 @@ void xo_rt_set_stop_hook(void (*hook)(void)) {
     rt_stop_hook = hook;
 }
 
+void xo_rt_check_stop(void) {
+    if (xo_rt_stop_requested() && rt_stop_hook != nullptr) {
+        rt_stop_hook();
+    }
+}
+
 int64_t xo_now_ms(void) {
     struct timespec ts = {0};
     if (clock_gettime(CLOCK_MONOTONIC, &ts) != 0) {

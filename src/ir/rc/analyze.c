@@ -65,6 +65,15 @@ bool rc_inst_borrows_only_val(const ir_module_t *mod, const ir_fn_t *fn,
             if (fn->args.items[in->closure_new.arg_start + k] == v) return false;
         }
         return true;
+    case IR_SPAWN:
+        /* `IR_SPAWN` transfers ownership of every captured/argument value into the task env. */
+        for (uint32_t k = 0; k < in->spawn.arg_count; k++) {
+            if (fn->args.items[in->spawn.arg_start + k] == v) return false;
+        }
+        return true;
+    case IR_JOIN:
+        /* `IR_JOIN` borrows the handle without consuming it. */
+        return true;
     case IR_UNION_WRAP:
         return in->union_op.operand != v;
     case IR_UNION_TAG:
@@ -154,7 +163,8 @@ bool rc_inst_may_clobber_slot(const ir_module_t *mod, const ir_fn_t *fn,
         }
         (void)fn;
     }
-    if (in->op == IR_CALL_INDIRECT) {
+    if (in->op == IR_CALL_INDIRECT || in->op == IR_SPAWN || in->op == IR_JOIN ||
+        in->op == IR_JOIN_FRAME_EXIT) {
         return true;
     }
     return false;
@@ -179,6 +189,13 @@ bool rc_inst_uses_val(const ir_fn_t *fn, const ir_inst_t *in, ir_val_t v) {
             if (fn->args.items[in->closure_new.arg_start + k] == v) return true;
         }
         return false;
+    case IR_SPAWN:
+        for (uint32_t k = 0; k < in->spawn.arg_count; k++) {
+            if (fn->args.items[in->spawn.arg_start + k] == v) return true;
+        }
+        return false;
+    case IR_JOIN:
+        return in->unop.operand == v;
     case IR_CALL_INDIRECT:
         if (in->call_indirect.callee == v) return true;
         for (uint32_t k = 0; k < in->call_indirect.arg_count; k++) {
@@ -360,6 +377,35 @@ bool rc_compute_may_be_rc(arena_t *arena, const ir_module_t *mod,
                         }
                         break;
                     }
+                    case IR_SPAWN: {
+                        if (in->result < fn->nvalues && !vr[in->result]) {
+                            vr[in->result] = true;
+                            changed = true;
+                        }
+                        instance_id_t g = in->spawn.target;
+                        if (g < nfns) {
+                            const ir_fn_t *callee = &mod->fns.items[g];
+                            for (uint32_t k = 0; k < in->spawn.arg_count && k < callee->ncaptures; k++) {
+                                ir_val_t av = fn->args.items[in->spawn.arg_start + k];
+                                ir_slot_id_t cs = callee->captures[k];
+                                if (av < fn->nvalues && vr[av] && cs < callee->slots.len &&
+                                    ir_type_is_rc_capable(mod, callee->slots.items[cs].type) &&
+                                    !slot_rc[g][cs]) {
+                                    slot_rc[g][cs] = true;
+                                    changed = true;
+                                }
+                            }
+                        }
+                        break;
+                    }
+                    case IR_JOIN:
+                    case IR_JOIN_FRAME_EXIT:
+                        if (in->result < fn->nvalues && ir_type_is_rc_capable(mod, in->type) &&
+                            !vr[in->result]) {
+                            vr[in->result] = true;
+                            changed = true;
+                        }
+                        break;
                     case IR_CALL_INDIRECT:
                         if (in->result < fn->nvalues && ir_type_is_rc_capable(mod, in->type) &&
                             !vr[in->result]) {

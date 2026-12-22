@@ -183,6 +183,9 @@ type_id_t ck_check_method_call_at(checker_t *k, node_id_t id, const ast_node_t *
     if (id >= inst->lo && id - inst->lo < inst->count) {
         inst->targets[id - inst->lo] = callee_inst->id;
     }
+    if (!k->in_spawn_call) {
+        ck_propagate_callee_spawns(k, callee_inst);
+    }
     if (callee_inst->return_type == TYPE_UNKNOWN) {
         ck_saw_unknown(k);
     }

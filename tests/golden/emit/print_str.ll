@@ -33,8 +33,10 @@ entry:
   %slot.0 = alloca %xo.shape.0, align 8
   store %xo.shape.0 %0, ptr %slot.0, align 8
   %load = load %xo.shape.0, ptr %slot.0, align 8
+  call void @xo_print_lock()
   call void @xo.print.0(%xo.shape.0 %load)
   call void @xo_write_nl()
+  call void @xo_print_unlock()
   ret void
 }
 
@@ -55,5 +57,9 @@ entry:
 declare void @xo_write_str(ptr)
 
 declare void @xo_write_str_quoted(ptr, i64)
+
+declare void @xo_print_lock()
+
+declare void @xo_print_unlock()
 
 declare void @xo_write_nl()

@@ -42,6 +42,8 @@ void lg_emit_fn(gen_t *g, const ir_fn_t *fn) {
     g->blocks = arena_alloc_zeroed(g->arena, fn->blocks.len * sizeof *g->blocks);
     g->region_ids.len = 0;
     g->region_allocas.len = 0;
+    g->join_frame_ids.len = 0;
+    g->join_frame_allocas.len = 0;
     if ((fn->slots.len > 0 && (g->slots == nullptr || g->slot_is_ptr == nullptr)) ||
         (fn->nvalues > 0 && g->vals == nullptr) || g->blocks == nullptr) {
         g->oom = true;
@@ -136,18 +138,30 @@ void lg_emit_fn(gen_t *g, const ir_fn_t *fn) {
 
     for (size_t i = 0; i < fn->insts.len; i++) {
         const ir_inst_t *in = &fn->insts.items[i];
-        if (in->op != IR_REGION_ENTER || lg_find_region_alloca(g, in->scope_id) != nullptr) {
-            continue;
-        }
-        LLVMTypeRef reg_ty = LLVMArrayType2(LLVMInt8TypeInContext(g->ctx), XO_REGION_ABI_SIZE);
-        char rname[32];
-        snprintf(rname, sizeof rname, "region.%" PRIu32, in->scope_id);
-        LLVMValueRef ra = LLVMBuildAlloca(g->builder, reg_ty, rname);
-        LLVMSetAlignment(ra, (unsigned)alignof(max_align_t));
-        if (!array_push(g->arena, &g->region_ids, in->scope_id) ||
-            !array_push(g->arena, &g->region_allocas, ra)) {
-            g->oom = true;
-            return;
+        if (in->op == IR_REGION_ENTER && lg_find_region_alloca(g, in->scope_id) == nullptr) {
+            LLVMTypeRef reg_ty = LLVMArrayType2(LLVMInt8TypeInContext(g->ctx), XO_REGION_ABI_SIZE);
+            char rname[32];
+            snprintf(rname, sizeof rname, "region.%" PRIu32, in->scope_id);
+            LLVMValueRef ra = LLVMBuildAlloca(g->builder, reg_ty, rname);
+            LLVMSetAlignment(ra, (unsigned)alignof(max_align_t));
+            if (!array_push(g->arena, &g->region_ids, in->scope_id) ||
+                !array_push(g->arena, &g->region_allocas, ra)) {
+                g->oom = true;
+                return;
+            }
+        } else if (in->op == IR_JOIN_FRAME_ENTER &&
+                   lg_find_join_frame_alloca(g, in->scope_id) == nullptr) {
+            LLVMTypeRef jf_ty =
+                LLVMArrayType2(LLVMInt8TypeInContext(g->ctx), XO_JOIN_FRAME_ABI_SIZE);
+            char jname[32];
+            snprintf(jname, sizeof jname, "jframe.%" PRIu32, in->scope_id);
+            LLVMValueRef ja = LLVMBuildAlloca(g->builder, jf_ty, jname);
+            LLVMSetAlignment(ja, (unsigned)alignof(max_align_t));
+            if (!array_push(g->arena, &g->join_frame_ids, in->scope_id) ||
+                !array_push(g->arena, &g->join_frame_allocas, ja)) {
+                g->oom = true;
+                return;
+            }
         }
     }
 

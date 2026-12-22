@@ -65,6 +65,8 @@ typedef struct gen_t {
     LLVMBasicBlockRef *blocks;   /* one LLVM basic block per ir_block_t */
     array_t(uint32_t) region_ids;
     array_t(LLVMValueRef) region_allocas;
+    array_t(uint32_t) join_frame_ids;
+    array_t(LLVMValueRef) join_frame_allocas;
     LLVMValueRef strbuf_alloca;  /* entry-block xo_strbuf_t (when fn has IR_STR_BUILD) */
     LLVMValueRef strlen_alloca;  /* entry-block i64 out-len (when fn has IR_STR_BUILD) */
     LLVMValueRef main_result;    /* `<main>` result alloca when non-unit */
@@ -149,16 +151,26 @@ void lg_emit_print_value(arena_t *arena, LLVMContextRef ctx, LLVMModuleRef mod,
 static constexpr size_t XO_REGION_ABI_SIZE =
     ((sizeof(xo_region_t) + alignof(max_align_t) - 1) / alignof(max_align_t)) *
     alignof(max_align_t);
+static constexpr size_t XO_JOIN_FRAME_ABI_SIZE =
+    ((sizeof(xo_join_frame_t) + alignof(max_align_t) - 1) / alignof(max_align_t)) *
+    alignof(max_align_t);
 LLVMTypeRef lg_llvm_str_type(LLVMContextRef ctx);
 LLVMTypeRef lg_llvm_strbuf_type(LLVMContextRef ctx);
 LLVMTypeRef lg_llvm_closure_type(LLVMContextRef ctx);
 LLVMTypeRef lg_build_env_type(gen_t *g, const ir_fn_t *target);
 LLVMValueRef lg_get_env_drop_fn(gen_t *g, uint32_t target_id);
+LLVMValueRef lg_get_val_drop_fn(gen_t *g, type_id_t ty);
+uint64_t lg_type_hash(const gen_t *g, type_id_t tid);
+uint64_t lg_type_max_leaf_size(gen_t *g, type_id_t ty);
+LLVMValueRef lg_get_task_runner(gen_t *g, uint32_t target_id);
+LLVMValueRef lg_decode_leaf_into_type(gen_t *g, type_id_t dst_ty,
+                                      LLVMValueRef buf_ptr, LLVMValueRef hash_val);
 LLVMValueRef lg_get_closure_thunk(gen_t *g, uint32_t target_id, type_id_t closure_ty);
 LLVMValueRef lg_get_trap(gen_t *g);
 LLVMValueRef lg_get_str_const(gen_t *g, uint32_t str_id);
 LLVMValueRef lg_get_list_drop_fn(gen_t *g, type_id_t list_ty);
 LLVMValueRef lg_find_region_alloca(const gen_t *g, uint32_t scope_id);
+LLVMValueRef lg_find_join_frame_alloca(const gen_t *g, uint32_t frame_id);
 LLVMTargetDataRef lg_get_alloc_datalayout(gen_t *g);
 LLVMValueRef lg_idx_to_i64(gen_t *g, LLVMValueRef idx, type_id_t idx_ty);
 LLVMTypeRef lg_build_fn_type(gen_t *g, const ir_fn_t *fn);

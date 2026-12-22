@@ -126,8 +126,8 @@ else
     fail "watch_clean_sigterm_exit: rc=$rc err=$(cat "$tmp_err")"
 fi
 
-# Verify v11/hs/ cache entries exist and `xo cache stats` / `clear` account for them.
-hs_count=$(find "$tmp_cache" -path '*/v11/hs/*' -name '*.o' | wc -l | tr -d ' ')
+# Verify v12/hs/ cache entries exist and `xo cache stats` / `clear` account for them.
+hs_count=$(find "$tmp_cache" -path '*/v12/hs/*' -name '*.o' | wc -l | tr -d ' ')
 XO_CACHE_DIR="$tmp_cache" "$BIN" cache stats >"$tmp_out" 2>"$tmp_err"
 stats_ok=0
 if [ "$hs_count" -ge 3 ] && grep -q "entries  $hs_count" "$tmp_out"; then
@@ -311,6 +311,109 @@ if [ "$erc" -eq 0 ] && ! grep -q 'LeakSanitizer\|ERROR: AddressSanitizer' "$tmp_
     pass watch_effects_clean_sigterm_exit
 else
     fail "watch_effects_clean_sigterm_exit: rc=$erc err=$(cat "$tmp_err")"
+fi
+
+# Hot-swap a function called from a long-running spawned task under `xo run --watch`.
+# The spawned worker loops calling step(i); editing step() swaps its dispatch slot
+# so later calls from the already-running task execute the new code, and SIGTERM
+# stops both the main thread and worker cleanly without hanging or leaking.
+task_prog="$tmp_dir/task_live.xo"
+cat <<'EOF' >"$task_prog"
+/ std/io
+/ std/time
+
+$ step = (i) {
+  ^ "task-v1 i={i}"
+}
+
++ {
+  ~ i = 0
+  * {
+    io.print(step(i))
+    ~ i = i + 1
+    time.sleep_ms(25)
+  }
+}
+
+* {
+  time.sleep_ms(25)
+}
+EOF
+
+rm -f "$tmp_out" "$tmp_err"
+XO_CACHE_DIR="$tmp_cache" "$BIN" run --watch "$task_prog" >"$tmp_out" 2>"$tmp_err" &
+tpid=$!
+
+waited=0
+while [ "$waited" -lt 100 ]; do
+    if grep -q '^task-v1 i=' "$tmp_out" 2>/dev/null; then
+        break
+    fi
+    sleep 0.05
+    waited=$((waited + 1))
+done
+if grep -q '^task-v1 i=' "$tmp_out"; then
+    pass watch_task_starts_v1
+else
+    fail "watch_task_starts_v1: out=$(cat "$tmp_out") err=$(cat "$tmp_err")"
+fi
+
+cat <<'EOF' >"$tmp_dir/task_live.xo.new"
+/ std/io
+/ std/time
+
+$ step = (i) {
+  ^ "task-v2 i={i}"
+}
+
++ {
+  ~ i = 0
+  * {
+    io.print(step(i))
+    ~ i = i + 1
+    time.sleep_ms(25)
+  }
+}
+
+* {
+  time.sleep_ms(25)
+}
+EOF
+mv "$tmp_dir/task_live.xo.new" "$task_prog"
+
+waited=0
+while [ "$waited" -lt 100 ]; do
+    if grep -q '^task-v2 i=' "$tmp_out" 2>/dev/null; then
+        break
+    fi
+    sleep 0.05
+    waited=$((waited + 1))
+done
+if grep -q '^task-v2 i=' "$tmp_out" && grep -q '\[watch\] gen 1: swapped 1 (step)' "$tmp_err"; then
+    pass watch_task_swaps_step_only
+else
+    fail "watch_task_swaps_step_only: out=$(cat "$tmp_out") err=$(cat "$tmp_err")"
+fi
+
+last_tv1=$(grep '^task-v1 i=' "$tmp_out" | tail -n 1 | sed 's/^task-v1 i=//')
+first_tv2=$(grep '^task-v2 i=' "$tmp_out" | head -n 1 | sed 's/^task-v2 i=//')
+if [ -n "$last_tv1" ] && [ -n "$first_tv2" ] && [ "$first_tv2" -gt "$last_tv1" ]; then
+    pass watch_task_preserves_counter
+else
+    fail "watch_task_preserves_counter: last_tv1=${last_tv1:-none} first_tv2=${first_tv2:-none}"
+fi
+
+kill -TERM "$tpid" 2>/dev/null
+wait "$tpid"
+trc=$?
+if [ "$trc" -eq 0 ] || [ "$trc" -eq 143 ]; then
+    if ! grep -q 'LeakSanitizer\|ERROR: AddressSanitizer' "$tmp_err"; then
+        pass watch_task_clean_sigterm_exit
+    else
+        fail "watch_task_clean_sigterm_exit: sanitizer err=$(cat "$tmp_err")"
+    fi
+else
+    fail "watch_task_clean_sigterm_exit: rc=$trc err=$(cat "$tmp_err")"
 fi
 
 if [ "$failures" -ne 0 ]; then

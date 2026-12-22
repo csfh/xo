@@ -25,6 +25,8 @@
 
 static_assert(XO_REGION_ABI_SIZE >= sizeof(xo_region_t),
               "opaque LLVM region byte array must cover xo_region_t");
+static_assert(XO_JOIN_FRAME_ABI_SIZE >= sizeof(xo_join_frame_t),
+              "opaque LLVM join frame byte array must cover xo_join_frame_t");
 
 /* Per-module lowering state. */
 #include "llvmgen/internal.h"
@@ -286,9 +288,13 @@ LLVMTypeRef lg_llvm_type_of_raw(LLVMContextRef ctx, const type_table_t *types,
         return lg_llvm_str_type(ctx);
     default: {
         const type_t *t = type_get(types, id);
-        if (t != nullptr && (t->kind == TYPE_KIND_FN || t->kind == TYPE_KIND_LIST)) {
-            /* Lists and non-capturing function placeholders use opaque ptr ABI. */
+        if (t != nullptr && (t->kind == TYPE_KIND_FN || t->kind == TYPE_KIND_LIST ||
+                             t->kind == TYPE_KIND_TASK)) {
+            /* Lists, task handles, and non-capturing function placeholders use opaque ptr ABI. */
             return LLVMPointerTypeInContext(ctx, 0);
+        }
+        if (t != nullptr && t->kind == TYPE_KIND_NEVER) {
+            return LLVMVoidTypeInContext(ctx);
         }
         if (t != nullptr && t->kind == TYPE_KIND_CLOSURE) {
             /* Erased closures use `{ ptr fn_ptr, ptr env }`. */
@@ -426,6 +432,7 @@ bool lg_type_is_rc_cap_raw(const type_table_t *types, const shape_info_array_t *
         return false;
     }
     if (tid == TYPE_STR || type_is_list(types, tid) || type_is_closure(types, tid) ||
+        type_is_task(types, tid) ||
         is_capturing_fn_type_raw(types, cap_fn_nodes, n_cap_fn_nodes, tid)) {
         return true;
     }
@@ -533,6 +540,13 @@ void lg_emit_rc_op_raw(LLVMContextRef ctx, LLVMModuleRef mod, LLVMBuilderRef bui
         LLVMTypeRef fn_ty = nullptr;
         LLVMValueRef fn = lg_get_rt_helper(mod, ctx, fn_name, &ptr_ty, 1, &fn_ty);
         llvmgen_emit_rc_update(ctx, mod, builder, env, is_retain, fn, fn_ty);
+        return;
+    }
+    if (type_is_task(types, ty)) {
+        /* A task handle pointer is itself the RC payload pointer. */
+        LLVMTypeRef fn_ty = nullptr;
+        LLVMValueRef fn = lg_get_rt_helper(mod, ctx, fn_name, &ptr_ty, 1, &fn_ty);
+        llvmgen_emit_rc_update(ctx, mod, builder, val, is_retain, fn, fn_ty);
         return;
     }
     if (type_is_list(types, ty)) {
@@ -806,7 +820,8 @@ LLVMValueRef lg_get_closure_thunk(gen_t *g, uint32_t target_id, type_id_t closur
         return nullptr;
     }
     LLVMValueRef call_val = nullptr;
-    const char *cname = target->return_type == TYPE_UNIT ? "" : "tres";
+    const char *cname =
+        (target->return_type == TYPE_UNIT || target->return_type == TYPE_NEVER) ? "" : "tres";
     if (g->hotswap_mode) {
         uint32_t slot_id = g->fn_slots[target_id];
         char slot_name[32];
@@ -836,12 +851,631 @@ LLVMValueRef lg_get_closure_thunk(gen_t *g, uint32_t target_id, type_id_t closur
     return thunk;
 }
 
-/* ---- Target data layout & region helpers ---- */
+/* ---- Task helpers: type hashing, value drop fns, runners, leaf decoding ---- */
+
+static void hash_type_struct_rec(xo_blake3_t *h, const ir_module_t *mod, type_id_t tid,
+                                 uint32_t depth) {
+    if (depth > 64) {
+        xo_blake3_u8(h, 0xFE);
+        return;
+    }
+    if (type_is_list(mod->types, tid)) {
+        xo_blake3_u8(h, 'L');
+        hash_type_struct_rec(h, mod, type_list_elem(mod->types, tid), depth + 1);
+        return;
+    }
+    if (type_is_shape(mod->types, tid)) {
+        shape_id_t sid = type_shape_id(mod->types, tid);
+        xo_blake3_u8(h, 'S');
+        if (mod->shapes != nullptr && sid < mod->shapes->len) {
+            const shape_info_t *sh = &mod->shapes->items[sid];
+            xo_blake3_bytes(h, sh->name.ptr, sh->name.len);
+            xo_blake3_u32(h, sh->nfields);
+            for (uint32_t f = 0; f < sh->nfields; f++) {
+                const shape_member_t *mem = &sh->members.items[f];
+                xo_blake3_bytes(h, mem->name.ptr, mem->name.len);
+                hash_type_struct_rec(h, mod, ir_field_type(mod, sid, f), depth + 1);
+            }
+        } else {
+            xo_blake3_u32(h, sid);
+        }
+        return;
+    }
+    const type_t *t = type_get(mod->types, tid);
+    if (t != nullptr && t->kind == TYPE_KIND_RESULT) {
+        const result_sig_t *rs = type_result_sig(mod->types, tid);
+        xo_blake3_u8(h, 'R');
+        if (rs != nullptr) {
+            hash_type_struct_rec(h, mod, rs->ok, depth + 1);
+            hash_type_struct_rec(h, mod, rs->err, depth + 1);
+        }
+        return;
+    }
+    if (t != nullptr && t->kind == TYPE_KIND_UNION) {
+        const union_sig_t *us = type_union_sig(mod->types, tid);
+        xo_blake3_u8(h, 'U');
+        if (us != nullptr) {
+            xo_blake3_u32(h, us->nvariants);
+            for (uint32_t v = 0; v < us->nvariants; v++) {
+                hash_type_struct_rec(h, mod, us->variants[v], depth + 1);
+            }
+        }
+        return;
+    }
+    if (t != nullptr && t->kind == TYPE_KIND_TASK) {
+        const task_sig_t *ts = type_task_sig(mod->types, tid);
+        xo_blake3_u8(h, 'T');
+        if (ts != nullptr) {
+            hash_type_struct_rec(h, mod, ts->ok, depth + 1);
+            hash_type_struct_rec(h, mod, ts->err, depth + 1);
+        }
+        return;
+    }
+    if (t != nullptr && t->kind == TYPE_KIND_CLOSURE) {
+        const closure_sig_t *cs = type_closure_sig(mod->types, tid);
+        xo_blake3_u8(h, 'C');
+        if (cs != nullptr) {
+            xo_blake3_u32(h, cs->nparams);
+            for (uint32_t p = 0; p < cs->nparams; p++) {
+                hash_type_struct_rec(h, mod, cs->params[p], depth + 1);
+            }
+            hash_type_struct_rec(h, mod, cs->ret, depth + 1);
+        }
+        return;
+    }
+    if (t != nullptr && t->kind == TYPE_KIND_FN) {
+        xo_blake3_u8(h, 'F');
+        return;
+    }
+    if (t != nullptr && t->kind == TYPE_KIND_NEVER) {
+        xo_blake3_u8(h, 'V');
+        return;
+    }
+    xo_blake3_u8(h, 'P');
+    xo_blake3_u32(h, tid);
+}
+
+/*
+ * Computes a deterministic 64-bit structural hash of `tid` for runtime error
+ * variant matching across cached `.o` files and hot-swap generations.
+ * `TYPE_STR` always returns `XO_TYPE_HASH_STR` so synthesized
+ * `"task failed: ..."` errors from `xo_task_frame_exit_task()` match directly.
+ */
+uint64_t lg_type_hash(const gen_t *g, type_id_t tid) {
+    if (tid == TYPE_STR) {
+        return XO_TYPE_HASH_STR;
+    }
+    xo_blake3_t h;
+    xo_blake3_init(&h);
+    xo_blake3_bytes(&h, "XO_TH_V1", 8);
+    hash_type_struct_rec(&h, g->ir, tid, 0);
+    uint8_t out[XO_BLAKE3_OUT_LEN];
+    xo_blake3_final(&h, out);
+    uint64_t val = 0;
+    for (int i = 0; i < 8; i++) {
+        val |= ((uint64_t)out[i]) << (i * 8);
+    }
+    if (val == 0 || val == XO_TYPE_HASH_STR) {
+        val ^= UINT64_C(0x9e3779b97f4a7c15);
+    }
+    return val;
+}
+
+/* Computes maximum ABI byte size needed to hold a value (or leaf union variant) of `ty`. */
+uint64_t lg_type_max_leaf_size(gen_t *g, type_id_t ty) {
+    if (ty == TYPE_NONE || ty == TYPE_UNIT || ty == TYPE_NEVER || type_is_sentinel(ty)) {
+        return 0;
+    }
+    LLVMTargetDataRef dl = lg_get_alloc_datalayout(g);
+    if (dl == nullptr) {
+        return 0;
+    }
+    if (type_is_union(g->ir->types, ty)) {
+        const union_sig_t *us = type_union_sig(g->ir->types, ty);
+        uint64_t best = 0;
+        for (uint32_t v = 0; us != nullptr && v < us->nvariants; v++) {
+            type_id_t vty = us->variants[v];
+            if (vty == TYPE_UNIT || vty == TYPE_NEVER) {
+                continue;
+            }
+            LLVMTypeRef vt = lg_llvm_type_of(g, vty);
+            if (vt == nullptr) {
+                return 0;
+            }
+            uint64_t sz = LLVMABISizeOfType(dl, vt);
+            if (sz > best) {
+                best = sz;
+            }
+        }
+        return best;
+    }
+    LLVMTypeRef lt = lg_llvm_type_of(g, ty);
+    return lt != nullptr ? LLVMABISizeOfType(dl, lt) : 0;
+}
+
+/*
+ * Returns `internal void @xo.val.drop.<ty>(ptr %p)` releasing an RC-capable
+ * value stored in memory (e.g. inside `xo_task_t`), or `ptr null` for POD types.
+ */
+LLVMValueRef lg_get_val_drop_fn(gen_t *g, type_id_t ty) {
+    LLVMTypeRef ptr_ty = LLVMPointerTypeInContext(g->ctx, 0);
+    if (ty == TYPE_NONE || ty == TYPE_UNIT || ty == TYPE_NEVER ||
+        !lg_type_is_rc_cap_raw(g->ir->types, g->ir->shapes, g->ir->shape_field_types,
+                               g->ir->cap_fn_nodes, g->ir->n_cap_fn_nodes, ty, 0)) {
+        return LLVMConstNull(ptr_ty);
+    }
+    char dname[48];
+    snprintf(dname, sizeof dname, "xo.val.drop.%" PRIu32, ty);
+    LLVMValueRef existing = LLVMGetNamedFunction(g->mod, dname);
+    if (existing != nullptr) {
+        return existing;
+    }
+    LLVMTypeRef val_ty = lg_llvm_type_of(g, ty);
+    if (val_ty == nullptr) {
+        return nullptr;
+    }
+    LLVMTypeRef dfn_ty = LLVMFunctionType(LLVMVoidTypeInContext(g->ctx), &ptr_ty, 1, 0);
+    LLVMValueRef dfn = LLVMAddFunction(g->mod, dname, dfn_ty);
+    LLVMSetLinkage(dfn, LLVMInternalLinkage);
+
+    LLVMBuilderRef b = LLVMCreateBuilderInContext(g->ctx);
+    LLVMBasicBlockRef entry = LLVMAppendBasicBlockInContext(g->ctx, dfn, "entry");
+    LLVMPositionBuilderAtEnd(b, entry);
+    LLVMValueRef ptr = LLVMGetParam(dfn, 0);
+    LLVMValueRef v = LLVMBuildLoad2(b, val_ty, ptr, "dv");
+    lg_emit_rc_op_raw(g->ctx, g->mod, b, g->ir->types, g->ir->shapes, g->ir->shape_field_types,
+                      g->ir->cap_fn_nodes, g->ir->n_cap_fn_nodes, ty, v, false);
+    LLVMBuildRetVoid(b);
+    LLVMDisposeBuilder(b);
+    return dfn;
+}
+
+static bool lg_is_printable_type(const ir_module_t *mod, type_id_t ty, uint32_t depth) {
+    if (depth > 64 || ty == TYPE_UNIT || ty == TYPE_NONE || ty == TYPE_NEVER ||
+        type_is_sentinel(ty)) {
+        return false;
+    }
+    const type_t *t = type_get(mod->types, ty);
+    if (t == nullptr || t->kind == TYPE_KIND_FN || t->kind == TYPE_KIND_CLOSURE ||
+        t->kind == TYPE_KIND_FN_PENDING || t->kind == TYPE_KIND_TASK ||
+        t->kind == TYPE_KIND_NEVER) {
+        return false;
+    }
+    if (t->kind == TYPE_KIND_LIST) {
+        return lg_is_printable_type(mod, t->elem_type, depth + 1);
+    }
+    if (t->kind == TYPE_KIND_SHAPE && mod->shapes != nullptr) {
+        shape_id_t sid = t->shape_id;
+        if (sid >= mod->shapes->len) {
+            return false;
+        }
+        const shape_info_t *sh = &mod->shapes->items[sid];
+        for (uint32_t f = 0; f < sh->nfields; f++) {
+            if (!lg_is_printable_type(mod, ir_field_type(mod, sid, f), depth + 1)) {
+                return false;
+            }
+        }
+        return true;
+    }
+    if (t->kind == TYPE_KIND_RESULT) {
+        const result_sig_t *rs = type_result_sig(mod->types, ty);
+        return rs != nullptr &&
+               (rs->ok == TYPE_UNIT || lg_is_printable_type(mod, rs->ok, depth + 1)) &&
+               (rs->err == TYPE_UNIT || lg_is_printable_type(mod, rs->err, depth + 1));
+    }
+    if (t->kind == TYPE_KIND_UNION) {
+        const union_sig_t *us = type_union_sig(mod->types, ty);
+        if (us == nullptr) {
+            return false;
+        }
+        for (uint32_t v = 0; v < us->nvariants; v++) {
+            if (us->variants[v] != TYPE_UNIT &&
+                !lg_is_printable_type(mod, us->variants[v], depth + 1)) {
+                return false;
+            }
+        }
+        return true;
+    }
+    return true;
+}
+
+static void emit_runner_complete_err_leaf(gen_t *g, LLVMBuilderRef b, LLVMValueRef task_ptr,
+                                          LLVMValueRef sb_ptr, type_id_t leaf_ty,
+                                          LLVMValueRef leaf_val_ptr, LLVMValueRef leaf_val) {
+    LLVMTypeRef ptr_ty = LLVMPointerTypeInContext(g->ctx, 0);
+    LLVMTypeRef i64_ty = LLVMInt64TypeInContext(g->ctx);
+    LLVMTypeRef i8_ty = LLVMInt8TypeInContext(g->ctx);
+
+    LLVMTypeRef init_ty = nullptr;
+    LLVMValueRef init_fn = lg_get_rt_helper(g->mod, g->ctx, "xo_strbuf_init", &ptr_ty, 1, &init_ty);
+    LLVMBuildCall2(b, init_ty, init_fn, &sb_ptr, 1, "");
+
+    if (leaf_ty == TYPE_UNIT) {
+        LLVMTypeRef sp[2] = {ptr_ty, ptr_ty};
+        LLVMTypeRef sf_ty = nullptr;
+        LLVMValueRef sf = lg_get_rt_helper(g->mod, g->ctx, "xo_strbuf_str", sp, 2, &sf_ty);
+        LLVMValueRef sargs[2] = {sb_ptr, LLVMBuildGlobalStringPtr(b, "unit", "uerr")};
+        LLVMBuildCall2(b, sf_ty, sf, sargs, 2, "");
+    } else if (lg_is_printable_type(g->ir, leaf_ty, 0)) {
+        lg_emit_fmt_value(g->arena, g->ctx, g->mod, b, sb_ptr, g->ir->types, g->shape_descs,
+                          g->nshape_descs, leaf_ty, leaf_val, /*quote_str=*/false,
+                          &g->error, &g->oom);
+    } else {
+        const char *fb = type_is_task(g->ir->types, leaf_ty) ? "<task>" : "<fn>";
+        LLVMTypeRef sp[2] = {ptr_ty, ptr_ty};
+        LLVMTypeRef sf_ty = nullptr;
+        LLVMValueRef sf = lg_get_rt_helper(g->mod, g->ctx, "xo_strbuf_str", sp, 2, &sf_ty);
+        LLVMValueRef sargs[2] = {sb_ptr, LLVMBuildGlobalStringPtr(b, fb, "fberr")};
+        LLVMBuildCall2(b, sf_ty, sf, sargs, 2, "");
+    }
+
+    LLVMTargetDataRef dl = lg_get_alloc_datalayout(g);
+    uint64_t val_size = 0;
+    if (leaf_ty != TYPE_UNIT && dl != nullptr) {
+        LLVMTypeRef llt = lg_llvm_type_of(g, leaf_ty);
+        if (llt != nullptr) {
+            val_size = LLVMABISizeOfType(dl, llt);
+        }
+    }
+    LLVMValueRef drop_fn = lg_get_val_drop_fn(g, leaf_ty);
+    LLVMTypeRef cparams[7] = {ptr_ty, ptr_ty, i64_ty, i64_ty, ptr_ty, ptr_ty, i8_ty};
+    LLVMTypeRef cfn_ty = nullptr;
+    LLVMValueRef cfn = lg_get_rt_helper(g->mod, g->ctx, "xo_task_complete_err",
+                                        cparams, 7, &cfn_ty);
+    LLVMValueRef cargs[7] = {
+        task_ptr,
+        leaf_ty == TYPE_UNIT ? LLVMConstNull(ptr_ty) : leaf_val_ptr,
+        LLVMConstInt(i64_ty, val_size, 0),
+        LLVMConstInt(i64_ty, lg_type_hash(g, leaf_ty), 0),
+        drop_fn != nullptr ? drop_fn : LLVMConstNull(ptr_ty),
+        sb_ptr,
+        LLVMConstInt(i8_ty, leaf_ty == TYPE_STR ? 1 : 0, 0),
+    };
+    LLVMBuildCall2(b, cfn_ty, cfn, cargs, 7, "");
+}
+
+static void emit_runner_complete_err(gen_t *g, LLVMValueRef runner, LLVMBuilderRef b,
+                                     LLVMValueRef task_ptr, LLVMValueRef sb_ptr,
+                                     type_id_t err_ty, LLVMValueRef err_val) {
+    if (err_ty == TYPE_UNIT) {
+        emit_runner_complete_err_leaf(g, b, task_ptr, sb_ptr, TYPE_UNIT, nullptr, nullptr);
+        return;
+    }
+    LLVMTypeRef elt = lg_llvm_type_of(g, err_ty);
+    if (elt == nullptr) {
+        return;
+    }
+    LLVMBasicBlockRef entry = LLVMGetEntryBasicBlock(runner);
+    LLVMValueRef first = LLVMGetFirstInstruction(entry);
+    LLVMBuilderRef eb = LLVMCreateBuilderInContext(g->ctx);
+    if (first != nullptr) {
+        LLVMPositionBuilderBefore(eb, first);
+    } else {
+        LLVMPositionBuilderAtEnd(eb, entry);
+    }
+    LLVMValueRef eslot = LLVMBuildAlloca(eb, elt, "terr");
+    LLVMDisposeBuilder(eb);
+    LLVMBuildStore(b, err_val, eslot);
+
+    if (!type_is_union(g->ir->types, err_ty)) {
+        emit_runner_complete_err_leaf(g, b, task_ptr, sb_ptr, err_ty, eslot, err_val);
+        return;
+    }
+
+    /* Decompose union errors into their active concrete leaf variant. */
+    LLVMValueRef tag = LLVMBuildExtractValue(b, err_val, 0, "uetag");
+    LLVMValueRef pay_ptr = LLVMBuildStructGEP2(b, elt, eslot, 1, "uepayp");
+    uint32_t nv = type_sum_variant_count(g->ir->types, err_ty);
+    LLVMBasicBlockRef done_bb = LLVMAppendBasicBlockInContext(g->ctx, runner, "uerr.done");
+    LLVMValueRef sw = LLVMBuildSwitch(b, tag, done_bb, nv);
+    LLVMTypeRef i8_ty = LLVMInt8TypeInContext(g->ctx);
+    for (uint32_t v = 0; v < nv; v++) {
+        type_id_t vty = type_sum_variant_type(g->ir->types, err_ty, v);
+        LLVMBasicBlockRef vbb = LLVMAppendBasicBlockInContext(g->ctx, runner, "uerr.v");
+        LLVMAddCase(sw, LLVMConstInt(i8_ty, v, 0), vbb);
+        LLVMPositionBuilderAtEnd(b, vbb);
+        LLVMValueRef lval = nullptr;
+        if (vty != TYPE_UNIT) {
+            LLVMTypeRef vlt = lg_llvm_type_of(g, vty);
+            if (vlt != nullptr) {
+                lval = LLVMBuildLoad2(b, vlt, pay_ptr, "uelv");
+            }
+        }
+        emit_runner_complete_err_leaf(g, b, task_ptr, sb_ptr, vty, pay_ptr, lval);
+        LLVMBuildBr(b, done_bb);
+    }
+    LLVMPositionBuilderAtEnd(b, done_bb);
+}
+
+static void emit_runner_complete_ok(gen_t *g, LLVMValueRef runner, LLVMBuilderRef b,
+                                    LLVMValueRef task_ptr, type_id_t ok_ty, LLVMValueRef ok_val) {
+    LLVMTypeRef ptr_ty = LLVMPointerTypeInContext(g->ctx, 0);
+    LLVMTypeRef i64_ty = LLVMInt64TypeInContext(g->ctx);
+    LLVMTypeRef cparams[4] = {ptr_ty, ptr_ty, i64_ty, ptr_ty};
+    LLVMTypeRef cfn_ty = nullptr;
+    LLVMValueRef cfn = lg_get_rt_helper(g->mod, g->ctx, "xo_task_complete_ok",
+                                        cparams, 4, &cfn_ty);
+    if (ok_ty == TYPE_UNIT || ok_ty == TYPE_NEVER) {
+        LLVMValueRef args[4] = {task_ptr, LLVMConstNull(ptr_ty),
+                                LLVMConstInt(i64_ty, 0, 0), LLVMConstNull(ptr_ty)};
+        LLVMBuildCall2(b, cfn_ty, cfn, args, 4, "");
+        return;
+    }
+    LLVMTypeRef olt = lg_llvm_type_of(g, ok_ty);
+    LLVMTargetDataRef dl = lg_get_alloc_datalayout(g);
+    if (olt == nullptr || dl == nullptr) {
+        return;
+    }
+    LLVMBasicBlockRef entry = LLVMGetEntryBasicBlock(runner);
+    LLVMValueRef first = LLVMGetFirstInstruction(entry);
+    LLVMBuilderRef eb = LLVMCreateBuilderInContext(g->ctx);
+    if (first != nullptr) {
+        LLVMPositionBuilderBefore(eb, first);
+    } else {
+        LLVMPositionBuilderAtEnd(eb, entry);
+    }
+    LLVMValueRef oslot = LLVMBuildAlloca(eb, olt, "tok");
+    LLVMDisposeBuilder(eb);
+    LLVMBuildStore(b, ok_val, oslot);
+
+    uint64_t sz = LLVMABISizeOfType(dl, olt);
+    LLVMValueRef drop_fn = lg_get_val_drop_fn(g, ok_ty);
+    LLVMValueRef args[4] = {
+        task_ptr,
+        oslot,
+        LLVMConstInt(i64_ty, sz, 0),
+        drop_fn != nullptr ? drop_fn : LLVMConstNull(ptr_ty),
+    };
+    LLVMBuildCall2(b, cfn_ty, cfn, args, 4, "");
+}
+
+/*
+ * Emits (once) `internal void @xo.task.run.<sym>(ptr %task, ptr %env)` which:
+ *   1. enters the task's own child-ownership join frame,
+ *   2. invokes `target_id` (directly or via `@xo.slot.<id>` in hot-swap mode),
+ *   3. waits for unjoined child tasks (converting child failure into
+ *      `"task failed: ..."` when the body itself succeeded), and
+ *   4. stores the completed ok or err outcome on `%task`.
+ */
+LLVMValueRef lg_get_task_runner(gen_t *g, uint32_t target_id) {
+    const ir_fn_t *target = &g->ir->fns.items[target_id];
+    char rname[96];
+    if (g->per_fn_mode) {
+        char sym[70];
+        llvmgen_fn_symbol(g->fn_hashes[target_id], sym);
+        snprintf(rname, sizeof rname, "xo.task.run.%s", sym);
+    } else {
+        snprintf(rname, sizeof rname, "xo.task.run.%" PRIu32, target_id);
+    }
+    LLVMValueRef existing = LLVMGetNamedFunction(g->mod, rname);
+    if (existing != nullptr) {
+        return existing;
+    }
+
+    LLVMTypeRef ptr_ty = LLVMPointerTypeInContext(g->ctx, 0);
+    LLVMTypeRef i8_ty = LLVMInt8TypeInContext(g->ctx);
+    LLVMTypeRef rparams[2] = {ptr_ty, ptr_ty};
+    LLVMTypeRef runner_ty = LLVMFunctionType(LLVMVoidTypeInContext(g->ctx), rparams, 2, 0);
+    LLVMValueRef runner = LLVMAddFunction(g->mod, rname, runner_ty);
+    LLVMSetLinkage(runner, LLVMInternalLinkage);
+
+    LLVMBuilderRef b = LLVMCreateBuilderInContext(g->ctx);
+    LLVMBasicBlockRef entry = LLVMAppendBasicBlockInContext(g->ctx, runner, "entry");
+    LLVMPositionBuilderAtEnd(b, entry);
+
+    LLVMValueRef task_ptr = LLVMGetParam(runner, 0);
+    LLVMValueRef env_ptr = LLVMGetParam(runner, 1);
+
+    LLVMTypeRef frame_ty = LLVMArrayType2(i8_ty, XO_JOIN_FRAME_ABI_SIZE);
+    LLVMValueRef frame_alloca = LLVMBuildAlloca(b, frame_ty, "tframe");
+    LLVMSetAlignment(frame_alloca, (unsigned)alignof(max_align_t));
+    LLVMValueRef sb_alloca = LLVMBuildAlloca(b, lg_llvm_strbuf_type(g->ctx), "tsb");
+
+    LLVMTypeRef fenter_ty = nullptr;
+    LLVMValueRef fenter_fn = lg_get_rt_helper(g->mod, g->ctx, "xo_task_frame_enter",
+                                              &ptr_ty, 1, &fenter_ty);
+    LLVMBuildCall2(b, fenter_ty, fenter_fn, &frame_alloca, 1, "");
+
+    /* Invoke the task body (via dispatch slot in hot-swap mode, else directly). */
+    LLVMTypeRef callee_ty = lg_build_fn_type(g, target);
+    if (callee_ty == nullptr) {
+        LLVMDisposeBuilder(b);
+        return nullptr;
+    }
+    unsigned callee_nargs = target->ncaptures > 0 ? 1u : 0u;
+    LLVMValueRef cargs[1] = {env_ptr};
+    const char *cname =
+        (target->return_type == TYPE_UNIT || target->return_type == TYPE_NEVER) ? "" : "tres";
+    LLVMValueRef call_val = nullptr;
+    if (g->hotswap_mode) {
+        uint32_t slot_id = g->fn_slots[target_id];
+        char slot_name[32];
+        snprintf(slot_name, sizeof slot_name, "xo.slot.%" PRIu32, slot_id);
+        LLVMValueRef slot_gv = LLVMGetNamedGlobal(g->mod, slot_name);
+        if (slot_gv == nullptr) {
+            slot_gv = LLVMAddGlobal(g->mod, ptr_ty, slot_name);
+            LLVMSetLinkage(slot_gv, LLVMExternalLinkage);
+        }
+        LLVMValueRef fp = LLVMBuildLoad2(b, ptr_ty, slot_gv, "trslotfn");
+        LLVMSetOrdering(fp, LLVMAtomicOrderingAcquire);
+        LLVMSetAlignment(fp, (unsigned)sizeof(void *));
+        call_val = LLVMBuildCall2(b, callee_ty, fp, cargs, callee_nargs, cname);
+    } else {
+        if (!lg_declare_fn(g, target)) {
+            LLVMDisposeBuilder(b);
+            return nullptr;
+        }
+        call_val = LLVMBuildCall2(b, callee_ty, g->fn_vals[target_id], cargs, callee_nargs, cname);
+    }
+
+    type_id_t ok_ty = target->task_ok_type;
+    type_id_t err_ty = target->task_err_type;
+
+    LLVMTypeRef fdisc_ty = nullptr;
+    LLVMValueRef fdisc_fn = lg_get_rt_helper(g->mod, g->ctx, "xo_task_frame_exit_discard",
+                                             &ptr_ty, 1, &fdisc_ty);
+    LLVMTypeRef ftask_params[2] = {ptr_ty, ptr_ty};
+    LLVMTypeRef ftask_ty = nullptr;
+    LLVMValueRef ftask_fn = lg_get_rt_fn(g->mod, g->ctx, "xo_task_frame_exit_task", i8_ty,
+                                         ftask_params, 2, &ftask_ty);
+
+    if (err_ty == TYPE_NEVER) {
+        LLVMBuildCall2(b, fdisc_ty, fdisc_fn, &frame_alloca, 1, "");
+        emit_runner_complete_ok(g, runner, b, task_ptr, ok_ty, call_val);
+        LLVMBuildRetVoid(b);
+    } else if (ok_ty == TYPE_NEVER) {
+        LLVMBuildCall2(b, fdisc_ty, fdisc_fn, &frame_alloca, 1, "");
+        emit_runner_complete_err(g, runner, b, task_ptr, sb_alloca, err_ty, call_val);
+        LLVMBuildRetVoid(b);
+    } else {
+        /* Task returns `result(ok_ty, err_ty)`: tag 0 = ok, tag 1 = err. */
+        LLVMTypeRef res_ty = lg_llvm_type_of(g, target->return_type);
+        if (res_ty == nullptr) {
+            LLVMDisposeBuilder(b);
+            return nullptr;
+        }
+        LLVMBasicBlockRef eb_blk = LLVMGetEntryBasicBlock(runner);
+        LLVMValueRef first = LLVMGetFirstInstruction(eb_blk);
+        LLVMBuilderRef eb = LLVMCreateBuilderInContext(g->ctx);
+        if (first != nullptr) {
+            LLVMPositionBuilderBefore(eb, first);
+        } else {
+            LLVMPositionBuilderAtEnd(eb, eb_blk);
+        }
+        LLVMValueRef rslot = LLVMBuildAlloca(eb, res_ty, "tres.slot");
+        LLVMDisposeBuilder(eb);
+        LLVMBuildStore(b, call_val, rslot);
+
+        LLVMValueRef tag = LLVMBuildExtractValue(b, call_val, 0, "ttag");
+        LLVMValueRef is_ok = LLVMBuildICmp(b, LLVMIntEQ, tag, LLVMConstInt(i8_ty, 0, 0), "tisok");
+        LLVMBasicBlockRef ok_bb = LLVMAppendBasicBlockInContext(g->ctx, runner, "task.ok");
+        LLVMBasicBlockRef err_bb = LLVMAppendBasicBlockInContext(g->ctx, runner, "task.err");
+        LLVMBuildCondBr(b, is_ok, ok_bb, err_bb);
+
+        LLVMPositionBuilderAtEnd(b, ok_bb);
+        LLVMValueRef ok_val = nullptr;
+        if (ok_ty != TYPE_UNIT) {
+            LLVMTypeRef olt = lg_llvm_type_of(g, ok_ty);
+            LLVMValueRef payp = LLVMBuildStructGEP2(b, res_ty, rslot, 1, "tokp");
+            ok_val = LLVMBuildLoad2(b, olt, payp, "tokv");
+        }
+        LLVMValueRef ftargs[2] = {frame_alloca, task_ptr};
+        LLVMValueRef cfail = LLVMBuildCall2(b, ftask_ty, ftask_fn, ftargs, 2, "cfail");
+        LLVMValueRef any_cfail = LLVMBuildICmp(b, LLVMIntNE, cfail, LLVMConstInt(i8_ty, 0, 0),
+                                               "anycf");
+        LLVMBasicBlockRef cfail_bb = LLVMAppendBasicBlockInContext(g->ctx, runner, "task.cfail");
+        LLVMBasicBlockRef all_ok_bb = LLVMAppendBasicBlockInContext(g->ctx, runner, "task.allok");
+        LLVMBuildCondBr(b, any_cfail, cfail_bb, all_ok_bb);
+
+        LLVMPositionBuilderAtEnd(b, cfail_bb);
+        if (ok_ty != TYPE_UNIT && ok_val != nullptr &&
+            lg_type_is_rc_cap_raw(g->ir->types, g->ir->shapes, g->ir->shape_field_types,
+                                  g->ir->cap_fn_nodes, g->ir->n_cap_fn_nodes, ok_ty, 0)) {
+            lg_emit_rc_op_raw(g->ctx, g->mod, b, g->ir->types, g->ir->shapes,
+                              g->ir->shape_field_types, g->ir->cap_fn_nodes,
+                              g->ir->n_cap_fn_nodes, ok_ty, ok_val, false);
+        }
+        LLVMBuildRetVoid(b);
+
+        LLVMPositionBuilderAtEnd(b, all_ok_bb);
+        emit_runner_complete_ok(g, runner, b, task_ptr, ok_ty, ok_val);
+        LLVMBuildRetVoid(b);
+
+        LLVMPositionBuilderAtEnd(b, err_bb);
+        LLVMBuildCall2(b, fdisc_ty, fdisc_fn, &frame_alloca, 1, "");
+        LLVMValueRef err_val = nullptr;
+        if (err_ty != TYPE_UNIT) {
+            LLVMTypeRef elt = lg_llvm_type_of(g, err_ty);
+            LLVMValueRef payp = LLVMBuildStructGEP2(b, res_ty, rslot, 1, "terrp");
+            err_val = LLVMBuildLoad2(b, elt, payp, "terrv");
+        }
+        emit_runner_complete_err(g, runner, b, task_ptr, sb_alloca, err_ty, err_val);
+        LLVMBuildRetVoid(b);
+    }
+
+    LLVMDisposeBuilder(b);
+    return runner;
+}
+
+/*
+ * Decodes a concrete leaf value stored in `buf_ptr` (tagged by `hash_val`) into
+ * `dst_ty` (either directly for a single type, or wrapped into `dst_ty` when
+ * `dst_ty` is a `TYPE_KIND_UNION`).
+ */
+LLVMValueRef lg_decode_leaf_into_type(gen_t *g, type_id_t dst_ty,
+                                      LLVMValueRef buf_ptr, LLVMValueRef hash_val) {
+    if (dst_ty == TYPE_UNIT) {
+        return LLVMGetUndef(LLVMInt1TypeInContext(g->ctx));
+    }
+    LLVMTypeRef dlt = lg_llvm_type_of(g, dst_ty);
+    if (dlt == nullptr) {
+        return nullptr;
+    }
+    if (!type_is_union(g->ir->types, dst_ty)) {
+        return LLVMBuildLoad2(g->builder, dlt, buf_ptr, "jleaf");
+    }
+
+    LLVMBasicBlockRef entry = LLVMGetEntryBasicBlock(g->cur_fn);
+    LLVMValueRef first = LLVMGetFirstInstruction(entry);
+    LLVMBuilderRef eb = LLVMCreateBuilderInContext(g->ctx);
+    if (first != nullptr) {
+        LLVMPositionBuilderBefore(eb, first);
+    } else {
+        LLVMPositionBuilderAtEnd(eb, entry);
+    }
+    LLVMValueRef sum_slot = LLVMBuildAlloca(eb, dlt, "jdec");
+    LLVMDisposeBuilder(eb);
+    LLVMBuildStore(g->builder, LLVMConstNull(dlt), sum_slot);
+
+    LLVMTypeRef i8_ty = LLVMInt8TypeInContext(g->ctx);
+    LLVMTypeRef i64_ty = LLVMInt64TypeInContext(g->ctx);
+    uint32_t nv = type_sum_variant_count(g->ir->types, dst_ty);
+    LLVMBasicBlockRef trap_bb = LLVMAppendBasicBlockInContext(g->ctx, g->cur_fn, "jdec.trap");
+    LLVMBasicBlockRef done_bb = LLVMAppendBasicBlockInContext(g->ctx, g->cur_fn, "jdec.done");
+    LLVMValueRef sw = LLVMBuildSwitch(g->builder, hash_val, trap_bb, nv);
+
+    for (uint32_t v = 0; v < nv; v++) {
+        type_id_t vty = type_sum_variant_type(g->ir->types, dst_ty, v);
+        LLVMBasicBlockRef vbb = LLVMAppendBasicBlockInContext(g->ctx, g->cur_fn, "jdec.v");
+        LLVMAddCase(sw, LLVMConstInt(i64_ty, lg_type_hash(g, vty), 0), vbb);
+        LLVMPositionBuilderAtEnd(g->builder, vbb);
+        LLVMValueRef tagp = LLVMBuildStructGEP2(g->builder, dlt, sum_slot, 0, "jdtp");
+        LLVMBuildStore(g->builder, LLVMConstInt(i8_ty, v, 0), tagp);
+        if (vty != TYPE_UNIT) {
+            LLVMTypeRef vlt = lg_llvm_type_of(g, vty);
+            if (vlt != nullptr) {
+                LLVMValueRef vv = LLVMBuildLoad2(g->builder, vlt, buf_ptr, "jdv");
+                LLVMValueRef payp = LLVMBuildStructGEP2(g->builder, dlt, sum_slot, 1, "jdpp");
+                LLVMBuildStore(g->builder, vv, payp);
+            }
+        }
+        LLVMBuildBr(g->builder, done_bb);
+    }
+
+    LLVMPositionBuilderAtEnd(g->builder, trap_bb);
+    LLVMValueRef trap = lg_get_trap(g);
+    LLVMBuildCall2(g->builder, g->trap_ty, trap, nullptr, 0, "");
+    LLVMBuildUnreachable(g->builder);
+
+    LLVMPositionBuilderAtEnd(g->builder, done_bb);
+    return LLVMBuildLoad2(g->builder, dlt, sum_slot, "jdecv");
+}
+
+/* ---- Target data layout & region / join-frame helpers ---- */
 
 LLVMValueRef lg_find_region_alloca(const gen_t *g, uint32_t scope_id) {
     for (size_t i = 0; i < g->region_ids.len; i++) {
         if (g->region_ids.items[i] == scope_id) {
             return g->region_allocas.items[i];
+        }
+    }
+    return nullptr;
+}
+
+LLVMValueRef lg_find_join_frame_alloca(const gen_t *g, uint32_t frame_id) {
+    for (size_t i = 0; i < g->join_frame_ids.len; i++) {
+        if (g->join_frame_ids.items[i] == frame_id) {
+            return g->join_frame_allocas.items[i];
         }
     }
     return nullptr;

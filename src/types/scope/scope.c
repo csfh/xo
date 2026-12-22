@@ -30,7 +30,7 @@ void sc_predeclare_functions(resolver_t *r, node_id_t block) {
         if (stmt == nullptr) {
             continue;
         }
-        if (stmt->kind == AST_EFFECT) {
+        if (stmt->kind == AST_EFFECT || stmt->kind == AST_SPAWN || stmt->kind == AST_JOIN) {
             str_t name = stmt->a != NODE_NONE ? sc_ident_name(r->ast, stmt->a) : (str_t){0};
             if (name.ptr != nullptr && !map_put(&earlier, name, nullptr)) {
                 sc_set_oom(r);

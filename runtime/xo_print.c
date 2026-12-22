@@ -6,7 +6,19 @@
 
 #include <float.h>
 #include <inttypes.h>
+#include <pthread.h>
 #include <string.h>
+
+/* Serializes concurrent `print` lines across tasks so output lines never interleave. */
+static pthread_mutex_t xo_print_mu = PTHREAD_MUTEX_INITIALIZER;
+
+void xo_print_lock(void) {
+    pthread_mutex_lock(&xo_print_mu);
+}
+
+void xo_print_unlock(void) {
+    pthread_mutex_unlock(&xo_print_mu);
+}
 
 void xo_fprint_i64(FILE *out, int64_t val) {
     fprintf(out, "%" PRId64 "\n", val);
@@ -79,28 +91,40 @@ void xo_write_nl(void) {
 }
 
 void xo_print_i64(int64_t val) {
+    xo_print_lock();
     xo_fprint_i64(stdout, val);
+    xo_print_unlock();
 }
 
 void xo_print_ui64(uint64_t val) {
+    xo_print_lock();
     xo_fprint_ui64(stdout, val);
+    xo_print_unlock();
 }
 
 void xo_print_f32(float val) {
+    xo_print_lock();
     xo_fprint_f32(stdout, val);
+    xo_print_unlock();
 }
 
 void xo_print_f64(double val) {
+    xo_print_lock();
     xo_fprint_f64(stdout, val);
+    xo_print_unlock();
 }
 
 void xo_print_bool(uint8_t val) {
+    xo_print_lock();
     xo_fprint_bool(stdout, val);
+    xo_print_unlock();
 }
 
 void xo_print_bytes(const char *ptr, int64_t len) {
+    xo_print_lock();
     xo_write_bytes(ptr, len);
     xo_write_nl();
+    xo_print_unlock();
 }
 
 bool xo_str_eq(const char *a, int64_t alen, const char *b, int64_t blen) {

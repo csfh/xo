@@ -20,6 +20,29 @@ static LLVMValueRef get_stats_flag(LLVMModuleRef mod, LLVMContextRef ctx) {
     return g;
 }
 
+static LLVMValueRef get_rt_noreturn(LLVMModuleRef mod, LLVMContextRef ctx, const char *name,
+                                    LLVMTypeRef *fn_ty_out) {
+    LLVMValueRef fn = LLVMGetNamedFunction(mod, name);
+    LLVMTypeRef ty = LLVMFunctionType(LLVMVoidTypeInContext(ctx), nullptr, 0, 0);
+    if (fn == nullptr) {
+        fn = LLVMAddFunction(mod, name, ty);
+    }
+    *fn_ty_out = ty;
+    return fn;
+}
+
+static LLVMValueRef get_rt_ptr_void(LLVMModuleRef mod, LLVMContextRef ctx, const char *name,
+                                    LLVMTypeRef *fn_ty_out) {
+    LLVMTypeRef ptr_ty = LLVMPointerTypeInContext(ctx, 0);
+    LLVMValueRef fn = LLVMGetNamedFunction(mod, name);
+    LLVMTypeRef ty = LLVMFunctionType(LLVMVoidTypeInContext(ctx), &ptr_ty, 1, 0);
+    if (fn == nullptr) {
+        fn = LLVMAddFunction(mod, name, ty);
+    }
+    *fn_ty_out = ty;
+    return fn;
+}
+
 void llvmgen_emit_rc_update(LLVMContextRef ctx, LLVMModuleRef mod, LLVMBuilderRef builder,
                             LLVMValueRef owner, bool is_retain, LLVMValueRef slow_fn,
                             LLVMTypeRef slow_ty) {
@@ -48,32 +71,73 @@ void llvmgen_emit_rc_update(LLVMContextRef ctx, LLVMModuleRef mod, LLVMBuilderRe
                                           "rcstaton");
     LLVMBuildCondBr(builder, stats_on, slow_bb, fast_bb);
 
-    /* Fast path: inline xo_rc_header_t.count update immediately before payload. */
+    /*
+     * Atomic fast path on `xo_rc_header_t.count` immediately before `owner`:
+     *   - retain:  atomicrmw add 1 monotonic (relaxed)
+     *   - release: atomicrmw sub 1 acq_rel; free via `xo_rc_release_zero` when prev == 1.
+     */
     LLVMPositionBuilderAtEnd(builder, fast_bb);
     LLVMValueRef neg_hdr = LLVMConstInt(i64_ty, (uint64_t)(-(int64_t)sizeof(xo_rc_header_t)), 1);
     LLVMValueRef cnt_ptr = LLVMBuildGEP2(builder, i8_ty, owner, &neg_hdr, 1, "rchdr");
-    LLVMValueRef cnt = LLVMBuildLoad2(builder, cnt_ty, cnt_ptr, "rccnt");
+    LLVMValueRef one = LLVMConstInt(cnt_ty, 1, 0);
+    LLVMValueRef zero = LLVMConstInt(cnt_ty, 0, 0);
 
-    LLVMBasicBlockRef store_bb = LLVMAppendBasicBlockInContext(ctx, cur_fn, "rc.store");
-    LLVMValueRef need_slow = nullptr;
-    LLVMValueRef next_cnt = nullptr;
     if (is_retain) {
-        LLVMValueRef is_zero = LLVMBuildICmp(builder, LLVMIntEQ, cnt, LLVMConstInt(cnt_ty, 0, 0),
-                                             "rcz");
-        LLVMValueRef is_max = LLVMBuildICmp(builder, LLVMIntEQ, cnt,
-                                            LLVMConstInt(cnt_ty, SIZE_MAX, 0), "rcmax");
-        need_slow = LLVMBuildOr(builder, is_zero, is_max, "rcbad");
-        next_cnt = LLVMBuildAdd(builder, cnt, LLVMConstInt(cnt_ty, 1, 0), "rcinc");
-    } else {
-        /* Count <= 1 goes through slow path (drop+free on 1, fatal on 0). */
-        need_slow = LLVMBuildICmp(builder, LLVMIntULE, cnt, LLVMConstInt(cnt_ty, 1, 0), "rclow");
-        next_cnt = LLVMBuildSub(builder, cnt, LLVMConstInt(cnt_ty, 1, 0), "rcdec");
-    }
-    LLVMBuildCondBr(builder, need_slow, slow_bb, store_bb);
+        LLVMValueRef prev = LLVMBuildAtomicRMW(builder, LLVMAtomicRMWBinOpAdd, cnt_ptr, one,
+                                               LLVMAtomicOrderingMonotonic, /*SingleThread=*/0);
+        LLVMSetAlignment(prev, (unsigned)sizeof(size_t));
 
-    LLVMPositionBuilderAtEnd(builder, store_bb);
-    LLVMBuildStore(builder, next_cnt, cnt_ptr);
-    LLVMBuildBr(builder, done_bb);
+        LLVMBasicBlockRef bad_zero_bb = LLVMAppendBasicBlockInContext(ctx, cur_fn, "rc.badz");
+        LLVMBasicBlockRef chk_max_bb = LLVMAppendBasicBlockInContext(ctx, cur_fn, "rc.chkmax");
+        LLVMBasicBlockRef bad_max_bb = LLVMAppendBasicBlockInContext(ctx, cur_fn, "rc.badmax");
+
+        LLVMValueRef is_zero = LLVMBuildICmp(builder, LLVMIntEQ, prev, zero, "rcz");
+        LLVMBuildCondBr(builder, is_zero, bad_zero_bb, chk_max_bb);
+
+        LLVMPositionBuilderAtEnd(builder, bad_zero_bb);
+        LLVMTypeRef bz_ty = nullptr;
+        LLVMValueRef bz_fn = get_rt_noreturn(mod, ctx, "xo_rc_bad_retain", &bz_ty);
+        LLVMBuildCall2(builder, bz_ty, bz_fn, nullptr, 0, "");
+        LLVMBuildUnreachable(builder);
+
+        LLVMPositionBuilderAtEnd(builder, chk_max_bb);
+        LLVMValueRef is_max = LLVMBuildICmp(builder, LLVMIntEQ, prev,
+                                            LLVMConstInt(cnt_ty, SIZE_MAX, 0), "rcmax");
+        LLVMBuildCondBr(builder, is_max, bad_max_bb, done_bb);
+
+        LLVMPositionBuilderAtEnd(builder, bad_max_bb);
+        LLVMTypeRef bm_ty = nullptr;
+        LLVMValueRef bm_fn = get_rt_noreturn(mod, ctx, "xo_rc_bad_overflow", &bm_ty);
+        LLVMBuildCall2(builder, bm_ty, bm_fn, nullptr, 0, "");
+        LLVMBuildUnreachable(builder);
+    } else {
+        LLVMValueRef prev = LLVMBuildAtomicRMW(builder, LLVMAtomicRMWBinOpSub, cnt_ptr, one,
+                                               LLVMAtomicOrderingAcquireRelease, /*SingleThread=*/0);
+        LLVMSetAlignment(prev, (unsigned)sizeof(size_t));
+
+        LLVMBasicBlockRef free_bb = LLVMAppendBasicBlockInContext(ctx, cur_fn, "rc.free");
+        LLVMBasicBlockRef chk_zero_bb = LLVMAppendBasicBlockInContext(ctx, cur_fn, "rc.chkz");
+        LLVMBasicBlockRef bad_rel_bb = LLVMAppendBasicBlockInContext(ctx, cur_fn, "rc.badr");
+
+        LLVMValueRef was_one = LLVMBuildICmp(builder, LLVMIntEQ, prev, one, "rc1");
+        LLVMBuildCondBr(builder, was_one, free_bb, chk_zero_bb);
+
+        LLVMPositionBuilderAtEnd(builder, free_bb);
+        LLVMTypeRef rz_ty = nullptr;
+        LLVMValueRef rz_fn = get_rt_ptr_void(mod, ctx, "xo_rc_release_zero", &rz_ty);
+        LLVMBuildCall2(builder, rz_ty, rz_fn, &owner, 1, "");
+        LLVMBuildBr(builder, done_bb);
+
+        LLVMPositionBuilderAtEnd(builder, chk_zero_bb);
+        LLVMValueRef was_zero = LLVMBuildICmp(builder, LLVMIntEQ, prev, zero, "rc0");
+        LLVMBuildCondBr(builder, was_zero, bad_rel_bb, done_bb);
+
+        LLVMPositionBuilderAtEnd(builder, bad_rel_bb);
+        LLVMTypeRef br_ty = nullptr;
+        LLVMValueRef br_fn = get_rt_noreturn(mod, ctx, "xo_rc_bad_release", &br_ty);
+        LLVMBuildCall2(builder, br_ty, br_fn, nullptr, 0, "");
+        LLVMBuildUnreachable(builder);
+    }
 
     LLVMPositionBuilderAtEnd(builder, slow_bb);
     LLVMValueRef args[1] = {owner};

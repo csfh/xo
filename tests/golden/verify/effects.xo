@@ -30,7 +30,14 @@ $ double_pos = (n) [
     $ v = require_pos(n)
     ^ v * 2
   }
-  ^ out
+  | out {
+    $ v {
+      ^ v
+    }
+    ! e {
+      ^ e
+    }
+  }
 }
 
 ; Unbound effect block propagates error; both `^` and `!` postconditions proven.
@@ -94,7 +101,14 @@ $ unknown_eff = () [
     }
     ^ t
   }
-  ^ out
+  | out {
+    $ v {
+      ^ v
+    }
+    ! e {
+      ^ e
+    }
+  }
 }
 
 io.print(double_pos(5))

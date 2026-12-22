@@ -1,0 +1,22 @@
+tests/golden/check/tasks_errors.xo:8:15: error: spawn expects a block or a call
+tests/golden/check/tasks_errors.xo:11:3: error: join expects a task handle, found i64
+tests/golden/check/tasks_errors.xo:12:14: error: join expects a task handle, found i64
+tests/golden/check/tasks_errors.xo:15:17: error: unknown capture 'no_such' in spawn
+tests/golden/check/tasks_errors.xo:22:5: error: cannot assign to 'cap_mut' here: it is captured by value from an enclosing function
+tests/golden/check/tasks_errors.xo:30:1: error: task 'h_dup' is joined more than once
+tests/golden/check/tasks_errors.xo:49:16: error: cannot interpolate a task handle
+tests/golden/check/tasks_errors.xo:50:10: error: cannot compare task handles
+tests/golden/check/tasks_errors.xo:51:10: error: cannot compare task handles
+tests/golden/check/tasks_errors.xo:74:5: error: a contract cannot call 'spawner', which spawns or joins a task (contracts must be pure)
+tests/golden/check/tasks_errors.xo:98:8: note: in bad_c_call_spawn(i64), called here
+tests/golden/check/tasks_errors.xo:80:5: error: a contract cannot call 'joiner', which spawns or joins a task (contracts must be pure)
+tests/golden/check/tasks_errors.xo:99:8: note: in bad_c_call_join(i64), called here
+tests/golden/check/tasks_errors.xo:86:5: error: a contract cannot call 'indirect_spawner', which spawns or joins a task (contracts must be pure)
+tests/golden/check/tasks_errors.xo:100:8: note: in bad_c_call_indirect(i64), called here
+tests/golden/check/tasks_errors.xo:92:5: error: cannot use a task handle in a contract
+tests/golden/check/tasks_errors.xo:104:8: note: in bad_c_handle(task(i64, never)), called here
+tests/golden/check/tasks_errors.xo:114:5: error: incompatible function arities: 1 and 2
+tests/golden/check/tasks_errors.xo:108:3: note: in <fn#211>(), called here
+tests/golden/check/tasks_errors.xo:120:16: note: in make_bad_clos(bool), called here
+std/io.xo:5:23: error: cannot print a task handle
+tests/golden/check/tasks_errors.xo:48:1: note: in print(task(i64, never)), called here

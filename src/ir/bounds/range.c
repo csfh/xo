@@ -207,7 +207,8 @@ bool bounds_version_range_loops(arena_t *arena, const ir_module_t *mod, ir_fn_t 
                 break;
             }
             if (in->op == IR_LIST_GET || in->op == IR_LIST_SET || in->op == IR_CALL ||
-                in->op == IR_CALL_INDIRECT) {
+                in->op == IR_CALL_INDIRECT || in->op == IR_SPAWN || in->op == IR_JOIN ||
+                in->op == IR_JOIN_FRAME_ENTER || in->op == IR_JOIN_FRAME_EXIT) {
                 break;
             }
         }

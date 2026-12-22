@@ -1,0 +1,6 @@
+; Top-level join of a failing task prints unhandled error and exits 1.
+
++ h = {
+  ! 'task top boom'
+}
+- h

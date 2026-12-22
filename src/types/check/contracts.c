@@ -36,9 +36,12 @@ static void check_clause(checker_t *k, node_id_t id, const char *what) {
     type_id_t type = ck_check_expr(k, node->a);
     if (type == TYPE_UNKNOWN) {
         ck_saw_unknown(k);
+    } else if (type_is_task(&k->c->types, type)) {
+        REPORT(k, node->a, "cannot use a task handle in a contract");
     } else if (!type_is_sentinel(type) && type != TYPE_BOOL) {
-        char a[32];
-        REPORT(k, node->a, "%s must be bool, found %s", what, ck_tname(k, type, a));
+        char a[64];
+        REPORT(k, node->a, "%s must be bool, found %s", what,
+               type_name(&k->c->types, type, a, sizeof a));
     }
 }
 
@@ -140,6 +143,7 @@ typedef enum : uint8_t {
     CHANGES_LIST,
     CALLS_VALUE,
     USES_EFFECT,
+    USES_TASK,
 } impurity_t;
 
 static const char *const impurity_reason[] = {
@@ -150,6 +154,7 @@ static const char *const impurity_reason[] = {
     [CHANGES_LIST] = "changes a list",
     [CALLS_VALUE] = "calls a function value",
     [USES_EFFECT] = "uses an effect block",
+    [USES_TASK] = "spawns or joins a task",
 };
 
 typedef struct call_edge_t {
@@ -290,6 +295,14 @@ static void walk(purity_t *p, const tree_t *tree, node_id_t id, bool in_clause) 
     }
     p->depth++;
     in_clause = in_clause || node->kind == AST_CONTRACT;
+    if (p->report && in_clause && id >= tree->lo && id - tree->lo < tree->count &&
+        type_is_task(&p->k->c->types, tree->types[id - tree->lo]) &&
+        node->kind != AST_CONTRACT) {
+        node_id_t at = tree->at != NODE_NONE ? tree->at : id;
+        REPORT_PERSIST(p->k, p->inst, at, "cannot use a task handle in a contract");
+        p->depth--;
+        return;
+    }
     switch (node->kind) {
     case AST_CALL:
         visit_call(p, tree, id, in_clause);
@@ -309,6 +322,32 @@ static void walk(purity_t *p, const tree_t *tree, node_id_t id, bool in_clause) 
             mark(p, USES_EFFECT);
         }
         break;
+    case AST_SPAWN: {
+        node_id_t at = tree->at != NODE_NONE ? tree->at : id;
+        if (p->report && in_clause) {
+            REPORT_PERSIST(p->k, p->inst, at,
+                           "a contract cannot spawn a task (contracts must be pure)");
+        } else if (!p->report && !in_clause) {
+            mark(p, USES_TASK);
+        }
+        /* Do not walk into a block/closure task body (it is its own instance). */
+        const ast_node_t *sbody = ast_get(tree->ast, node->b);
+        if (sbody != nullptr && sbody->kind == AST_CALL) {
+            walk(p, tree, node->b, in_clause);
+        }
+        p->depth--;
+        return;
+    }
+    case AST_JOIN: {
+        node_id_t at = tree->at != NODE_NONE ? tree->at : id;
+        if (p->report && in_clause) {
+            REPORT_PERSIST(p->k, p->inst, at,
+                           "a contract cannot join a task (contracts must be pure)");
+        } else if (!p->report && !in_clause) {
+            mark(p, USES_TASK);
+        }
+        break;
+    }
     default:
         break;
     }

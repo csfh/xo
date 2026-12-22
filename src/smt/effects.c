@@ -139,6 +139,31 @@ bool smt_inst_writes(smt_program_t *prog, const ir_fn_t *fn, const uint32_t *def
         }
         return true;
     }
+    case IR_SPAWN: {
+        if (in->spawn.target >= prog->mod->fns.len) {
+            return true;
+        }
+        const smt_write_array_t *writes = &prog->fx[in->spawn.target].writes;
+        size_t n = writes->len;
+        for (size_t i = 0; i < n; i++) {
+            smt_write_t w = writes->items[i];
+            smt_origin_t o = {.kind = SMT_ORG_ANY};
+            if (!w.any && w.param < in->spawn.arg_count) {
+                o = smt_origin(fn, defs, slots, fn->args.items[in->spawn.arg_start + w.param]);
+                for (uint32_t p = 0; p < w.path_len && o.kind == SMT_ORG_ROOT; p++) {
+                    if (o.path_len >= SMT_MAX_PATH) {
+                        o.kind = SMT_ORG_ANY;
+                    } else {
+                        o.path[o.path_len++] = w.path[p];
+                    }
+                }
+            }
+            if (!add_at(arena, out, o, w.elem, w.len)) {
+                return false;
+            }
+        }
+        return true;
+    }
     case IR_CALL_INDIRECT:
         for (uint32_t i = 0; i < prog->nlists; i++) {
             smt_write_t w = {.elem = prog->lists[i], .len = true, .any = true};
@@ -306,7 +331,11 @@ static smt_origin_t *summary_slots(smt_program_t *prog, const ir_fn_t *fn,
         slots[fn->params[i]] = (smt_origin_t){.kind = SMT_ORG_ROOT, .root = i};
     }
     for (uint32_t i = 0; i < fn->ncaptures; i++) {
-        slots[fn->captures[i]] = (smt_origin_t){.kind = SMT_ORG_ANY};
+        /* For tasks (`nparams == 0`), track each capture as a root so spawners
+         * know precisely which captured lists the task may mutate concurrently. */
+        slots[fn->captures[i]] = fn->is_task
+                                     ? (smt_origin_t){.kind = SMT_ORG_ROOT, .root = i}
+                                     : (smt_origin_t){.kind = SMT_ORG_ANY};
     }
     for (bool changed = true; changed;) {
         changed = false;
@@ -351,6 +380,10 @@ static void reach(const ir_module_t *mod, uint32_t id, bool *seen) {
         if (in->op == IR_CALL && in->call.target < mod->fns.len && !seen[in->call.target]) {
             seen[in->call.target] = true;
             reach(mod, in->call.target, seen);
+        } else if (in->op == IR_SPAWN && in->spawn.target < mod->fns.len &&
+                   !seen[in->spawn.target]) {
+            seen[in->spawn.target] = true;
+            reach(mod, in->spawn.target, seen);
         }
     }
 }
@@ -388,12 +421,19 @@ bool smt_analyze_effects(smt_program_t *prog) {
                     return false;
                 }
                 fx->reads_heap = fx->reads_heap || reads_list(mod, in);
-                fx->nondet = fx->nondet || in->op == IR_NOW_MS || in->op == IR_CALL_INDIRECT;
+                fx->nondet = fx->nondet || in->op == IR_NOW_MS || in->op == IR_CALL_INDIRECT ||
+                             in->op == IR_SPAWN || in->op == IR_JOIN ||
+                             in->op == IR_JOIN_FRAME_EXIT;
                 fx->indirect = fx->indirect || in->op == IR_CALL_INDIRECT;
                 if (in->op == IR_CALL && in->call.target < nfns) {
                     const smt_fx_t *callee = &prog->fx[in->call.target];
                     fx->reads_heap = fx->reads_heap || callee->reads_heap;
                     fx->nondet = fx->nondet || callee->nondet;
+                    fx->indirect = fx->indirect || callee->indirect;
+                } else if (in->op == IR_SPAWN && in->spawn.target < nfns) {
+                    const smt_fx_t *callee = &prog->fx[in->spawn.target];
+                    fx->reads_heap = fx->reads_heap || callee->reads_heap;
+                    fx->nondet = true;
                     fx->indirect = fx->indirect || callee->indirect;
                 }
             }
@@ -441,6 +481,9 @@ static bool shares(const ir_fn_t *fn, const bool *held, const ir_inst_t *in) {
     case IR_NOW_MS:
     case IR_SCOPE_ENTER:
     case IR_SCOPE_EXIT:
+    case IR_JOIN:
+    case IR_JOIN_FRAME_ENTER:
+    case IR_JOIN_FRAME_EXIT:
     case IR_CHECK:
     /* These move or project it between variables, which is followed. */
     case IR_LOAD_SLOT:
@@ -465,6 +508,8 @@ static bool shares(const ir_fn_t *fn, const bool *held, const ir_inst_t *in) {
                any_held(fn, held, in->call.arg_start, in->call.arg_count);
     case IR_CLOSURE_NEW:
         return any_held(fn, held, in->closure_new.arg_start, in->closure_new.arg_count);
+    case IR_SPAWN:
+        return any_held(fn, held, in->spawn.arg_start, in->spawn.arg_count);
     case IR_CALL_INDIRECT:
         return HELD(in->call_indirect.callee) ||
                any_held(fn, held, in->call_indirect.arg_start, in->call_indirect.arg_count);

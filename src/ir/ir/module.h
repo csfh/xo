@@ -103,6 +103,19 @@ typedef struct ir_fn_t {
     /* True for methods declared inside `%` / `@` shape blocks. */
     bool is_method;
 
+    /* True for spawned task body functions (block/closure or synthetic call wrapper). */
+    bool is_task;
+
+    /* True for synthetic task wrapper functions generated for `+ f(args)` / `+ obj.m(args)`. */
+    bool is_task_call_wrapper;
+
+    /* True when a task body may fail with `str` because an unjoined child task failed. */
+    bool has_unjoined_err_children;
+
+    /* For `is_task`: task ok and err types (`TYPE_NEVER` when absent); TYPE_NONE otherwise. */
+    type_id_t task_ok_type;
+    type_id_t task_err_type;
+
     /* Owning shape for methods, or SHAPE_NONE. */
     shape_id_t shape;
 

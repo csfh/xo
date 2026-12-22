@@ -1,0 +1,6 @@
+; If <main> exits non-zero, keep its exit code even if a detached task fails.
+
++ {
+  ! 'detached failure with nonzero main'
+}
+^ 7

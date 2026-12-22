@@ -45,7 +45,7 @@ typedef struct ir_inst_t {
         double fval;   /* IR_CONST_FLOAT: value (type distinguishes f32/f64) */
         bool bval;     /* IR_CONST_BOOL */
         uint32_t str_id; /* IR_CONST_STR: index in ir_module_t.strings */
-        uint32_t scope_id; /* IR_SCOPE_{ENTER,EXIT}, IR_REGION_{ENTER,EXIT} */
+        uint32_t scope_id; /* IR_SCOPE_{ENTER,EXIT}, IR_REGION_{ENTER,EXIT}, IR_JOIN_FRAME_{ENTER,EXIT} */
         struct {
             ir_alloc_kind_t kind;
             uint32_t scope_id; /* valid only when kind == IR_ALLOC_REGION; else UINT32_MAX */
@@ -116,6 +116,11 @@ typedef struct ir_inst_t {
             uint32_t arg_start;
             uint32_t arg_count;
         } call_indirect;       /* IR_CALL_INDIRECT */
+        struct {
+            instance_id_t target;
+            uint32_t arg_start;
+            uint32_t arg_count;
+        } spawn;               /* IR_SPAWN */
         struct {
             ir_val_t operand;
             uint32_t variant_idx;

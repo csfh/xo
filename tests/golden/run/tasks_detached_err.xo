@@ -1,0 +1,5 @@
+; Detached failing task reports unhandled error at exit and exits 1.
+
++ {
+  ! 'detached boom'
+}

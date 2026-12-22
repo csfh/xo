@@ -190,6 +190,20 @@ typedef struct smt_own_t {
 
 typedef array_t(smt_own_t) smt_own_array_t;
 
+/* One spawned task tracked within a function's SMT encoding. */
+typedef struct smt_task_rec_t {
+    const char *handle_term; /* unique integer constant standing for this handle */
+    uint32_t target_id;      /* `ir_fn_t` id of the task body or call wrapper */
+    uint32_t frame_id;       /* owning join frame id, or UINT32_MAX */
+    smt_sym_t *caps;         /* captured values at spawn time */
+    uint32_t ncaps;
+    smt_sym_t outcome;       /* symbolic outcome from walking the task body */
+    bool has_outcome;
+    bool joined;
+} smt_task_rec_t;
+
+typedef array_t(smt_task_rec_t) smt_task_array_t;
+
 typedef struct smt_enc_t {
     smt_program_t *prog;
     arena_t *arena;
@@ -206,6 +220,8 @@ typedef struct smt_enc_t {
     uint32_t next;   /* fresh names */
     uint32_t depth;  /* nesting of walks */
     uint32_t allocs; /* lists allocated: the n-th is the reference -n */
+    uint32_t task_ids;
+    smt_task_array_t tasks;
 
     /* Of those, the ones the function itself makes; and see `apart` of an
      * obligation, here of one at this point. */
@@ -230,6 +246,7 @@ typedef struct smt_frame_t {
     uint32_t cur_inst;
     const uint64_t *bodies;
     uint32_t words;
+    array_t(uint32_t) join_frames;
 } smt_frame_t;
 
 /* True when the frame's block is inside loop `loop` of its function. */
@@ -326,6 +343,10 @@ enum : uint32_t {
 const char *smt_facts(smt_enc_t *e, const smt_state_t *st, const char *term, type_id_t type,
                uint32_t flags, const char *guard);
 void smt_call(smt_frame_t *f, const ir_inst_t *in);
+void smt_spawn(smt_frame_t *f, const ir_inst_t *in);
+void smt_join(smt_frame_t *f, const ir_inst_t *in);
+void smt_join_frame_enter(smt_frame_t *f, const ir_inst_t *in);
+void smt_join_frame_exit(smt_frame_t *f, const ir_inst_t *in);
 /*
  * The value of clause `id`'s predicate with its slots taken from `st`, its
  * params from `args` (NULL: from `st` too) and `.` from `result`.

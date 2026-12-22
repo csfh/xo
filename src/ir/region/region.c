@@ -95,11 +95,17 @@ static bool infer_fn(arena_t *arena, ir_module_t *mod, ir_fn_t *fn,
             bitset_set(&pts_val[in->result * nw], a);
         }
     }
-    /* Parameters of RC-capable types may carry external RC-owned values. */
+    /* Parameters and captures of RC-capable types may carry external RC-owned values. */
     for (uint32_t p = 0; p < fn->nparams; p++) {
         ir_slot_id_t ps = fn->params[p];
         if (ps < ns && ir_type_is_rc_capable(mod, fn->slots.items[ps].type)) {
             is_rc_slot[ps] = true;
+        }
+    }
+    for (uint32_t c = 0; c < fn->ncaptures; c++) {
+        ir_slot_id_t cs = fn->captures[c];
+        if (cs < ns && ir_type_is_rc_capable(mod, fn->slots.items[cs].type)) {
+            is_rc_slot[cs] = true;
         }
     }
 

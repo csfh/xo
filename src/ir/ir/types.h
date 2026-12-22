@@ -87,6 +87,23 @@ typedef enum : uint8_t {
     IR_CALL,
     IR_CLOSURE_NEW,
     IR_CALL_INDIRECT,
+    /*
+     * Concurrent task operations.
+     * - `IR_SPAWN` starts `spawn.target` with captured/argument values from
+     *   `args[arg_start .. arg_start + arg_count)` and returns an RC-owned
+     *   task handle (`task(Ok, Err)`).
+     * - `IR_JOIN` waits on a task handle (borrowing the handle) and returns
+     *   the task's raw outcome (`Ok`, `Err`, or `result(Ok, Err)`).
+     * - `IR_JOIN_FRAME_ENTER` / `IR_JOIN_FRAME_EXIT` delimit a `- { ... }`
+     *   join block's runtime ownership frame identified by `scope_id`.
+     *   `IR_JOIN_FRAME_EXIT` waits for every unjoined task owned by the frame
+     *   and yields `unit` (when no owned task can fail or `IR_F_JOIN_DISCARD`
+     *   is set) or `result(unit, OwnedErr)`.
+     */
+    IR_SPAWN,
+    IR_JOIN,
+    IR_JOIN_FRAME_ENTER,
+    IR_JOIN_FRAME_EXIT,
     IR_UNION_WRAP,
     IR_UNION_TAG,
     IR_UNION_UNWRAP,
@@ -124,8 +141,9 @@ typedef enum : uint8_t {
 
 /* Instruction flags stored in `ir_inst_t.flags`. */
 enum : uint8_t {
-    IR_F_UNCHECKED = 1u << 0, /* IR_LIST_{GET,SET}: index proven in bounds */
-    IR_F_STDERR = 1u << 1,    /* IR_PRINT: report unhandled error payload to stderr */
+    IR_F_UNCHECKED = 1u << 0,    /* IR_LIST_{GET,SET}: index proven in bounds */
+    IR_F_STDERR = 1u << 1,       /* IR_PRINT: report unhandled error payload to stderr */
+    IR_F_JOIN_DISCARD = 1u << 2, /* IR_JOIN_FRAME_EXIT: wait for children, discard child errors */
 };
 
 #endif

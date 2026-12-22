@@ -170,6 +170,7 @@ void xo_strbuf_eprint_destroy(xo_strbuf_t *sb) {
     if (sb == nullptr) {
         return;
     }
+    xo_print_lock();
     fflush(stdout);
     fputs("xo runtime: unhandled error: ", stderr);
     if (sb->data != nullptr && sb->len > 0) {
@@ -177,6 +178,7 @@ void xo_strbuf_eprint_destroy(xo_strbuf_t *sb) {
     }
     fputc('\n', stderr);
     fflush(stderr);
+    xo_print_unlock();
     strbuf_release_buf(sb);
 }
 

@@ -21,7 +21,7 @@
 
 bool inline_analyze_leaf(arena_t *arena, const ir_fn_t *fn, leaf_info_t *out, bool *oom) {
     memset(out, 0, sizeof(*out));
-    if (fn->blocks.len != 1 || fn->is_method || fn->ncaptures > 0) {
+    if (fn->blocks.len != 1 || fn->is_method || fn->is_task || fn->ncaptures > 0) {
         return true;
     }
     const ir_block_t *blk = &fn->blocks.items[0];
@@ -52,6 +52,10 @@ bool inline_analyze_leaf(arena_t *arena, const ir_fn_t *fn, leaf_info_t *out, bo
         case IR_CALL:
         case IR_CLOSURE_NEW:
         case IR_CALL_INDIRECT:
+        case IR_SPAWN:
+        case IR_JOIN:
+        case IR_JOIN_FRAME_ENTER:
+        case IR_JOIN_FRAME_EXIT:
         case IR_UNION_WRAP:
         case IR_UNION_TAG:
         case IR_UNION_UNWRAP:
@@ -144,6 +148,8 @@ static bool compact_values(arena_t *arena, ir_fn_t *fn, bool *oom) {
             case IR_SCOPE_EXIT:
             case IR_REGION_ENTER:
             case IR_REGION_EXIT:
+            case IR_JOIN_FRAME_ENTER:
+            case IR_JOIN_FRAME_EXIT:
                 break;
             case IR_UNION_WRAP:
             case IR_UNION_UNWRAP:
@@ -158,6 +164,7 @@ static bool compact_values(arena_t *arena, ir_fn_t *fn, bool *oom) {
             case IR_CAST:
             case IR_PRINT:
             case IR_SLEEP_MS:
+            case IR_JOIN:
                 in->unop.operand = RM(in->unop.operand);
                 break;
             case IR_NOW_MS:
@@ -211,6 +218,12 @@ static bool compact_values(arena_t *arena, ir_fn_t *fn, bool *oom) {
             case IR_CLOSURE_NEW:
                 for (uint32_t a = 0; a < in->closure_new.arg_count; a++) {
                     ir_val_t *av = &fn->args.items[in->closure_new.arg_start + a];
+                    *av = RM(*av);
+                }
+                break;
+            case IR_SPAWN:
+                for (uint32_t a = 0; a < in->spawn.arg_count; a++) {
+                    ir_val_t *av = &fn->args.items[in->spawn.arg_start + a];
                     *av = RM(*av);
                 }
                 break;

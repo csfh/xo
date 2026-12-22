@@ -1,0 +1,14 @@
+ok      main: 4 obligations
+ok      positive_work(i64): 1 obligation
+ok      call_task_post(i64): 2 obligations
+ok      inc_pos(i64): 1 obligation
+ok      fallible_task(i64): 2 obligations
+ok      join_block_ok(i64): 3 obligations
+ok      checked_div(i64, i64): 5 obligations
+unknown racy_list_task()
+  tasks.xo:95: postcondition of 'racy_list_task': ^ . == 1, at tasks.xo:104: cannot be proven; it depends on a list concurrently written by a task
+ok      set0([i64], i64): 2 obligations
+unknown nested_child_fail()
+  tasks.xo:109: postcondition of 'nested_child_fail': ^ . == 1, at tasks.xo:123: cannot be proven; it depends on the result of a task
+  tasks.xo:109: postcondition of 'nested_child_fail': ^ . == 1, at tasks.xo:120: cannot be proven; it depends on the result of a task
+8 ok, 0 failed, 2 unknown

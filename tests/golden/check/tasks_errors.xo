@@ -1,0 +1,121 @@
+; Type-checker and resolver errors for `+` spawn and `-` join.
+
+/ std/io
+
+$ x = 10
+
+; 1. Invalid spawn body (not a block or a call).
++ bad_spawn = x
+
+; 2. Join expects a task handle.
+- 42
+- bad_join = x
+
+; 3. Unknown capture in explicit `[caps]` list.
++ bad_cap = () [no_such] {
+  ^ 1
+}
+
+; 4. Assigning to a captured binding inside a task.
+~ cap_mut = 1
++ write_cap = {
+  ~ cap_mut = 2
+}
+
+; 5. Static double-join on a straight-line path.
++ h_dup = {
+  ^ 1
+}
+- h_dup
+- h_dup
+
+; Reassignment between joins is allowed (no diagnostic).
++ h_re1 = {
+  ^ 1
+}
+~ h_tmp = h_re1
+- h_tmp
++ h_re2 = {
+  ^ 2
+}
+~ h_tmp = h_re2
+- h_tmp
+
+; 6. Handle restrictions: print, interpolate, compare.
++ h_use = {
+  ^ 5
+}
+io.print(h_use)
+$ s_interp = "{h_use}"
+$ eq_h = h_use == h_use
+$ ne_h = h_use != h_use
+- h_use
+
+; 7. Contracts: calling functions that spawn/join, and handle in contract.
+$ spawner = () {
+  + {
+    ^ 1
+  }
+  ^ |
+}
+
+$ joiner = () {
+  - {
+    ^ 1
+  }
+  ^ |
+}
+
+$ indirect_spawner = () {
+  ^ spawner()
+}
+
+$ bad_c_call_spawn = (n) [
+  ? spawner()
+] {
+  ^ n
+}
+
+$ bad_c_call_join = (n) [
+  ? joiner()
+] {
+  ^ n
+}
+
+$ bad_c_call_indirect = (n) [
+  ? indirect_spawner()
+] {
+  ^ n
+}
+
+$ bad_c_handle = (h) [
+  ? h
+] {
+  - v = h
+  ^ v
+}
+
+$ c1 = bad_c_call_spawn(1)
+$ c2 = bad_c_call_join(1)
+$ c3 = bad_c_call_indirect(1)
++ h_for_c = {
+  ^ 1
+}
+$ c4 = bad_c_handle(h_for_c)
+
+; 8. Task returning incompatible closures must still emit a diagnostic.
+$ make_bad_clos = (flag) {
+  + h = {
+    ? flag {
+      ^ (a) {
+        ^ a + 1
+      }
+    }
+    ^ (a, b) {
+      ^ a + b
+    }
+  }
+  ^ h
+}
+$ h_bad_clos = make_bad_clos(|)
+- bad_fn = h_bad_clos

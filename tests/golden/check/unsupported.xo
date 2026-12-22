@@ -21,8 +21,6 @@ $ uses = s + 1
 * item: l {
   ~ z = item
 }
-+ t = work()
-- t
 ! 1
 ~ o.x = 2
 ~ .recv = 3

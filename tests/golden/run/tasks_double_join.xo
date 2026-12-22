@@ -1,0 +1,12 @@
+; Joining the same task handle twice through a helper triggers a runtime fatal.
+
+$ join_once = (h) {
+  - v = h
+  ^ v
+}
+
++ h = {
+  ^ 1
+}
+$ a = join_once(h)
+$ b = join_once(h)

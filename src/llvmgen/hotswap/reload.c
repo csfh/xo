@@ -190,6 +190,8 @@ bool hs_load_generation(xo_hotswap_t *hs, str_t entry_src, bool is_initial,
                         tgt = in->fn_ref.target;
                     } else if (in->op == IR_CLOSURE_NEW) {
                         tgt = in->closure_new.target;
+                    } else if (in->op == IR_SPAWN) {
+                        tgt = in->spawn.target;
                     }
                     if (tgt < nfns && !reachable[tgt]) {
                         reachable[tgt] = true;
@@ -360,7 +362,10 @@ bool hs_load_generation(xo_hotswap_t *hs, str_t entry_src, bool is_initial,
     if (ok && is_initial) {
         bool need_wrap = type_is_shape(ir.types, ir.fns.items[0].return_type) ||
                          ir.fns.items[0].return_type == TYPE_STR ||
-                         type_is_list(ir.types, ir.fns.items[0].return_type);
+                         type_is_list(ir.types, ir.fns.items[0].return_type) ||
+                         type_is_closure(ir.types, ir.fns.items[0].return_type) ||
+                         type_is_sum(ir.types, ir.fns.items[0].return_type) ||
+                         type_is_task(ir.types, ir.fns.items[0].return_type);
         if (need_wrap) {
             const uint8_t *glue_bytes = nullptr;
             size_t glue_size = 0;

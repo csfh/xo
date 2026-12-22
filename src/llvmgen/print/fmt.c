@@ -378,20 +378,32 @@ void lg_emit_print_value(arena_t *arena, LLVMContextRef ctx, LLVMModuleRef mod,
         if (spfn == nullptr) {
             return;
         }
+        LLVMTypeRef lock_ty = nullptr;
+        LLVMValueRef lock_fn = lg_get_rt_helper(mod, ctx, "xo_print_lock", nullptr, 0, &lock_ty);
+        LLVMTypeRef unlock_ty = nullptr;
+        LLVMValueRef unlock_fn = lg_get_rt_helper(mod, ctx, "xo_print_unlock", nullptr, 0, &unlock_ty);
+        LLVMBuildCall2(builder, lock_ty, lock_fn, nullptr, 0, "");
         LLVMBuildCall2(builder, LLVMGlobalGetValueType(spfn), spfn, &val, 1, "");
         LLVMTypeRef nl_ty = nullptr;
         LLVMValueRef nl_fn = lg_get_rt_helper(mod, ctx, "xo_write_nl", nullptr, 0, &nl_ty);
         LLVMBuildCall2(builder, nl_ty, nl_fn, nullptr, 0, "");
+        LLVMBuildCall2(builder, unlock_ty, unlock_fn, nullptr, 0, "");
     } else if (type_is_list(types, ty)) {
         LLVMValueRef lpfn = lg_pf_list_printer_raw(arena, ctx, mod, types, shapes, nshapes,
                                                   ty, err_out, oom_out);
         if (lpfn == nullptr) {
             return;
         }
+        LLVMTypeRef lock_ty = nullptr;
+        LLVMValueRef lock_fn = lg_get_rt_helper(mod, ctx, "xo_print_lock", nullptr, 0, &lock_ty);
+        LLVMTypeRef unlock_ty = nullptr;
+        LLVMValueRef unlock_fn = lg_get_rt_helper(mod, ctx, "xo_print_unlock", nullptr, 0, &unlock_ty);
+        LLVMBuildCall2(builder, lock_ty, lock_fn, nullptr, 0, "");
         LLVMBuildCall2(builder, LLVMGlobalGetValueType(lpfn), lpfn, &val, 1, "");
         LLVMTypeRef nl_ty = nullptr;
         LLVMValueRef nl_fn = lg_get_rt_helper(mod, ctx, "xo_write_nl", nullptr, 0, &nl_ty);
         LLVMBuildCall2(builder, nl_ty, nl_fn, nullptr, 0, "");
+        LLVMBuildCall2(builder, unlock_ty, unlock_fn, nullptr, 0, "");
     } else if (shapes != nullptr) {
         for (uint32_t sid = 0; sid < nshapes; sid++) {
             char sname[32];
@@ -402,10 +414,16 @@ void lg_emit_print_value(arena_t *arena, LLVMContextRef ctx, LLVMModuleRef mod,
                 if (pfn == nullptr) {
                     return;
                 }
+                LLVMTypeRef lock_ty = nullptr;
+                LLVMValueRef lock_fn = lg_get_rt_helper(mod, ctx, "xo_print_lock", nullptr, 0, &lock_ty);
+                LLVMTypeRef unlock_ty = nullptr;
+                LLVMValueRef unlock_fn = lg_get_rt_helper(mod, ctx, "xo_print_unlock", nullptr, 0, &unlock_ty);
+                LLVMBuildCall2(builder, lock_ty, lock_fn, nullptr, 0, "");
                 LLVMBuildCall2(builder, LLVMGlobalGetValueType(pfn), pfn, &val, 1, "");
                 LLVMTypeRef nl_ty = nullptr;
                 LLVMValueRef nl_fn = lg_get_rt_helper(mod, ctx, "xo_write_nl", nullptr, 0, &nl_ty);
                 LLVMBuildCall2(builder, nl_ty, nl_fn, nullptr, 0, "");
+                LLVMBuildCall2(builder, unlock_ty, unlock_fn, nullptr, 0, "");
                 return;
             }
         }

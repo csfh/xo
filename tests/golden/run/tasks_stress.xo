@@ -1,0 +1,64 @@
+; Concurrency & RC stress test: >queue-cap tasks, nested joins, shared RC lists/strings.
+
+/ std/io
+
+$ work = (id, shared_nums, shared_tag) {
+  ; Retain/release shared RC values and build local RC values.
+  $ s = "{shared_tag}:{id}"
+  $ bonus = 0
+  ? s == "" {
+    ^ -1
+  }
+  $ sum = shared_nums[0] + shared_nums[1] + shared_nums[2] + id + bonus
+  ? id % 100 == 0 {
+    ; Nested task inside a worker to exercise helping and per-task join frames.
+    + sub = {
+      ^ shared_nums[3] + id
+    }
+    - sub_val = sub
+    ^ sum + sub_val - shared_nums[3] - id
+  }
+  ^ sum
+}
+
+$ shared_nums = [1, 2, 3, 4]
+$ shared_tag = "stress-tag"
+
+; Spawn 2048 tasks (> 1024 queue bound, >> 8 workers), collect handles, then join in spawn order.
++ h0 = work(0, shared_nums, shared_tag)
+~ handles = [h0]
+~ i = 1
+* i < 2048 {
+  + h = work(i, shared_nums, shared_tag)
+  ~ handles[] = h
+  ~ i = i + 1
+}
+
+~ total = 0
+~ j = 0
+* j < 2048 {
+  - v = handles[j]
+  ~ total = total + v
+  ~ j = j + 1
+}
+
+; Expected: sum_{i=0..2047} (6 + i) = 2048*6 + 2048*2047/2 = 12288 + 2096128 = 2108416.
+io.print("total={total}")
+io.print("shared={shared_nums[0]},{shared_nums[1]},{shared_nums[2]},{shared_nums[3]}:{shared_tag}")
+
+; Join-block stress with 300 unbound tasks sharing RC strings and lists.
+- jb = {
+  ~ k = 0
+  * k < 300 {
+    + {
+      $ copy_s = "{shared_tag}-{k}"
+      ? copy_s == "" {
+        ^ -1
+      }
+      ^ shared_nums[k % 4] + k
+    }
+    ~ k = k + 1
+  }
+  ^ "jb_done"
+}
+io.print(jb)

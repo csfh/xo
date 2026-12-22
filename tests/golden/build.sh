@@ -146,7 +146,10 @@ for name in \
     sums_rc \
     effects \
     effects_rc \
-    contracts; do
+    contracts \
+    tasks \
+    tasks_stress \
+    tasks_detached_nonzero; do
     build_and_compare "$name" "tests/golden/run/${name}.xo" "tests/golden/run/${name}.stdout"
 done
 
@@ -259,7 +262,12 @@ for name in \
     effects_rc \
     effects_top_err \
     closure_result \
-    top_err; do
+    top_err \
+    tasks \
+    tasks_stress \
+    tasks_top_err \
+    tasks_detached_err \
+    tasks_double_join; do
     src="tests/golden/run/${name}.xo"
     expected="tests/golden/run/${name}.stdout"
     expected_err="tests/golden/run/${name}.stderr"

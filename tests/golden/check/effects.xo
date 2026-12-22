@@ -1,6 +1,7 @@
-; `&` effect blocks: success/failure typing, same-type and result bindings,
-; multi-ok and multi-err unions, unbound propagation, nested bound/unbound
-; blocks, non-unwrapped matches and values, method calls, and closures.
+; `&` effect blocks: success/failure typing, result bindings (preserving ok/err
+; even when both arms have the same type), multi-ok and multi-err unions,
+; unbound propagation, nested bound/unbound blocks, non-unwrapped matches and
+; values, method calls, and closures.
 
 % ok_box {
   ~ v = 0
@@ -61,13 +62,13 @@ $ code_op = (n) {
   ! 'always fails'
 }
 
-; Same-type binding: success str + error str -> str
+; Same-type arms stay wrapped: success str + error str -> result(str, str)
 & same_ty = {
   $ q = div(10, 2)
   ^ "q={q}"
 }
 
-; Same-type binding with `!`: success i64 + error i64 -> i64
+; Same-type arms with `!` stay wrapped: success i64 + error i64 -> result(i64, i64)
 & same_int = {
   ? 1 == 2 {
     ! 0

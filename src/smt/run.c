@@ -1239,6 +1239,50 @@ static bool exec_fn(run_ctx_t *ctx, const ir_fn_t *fn, const run_val_t *args, ui
                               callee_val.fn.ncaptures, nullptr, &out);
                 break;
             }
+            case IR_SPAWN: {
+                if (in->spawn.target >= mod->fns.len) {
+                    stop_run(ctx, SMT_RUN_INCONCLUSIVE);
+                    break;
+                }
+                const ir_fn_t *callee = &mod->fns.items[in->spawn.target];
+                /*
+                 * If a spawned task itself spawns a nested task (or can fail via
+                 * child tasks), replay does not emulate the runtime runner's
+                 * `"task failed: ..."` child-frame wrapper; treat as inconclusive
+                 * so replay never disagrees with runtime.
+                 */
+                if (ctx->depth > 1 && callee->task_err_type != TYPE_NEVER) {
+                    stop_run(ctx, SMT_RUN_INCONCLUSIVE);
+                    break;
+                }
+                uint32_t cnt = in->spawn.arg_count;
+                run_val_t *ccaps = cnt > 0 ? arena_alloc(ctx->arena, cnt * sizeof *ccaps) : nullptr;
+                run_val_t *cell = arena_new(ctx->arena, run_val_t);
+                if ((cnt > 0 && ccaps == nullptr) || cell == nullptr) {
+                    stop_run(ctx, SMT_RUN_INCONCLUSIVE);
+                    break;
+                }
+                for (uint32_t i = 0; i < cnt; i++) {
+                    ccaps[i] = vals[fn->args.items[in->spawn.arg_start + i]];
+                }
+                (void)exec_fn(ctx, callee, nullptr, 0, ccaps, cnt, nullptr, cell);
+                out.cell = cell;
+                break;
+            }
+            case IR_JOIN:
+                if (vals[in->unop.operand].cell == nullptr) {
+                    stop_run(ctx, SMT_RUN_INCONCLUSIVE);
+                } else {
+                    out = *vals[in->unop.operand].cell;
+                }
+                break;
+            case IR_JOIN_FRAME_ENTER:
+                break;
+            case IR_JOIN_FRAME_EXIT:
+                if (in->type != TYPE_UNIT) {
+                    stop_run(ctx, SMT_RUN_INCONCLUSIVE);
+                }
+                break;
             case IR_NOW_MS:
                 stop_run(ctx, SMT_RUN_INCONCLUSIVE);
                 break;

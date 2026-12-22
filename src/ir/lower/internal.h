@@ -12,25 +12,33 @@
 
 #include "ir/lower.h"
 
-/* Active enclosing loop targets and scope stack depth outside its body. */
+/* Active enclosing loop targets and scope/effect stack depths outside its body. */
 typedef struct loop_ctx_t {
     ir_block_id_t continue_bb;
     ir_block_id_t break_bb;
     uint32_t scope_depth;
+    uint32_t effect_depth;
     bool has_break;
 } loop_ctx_t;
 
 typedef array_t(loop_ctx_t) loop_stack_t;
 
-/* Active enclosing `&` effect block lowering target. */
+/* Active enclosing `&` effect block or `- { ... }` join block lowering target. */
 typedef struct effect_lower_ctx_t {
     bool bound;
+    bool is_join;
     bool wraps_result;
+    uint32_t frame_id;      /* function-local join frame id when `is_join` */
+    type_id_t owned_err_ty; /* joined err type of unjoined owned tasks, or TYPE_NEVER */
     type_id_t bound_ty;
     ir_slot_id_t bound_slot;
+    type_id_t ok_ty;        /* captured ok value type for bound join blocks */
+    ir_slot_id_t ok_slot;   /* temp slot holding captured ok value across frame exit */
     ir_block_id_t end_bb;
+    ir_block_id_t ok_exit_bb; /* pre-frame normal exit block for join blocks */
     uint32_t scope_depth;
     bool end_reachable;
+    bool ok_exit_reachable;
 } effect_lower_ctx_t;
 
 typedef array_t(effect_lower_ctx_t) effect_lower_stack_t;
@@ -120,6 +128,9 @@ typedef struct lower_t {
     ir_slot_id_t *entry_slots;
     bool use_entry;
 
+    /* Per-function counter for `IR_JOIN_FRAME_{ENTER,EXIT}` frame ids. */
+    uint32_t next_join_frame;
+
     bool oom;
     const char *error;
 } lower_t;
@@ -134,6 +145,7 @@ ir_val_t lw_alloc_val(lower_t *l);
 ir_val_t lw_emit_inst(lower_t *l, ir_inst_t in, bool yields_value);
 void lw_emit_scope_enter(lower_t *l, uint32_t scope_id);
 void lw_emit_scope_exit(lower_t *l, uint32_t scope_id);
+void lw_emit_unwind_scope_range(lower_t *l, uint32_t from_depth, uint32_t to_depth);
 void lw_emit_unwind_scopes(lower_t *l, uint32_t target_depth);
 void lw_set_term(lower_t *l, ir_term_t term);
 void lw_emit_br(lower_t *l, ir_block_id_t target);
@@ -163,6 +175,9 @@ shape_id_t lw_cur_shape_of(const lower_t *l, node_id_t id);
 uint16_t lw_cur_flags_of(const lower_t *l, node_id_t id);
 instance_id_t lw_cur_call_target(const lower_t *l, node_id_t id);
 ir_val_t lw_lower_str_literal(lower_t *l, node_id_t id);
+ir_val_t lw_load_capture_arg(lower_t *l, node_id_t fn_node, uint32_t cap_idx,
+                             symbol_id_t outer_sym, symbol_id_t root_sym);
+ir_val_t lw_emit_closure_new_for(lower_t *l, instance_id_t target, type_id_t ty);
 ir_val_t lw_lower_expr(lower_t *l, node_id_t id);
 ir_val_t lw_lower_effect_rhs(lower_t *l, node_id_t expr_id, type_id_t *out_ty, bool need_val);
 void lw_lower_block(lower_t *l, node_id_t block_id);

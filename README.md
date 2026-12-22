@@ -146,9 +146,9 @@ literal and interpolated strings (`str`), lists (`[T]`, indexing, `[]` append,
 iterables), `for-in` loops, builtin `print(x)`, named shapes (`%`, `@`,
 `name{ ... }`, field access/assignment, methods, `.`), bindings, conditionals,
 loops, value/result/union matches, `&` effect blocks (`& { ... }` and
-`& name = { ... }`), and direct/method calls, with no implicit conversions.
-Other constructs (byte strings, locators, anonymous objects, indexing `str`,
-`+` spawn and `-` join tasks, option-shaped functions, and so on) are
+`& name = { ... }`), `+` spawn and `-` join tasks, and direct/method calls,
+with no implicit conversions. Other constructs (byte strings, locators,
+anonymous objects, indexing `str`, option-shaped functions, and so on) are
 reported as not supported yet.
 
 The rules it enforces:
@@ -264,12 +264,43 @@ The rules it enforces:
   at the first error. Inside an effect block, `^` and `!` end the block rather
   than the enclosing function (falling off the end succeeds with unit). A bound
   block binds `name` immutably after the block: to the success type if it cannot
-  fail, to `T` if every success and error exit has the same single type `T`, or
-  to `result(Ok, Err)` otherwise (with union `Ok` or `Err` when multiple success
-  or error types occur). An unbound block propagates failure to the
-  nearest enclosing effect block, as a `!` of the enclosing function, or to
-  stderr with exit status 1 at the top level. `+` spawn and `-` join are not
-  supported yet.
+  fail, to the error type if it has no success exit, or to `result(Ok, Err)`
+  whenever both success and error exits exist (even when `Ok` and `Err` are the
+  same type, with union `Ok` or `Err` when multiple types occur). An unbound
+  block propagates failure to the nearest enclosing effect block, as a `!` of
+  the enclosing function, or to stderr with exit status 1 at the top level.
+- `+` spawn and `-` join tasks run concurrently on a lazy pthread worker pool
+  (`min(online CPUs, 8)`, bounded queue with inline helping to avoid deadlock):
+  - Spawn forms: `+ name = { ... }`, `+ name = () { ... }`,
+    `+ name = () [caps] { ... }`, `+ name = f(args)` / `+ name = obj.m(args)`,
+    and their unbound forms (`+ { ... }`, `+ f(args)`, etc.). Call-body
+    arguments are evaluated in order in the spawner before spawning. Captures
+    follow closure by-value semantics; optional `[caps]` validates visible names
+    without restricting automatic capture; all task captures and call arguments
+    are placed on the RC heap. `^` and `!` inside a task body end that task.
+  - Handle type: `task(Ok, Err)` (`task(T, never)` when the body cannot fail).
+    Handles are first-class values (bind, pass, return, store in lists/shapes,
+    capture), cannot be printed, interpolated, compared with `==`/`!=`, or used
+    in contracts, and are never auto-unwrapped by name.
+  - Join forms: `- h`, `- r = h`, `- { ... }`, `- r = { ... }`. Joining a handle
+    waits for completion; `- r = h` binds plain `Ok` if `Err` is `never`, `Err`
+    if `Ok` is `never`, or `result(Ok, Err)` otherwise. Inside `&`, `- v = h` on
+    a fallible handle auto-unwraps `v : Ok` and stops `&` on error (infallible
+    `task(result(...), never)` is not double-unwrapped); unbound `- h` and
+    `- { ... }` propagate failure like unbound `&`, while bound `- r = { ... }`
+    is always an error boundary. Joining the same handle twice is a static error
+    on a straight-line path and a runtime fatal (`xo runtime: task joined twice`)
+    otherwise.
+  - Join blocks (`- { ... }`, `- r = { ... }`) track ownership dynamically on a
+    per-thread frame stack (including tasks spawned by called helpers) and wait
+    for unjoined owned tasks in spawn order on any exit; the first failed task
+    in spawn order fails the block.
+  - Detaching, nested spawns, and process exit: dropping a handle detaches the
+    task (which keeps running). A task waits for its own unjoined child tasks
+    before finishing, failing with `"task failed: <child error>"` if any child
+    failed. Before process exit, the runtime waits for all remaining tasks; if
+    any detached task failed and the exit code would otherwise be 0, each
+    failure is printed to stderr in completion order and the process exits 1.
 - Code that can never run is an error: anything after a `^`, a `!`, a `<`
   or a `>` in the same block, after an if / else chain or a match none of
   whose branches reaches its end, or after a `*` loop with no condition
@@ -326,7 +357,7 @@ $ clamp = (x, lo, hi) [
 | `?` | loop | on entry and after every iteration |
 
 Each clause must be `bool` and pure: no printing, sleeping, clock, list
-writes, function values or captured variables. Several clauses are checked
+writes, tasks (`+`/`-`), function values or captured variables. Several clauses are checked
 separately and must all hold. A loop invariant cannot use the loop variable. A
 shape invariant is checked after each field write, so two fields that must
 change together cannot be updated one at a time: build a new value instead.
@@ -375,8 +406,11 @@ FAIL    half(i64)
 It exits 0 only when everything is proven. `unknown` means it could not decide:
 floats, comparing lists by content, calls of function values, values a closure
 captured, the clock, recursion without a contract, what a loop changes and no
-invariant describes, what a call changes or returns and no contract states, or
-a solver timeout (`--timeout`, 2000 ms by default). A contract that is never
+invariant describes, what a call changes or returns and no contract states, a
+list concurrently written by a spawned task while another thread reads or writes
+it, or a solver timeout (`--timeout`, 2000 ms by default). A task body is proved
+under its spawn-site captures; joining a task or exiting a join block assumes
+its ok/err postconditions (interleavings are not proved). A contract that is never
 reached is `unknown` too: that of a function nothing calls (functions are only
 type-checked when called), or the invariant of a shape nothing builds. Proofs
 are cached under `v<schema>/verify/`, so unchanged functions verify at once.
@@ -446,7 +480,7 @@ src/syntax/    `lexer/{lexer,scan}`, `parser/{parser,nodes,expr,stmt}`, and `ast
 src/types/     `types/{types,literal,string}`, `scope/{table,expr,const,stmt,scope,interp,reach,shapes}`, `check/{sym,expr,expr_list,stmt,specialize,diag,interp,print,shapes,methods,check}` (umbrella headers stay at `src/types/{types,scope,check}.h`)
 src/ir/        `ir/{types,inst,module}.h` (re-exported by `ir.h`), `lower/`, `region/`, `rc/`, `borrow`, `presize`, `inline/`, `bounds/`, `hash/`, `verify/`, and `print`
 src/llvmgen/   `emit/{types,inst,inst_heap,fn,object}`, `ops`, `print/{fmt,compound}`, `inline_list`, `inline_rc`, `jit/{jit,exec}`, `hotswap/{slots,reload,hotswap}`, and `aot`
-runtime/       standalone C23 runtime (`xo_print`, `xo_alloc`, `xo_list`, `xo_strbuf`, `xo_mem`, `xo_rt_hotswap`, public `xo_rt.h`)
+runtime/       standalone C23 runtime (`xo_print`, `xo_alloc`, `xo_list`, `xo_strbuf`, `xo_mem`, `xo_rt_hotswap`, `xo_task`, public `xo_rt.h`)
 tests/unit/    unit tests mirroring every `.c` file under `src/` and `runtime/` (`tests/unit/<dir>/<name>.c`)
 tests/golden/  golden test suites and fixtures (`lex`, `parse`, `check`, `ir`, `emit`, `run`, `verify`, `*.sh`)
 tests/         shared harness (`test.h`, `run_suites.sh`) and CLI/cache/watch/mem_limit/verify integration tests (`{cli,cache,watch,mem_limit,verify}.sh`); the verify ones that need a solver are skipped without `z3`

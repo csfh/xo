@@ -60,6 +60,8 @@ bool lg_create_jit_with_rt(arena_t *arena, LLVMOrcLLJITRef *jit_out,
         {"xo_write_f64", (void (*)(void))(uintptr_t)&xo_write_f64},
         {"xo_write_bool", (void (*)(void))(uintptr_t)&xo_write_bool},
         {"xo_write_nl", (void (*)(void))(uintptr_t)&xo_write_nl},
+        {"xo_print_lock", (void (*)(void))(uintptr_t)&xo_print_lock},
+        {"xo_print_unlock", (void (*)(void))(uintptr_t)&xo_print_unlock},
         {"xo_print_i64", (void (*)(void))(uintptr_t)&xo_print_i64},
         {"xo_print_ui64", (void (*)(void))(uintptr_t)&xo_print_ui64},
         {"xo_print_f32", (void (*)(void))(uintptr_t)&xo_print_f32},
@@ -73,6 +75,10 @@ bool lg_create_jit_with_rt(arena_t *arena, LLVMOrcLLJITRef *jit_out,
         {"xo_rc_alloc", (void (*)(void))(uintptr_t)&xo_rc_alloc},
         {"xo_rc_retain", (void (*)(void))(uintptr_t)&xo_rc_retain},
         {"xo_rc_release", (void (*)(void))(uintptr_t)&xo_rc_release},
+        {"xo_rc_release_zero", (void (*)(void))(uintptr_t)&xo_rc_release_zero},
+        {"xo_rc_bad_retain", (void (*)(void))(uintptr_t)&xo_rc_bad_retain},
+        {"xo_rc_bad_overflow", (void (*)(void))(uintptr_t)&xo_rc_bad_overflow},
+        {"xo_rc_bad_release", (void (*)(void))(uintptr_t)&xo_rc_bad_release},
         {"xo_list_new_region", (void (*)(void))(uintptr_t)&xo_list_new_region},
         {"xo_list_new_rc", (void (*)(void))(uintptr_t)&xo_list_new_rc},
         {"xo_list_reserve", (void (*)(void))(uintptr_t)&xo_list_reserve},
@@ -98,6 +104,15 @@ bool lg_create_jit_with_rt(arena_t *arena, LLVMOrcLLJITRef *jit_out,
         {"xo_rt_aot_init", (void (*)(void))(uintptr_t)&xo_rt_aot_init},
         {"xo_set_err_exit", (void (*)(void))(uintptr_t)&xo_set_err_exit},
         {"xo_take_err_exit", (void (*)(void))(uintptr_t)&xo_take_err_exit},
+        {"xo_task_spawn", (void (*)(void))(uintptr_t)&xo_task_spawn},
+        {"xo_task_complete_ok", (void (*)(void))(uintptr_t)&xo_task_complete_ok},
+        {"xo_task_complete_err", (void (*)(void))(uintptr_t)&xo_task_complete_err},
+        {"xo_task_join", (void (*)(void))(uintptr_t)&xo_task_join},
+        {"xo_task_frame_enter", (void (*)(void))(uintptr_t)&xo_task_frame_enter},
+        {"xo_task_frame_exit", (void (*)(void))(uintptr_t)&xo_task_frame_exit},
+        {"xo_task_frame_exit_discard", (void (*)(void))(uintptr_t)&xo_task_frame_exit_discard},
+        {"xo_task_frame_exit_task", (void (*)(void))(uintptr_t)&xo_task_frame_exit_task},
+        {"xo_task_shutdown", (void (*)(void))(uintptr_t)&xo_task_shutdown},
     };
     constexpr size_t nrt = sizeof rt_syms / sizeof rt_syms[0];
     LLVMOrcCSymbolMapPair pairs[nrt];
@@ -186,6 +201,8 @@ static bool run_jit_loaded(arena_t *arena, LLVMOrcLLJITRef jit, const char *main
         if (xo_take_err_exit()) {
             exit_code = 1;
         }
+        /* Wait for all tasks (including detached ones) before disposing JIT code. */
+        exit_code = xo_task_shutdown(exit_code);
         if (opts != nullptr && opts->exit_code_out != nullptr) {
             *opts->exit_code_out = exit_code;
         }
@@ -283,6 +300,7 @@ static bool run_jit_loaded(arena_t *arena, LLVMOrcLLJITRef jit, const char *main
         }
 
         lg_jit_mute_stdout_end(saved);
+        (void)xo_task_shutdown(0);
 
         qsort(durs, (size_t)samples, sizeof *durs, lg_jit_cmp_u64);
         uint64_t iters = samples * batch;
@@ -421,7 +439,10 @@ bool llvmgen_jit_run_ex(arena_t *arena, llvmgen_result_t *res, FILE *out,
     xo_profile_t *prof = opts != nullptr ? opts->prof : nullptr;
 
     bool main_uses_wrapper = res->main_shape_id != UINT32_MAX ||
-                             res->main_return_type == TYPE_STR || res->main_is_list;
+                             res->main_return_type == TYPE_STR || res->main_is_list ||
+                             type_is_closure(res->types, res->main_return_type) ||
+                             type_is_sum(res->types, res->main_return_type) ||
+                             type_is_task(res->types, res->main_return_type);
     if (main_uses_wrapper) {
         if (!lg_emit_main_value_printer(arena, res, "xo.0", "xo.main_print", false, false)) {
             if (err_out != nullptr) *err_out = res->error;

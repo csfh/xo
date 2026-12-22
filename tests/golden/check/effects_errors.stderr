@@ -1,15 +1,13 @@
 tests/golden/check/effects_errors.xo:20:5: error: error return type mismatch: this '!' returns i64, but 'mismatch_explicit' returns error str
-tests/golden/check/effects_errors.xo:95:8: note: in mismatch_explicit(i64), called here
+tests/golden/check/effects_errors.xo:91:8: note: in mismatch_explicit(i64), called here
 tests/golden/check/effects_errors.xo:33:11: error: error return type mismatch: this unwrapped call returns error i64, but 'mismatch_two' returns error str
-tests/golden/check/effects_errors.xo:96:8: note: in mismatch_two(i64), called here
+tests/golden/check/effects_errors.xo:92:8: note: in mismatch_two(i64), called here
 tests/golden/check/effects_errors.xo:40:1: error: cannot bind a value of type unit to 'unit_bound'
 tests/golden/check/effects_errors.xo:48:3: error: cannot assign to 'immut': it is immutable, bound with '$'
 tests/golden/check/effects_errors.xo:52:5: error: 'self_ref' is used before its definition
 tests/golden/check/effects_errors.xo:59:10: error: undefined name 'hidden'
 tests/golden/check/effects_errors.xo:70:5: error: a contract cannot call 'uses_eff', which uses an effect block (contracts must be pure)
-tests/golden/check/effects_errors.xo:97:8: note: in bad_contract(i64), called here
+tests/golden/check/effects_errors.xo:93:8: note: in bad_contract(i64), called here
 tests/golden/check/effects_errors.xo:77:3: error: '!' postcondition on a function that never returns an error
 tests/golden/check/effects_errors.xo:83:3: error: '!' postcondition on a function that never returns an error
-tests/golden/check/effects_errors.xo:99:8: note: in err_post_infallible_eff(i64), called here
-tests/golden/check/effects_errors.xo:92:1: error: spawn is not supported yet in check v0
-tests/golden/check/effects_errors.xo:93:1: error: join is not supported yet in check v0
+tests/golden/check/effects_errors.xo:95:8: note: in err_post_infallible_eff(i64), called here

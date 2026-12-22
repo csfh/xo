@@ -1,0 +1,30 @@
+bodies:11,12,13,3,12,order=12
+cap:hello:40:20,after=999
+ok(4)
+err("div by zero")
+same_ok:ok_tag
+same_err:err_tag
+err("zero")
+err(-7)
+ok(40)
+ok(7)
+err("div by zero")
+err("div by zero")
+err("div by zero")
+ok(5)
+ok(100)
+err("div by zero")
+ok(200)
+err("div by zero")
+jb_val:15
+err("first_err")
+nested_ok:77
+err("task failed: \"child boom\"")
+err("task failed: 404")
+caught:inner fail
+[3, 4]
+closure:42
+[5, 6, 7]
+"big"
+10
+ok("ok_union")

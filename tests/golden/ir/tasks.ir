@@ -1,0 +1,106 @@
+fn 0 <main>() -> unit
+  slot 0 scope 0 fn#4 $ add
+  slot 1 scope 0 [i64] $ xs rc
+  slot 2 scope 0 i64 $ k
+  slot 3 scope 0 task(i64, never) $ h1
+  slot 4 scope 0 task(i64, never) $ h2
+  slot 5 scope 0 i64 $ v1
+  slot 6 scope 0 i64 $ v2
+  slot 7 scope 0 i64 $ jb
+  slot 8 scope 0 i64 ~
+  block 0 (entry):
+    scope.enter 0
+    %0 = const.int i64 1
+    %1 = const.int i64 2
+    %2 = const.int i64 3
+    %3 = list.new [i64](%0, %1, %2) rc
+    release.slot [i64] slot 1
+    store slot 1, %3
+    %4 = const.int i64 10
+    store slot 2, %4
+    %5 = load [i64] slot 1
+    retain [i64] %5
+    %6 = load i64 slot 2
+    %7 = spawn fn 1(%5, %6) task(i64, never)
+    release.slot task(i64, never) slot 3
+    store slot 3, %7
+    %8 = load i64 slot 2
+    %9 = const.int i64 5
+    %10 = spawn fn 4(%8, %9) task(i64, never)
+    release.slot task(i64, never) slot 4
+    store slot 4, %10
+    %11 = load task(i64, never) slot 3
+    %12 = join i64 %11
+    store slot 5, %12
+    %13 = load task(i64, never) slot 4
+    %14 = join i64 %13
+    store slot 6, %14
+    join.frame.enter 0
+    scope.enter 3
+    %15 = load [i64] slot 1
+    retain [i64] %15
+    %16 = spawn fn 3(%15) task(i64, never)
+    release task(i64, never) %16
+    %17 = load i64 slot 5
+    %18 = load i64 slot 6
+    %19 = binop + i64 %17, %18
+    store slot 8, %19
+    scope.exit 3
+    br block 1
+  block 1 (join.ok_exit):
+    join.frame.exit 0
+    %20 = load i64 slot 8
+    store slot 7, %20
+    br block 2
+  block 2 (join.end):
+    release.slot [i64] slot 1
+    release.slot task(i64, never) slot 3
+    release.slot task(i64, never) slot 4
+    scope.exit 0
+    ret
+fn 1 <task#1>() -> i64
+  cap 0 slot 0 [i64]
+  cap 1 slot 1 i64
+  slot 0 scope 2 [i64] $ xs
+  slot 1 scope 2 i64 $ k
+  block 0 (entry):
+    scope.enter 2
+    %0 = load [i64] slot 0
+    %1 = const.int i64 0
+    %2 = list.get i64 %0, %1
+    %3 = load i64 slot 1
+    %4 = binop + i64 %2, %3
+    scope.exit 2
+    ret %4
+fn 2 add(i64, i64) -> i64
+  slot 0 scope 1 i64 param a
+  slot 1 scope 1 i64 param b
+  block 0 (entry):
+    scope.enter 1
+    %0 = load i64 slot 0
+    %1 = load i64 slot 1
+    %2 = binop + i64 %0, %1
+    scope.exit 1
+    ret %2
+fn 3 <task#3>() -> i64
+  cap 0 slot 0 [i64]
+  slot 0 scope 4 [i64] $ xs
+  block 0 (entry):
+    scope.enter 4
+    %0 = load [i64] slot 0
+    %1 = const.int i64 1
+    %2 = list.get i64 %0, %1
+    scope.exit 4
+    ret %2
+fn 4 <task#4>() -> i64
+  cap 0 slot 0 i64
+  cap 1 slot 1 i64
+  slot 0 scope 0 i64 $
+  slot 1 scope 0 i64 $
+  block 0 (entry):
+    scope.enter 0
+    %0 = load i64 slot 0
+    %1 = load i64 slot 1
+    %2 = call fn 2(%0, %1)
+    scope.exit 0
+    ret %2

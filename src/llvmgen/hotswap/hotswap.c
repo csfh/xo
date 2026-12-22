@@ -108,6 +108,7 @@ bool xo_hotswap_run_main(xo_hotswap_t *hs, int *exit_code_out,
         fn();
         fflush(stdout);
         code = ty == TYPE_UNIT ? 0 : 1;
+        if (xo_take_err_exit()) code = 1;
         if (exit_code_out != nullptr) *exit_code_out = code;
         return true;
     }
@@ -192,6 +193,9 @@ bool xo_hotswap_run_main(xo_hotswap_t *hs, int *exit_code_out,
     }
     }
     fflush(stdout);
+    if (xo_take_err_exit()) {
+        code = 1;
+    }
     if (exit_code_out != nullptr) {
         *exit_code_out = code;
     }
@@ -211,6 +215,8 @@ void xo_hotswap_destroy(xo_hotswap_t *hs) {
     if (hs == nullptr) {
         return;
     }
+    /* Ensure all spawned tasks finish before unmapping any JIT code generations. */
+    (void)xo_task_shutdown(0);
     for (size_t i = 0; i < hs->gen_rts_len; i++) {
         if (hs->gen_rts[i] != nullptr) {
             LLVMOrcReleaseResourceTracker(hs->gen_rts[i]);

@@ -30,7 +30,7 @@
 #ifndef XO_RUNTIME_XO_RT_H
 #define XO_RUNTIME_XO_RT_H
 
-#include <stddef.h>
+#include <stdatomic.h>
 #include <stddef.h>
 #include <stdint.h>
 #include <stdio.h>
@@ -54,6 +54,8 @@ void xo_write_bool(uint8_t val);
 void xo_write_nl(void);
 
 /* Stdout helpers with trailing newline linked into AOT executables. */
+void xo_print_lock(void);
+void xo_print_unlock(void);
 void xo_print_i64(int64_t val);
 void xo_print_ui64(uint64_t val);
 void xo_print_f32(float val);
@@ -137,7 +139,7 @@ void xo_region_destroy(xo_region_t *r);
  *   prints a short message to stderr and aborts with exit status 1.
  */
 typedef struct xo_rc_header_t {
-    size_t count;
+    _Atomic(size_t) count;
     void (*drop_fn)(void *payload);
     void *raw_alloc;
     size_t alloc_size;
@@ -149,6 +151,10 @@ static_assert(offsetof(xo_rc_header_t, count) == 0 &&
 void *xo_rc_alloc(uint64_t size, uint64_t align, void (*drop_fn)(void *payload));
 void xo_rc_retain(void *payload);
 void xo_rc_release(void *payload);
+void xo_rc_release_zero(void *payload);
+[[noreturn]] void xo_rc_bad_retain(void);
+[[noreturn]] void xo_rc_bad_overflow(void);
+[[noreturn]] void xo_rc_bad_release(void);
 
 /*
  * Heap list header (`xo_list_t`).
@@ -302,5 +308,56 @@ int64_t xo_now_ms(void);
 /* Flags an unhandled `!` error return from `<main>` (exits with status 1). */
 void xo_set_err_exit(void);
 int xo_take_err_exit(void);
+
+/*
+ * Concurrent task pool, task handles, and per-thread join-block frames
+ * (`+` spawn and `-` join).
+ *
+ * A spawned task allocates two objects:
+ *   1. An internal refcounted `xo_task_t` holding the worker state, outcome,
+ *      stored result/error bytes, and completion condition variable.
+ *   2. A user-visible RC handle (`xo_task_handle_t`) whose drop function marks
+ *      the task detached and drops the handle's reference to `xo_task_t`.
+ *
+ * `XO_TYPE_HASH_STR` is the pinned 64-bit structural type hash for `str`,
+ * shared between LLVM codegen and `xo_task_frame_exit_task()` when synthesizing
+ * `"task failed: <child error>"`.
+ */
+static constexpr uint64_t XO_TYPE_HASH_STR = 0x7374725f786f3031ULL;
+static constexpr uint8_t XO_TASK_OK = 0;
+static constexpr uint8_t XO_TASK_ERR = 1;
+
+typedef struct xo_task_t xo_task_t;
+typedef void (*xo_task_runner_fn)(xo_task_t *task, void *env);
+
+/*
+ * Caller-owned stack frame pushed for each running `- { ... }` join block and
+ * for each task's own implicit child-ownership frame.
+ */
+typedef struct xo_join_frame_t {
+    struct xo_join_frame_t *prev;
+    xo_task_t **tasks;
+    size_t len;
+    size_t cap;
+    xo_task_t *inline_tasks[8];
+} xo_join_frame_t;
+
+static_assert(sizeof(xo_join_frame_t) == 12 * sizeof(void *),
+              "xo_join_frame_t ABI layout changed; update llvmgen join frame type");
+
+void *xo_task_spawn(xo_task_runner_fn runner, void *env);
+void xo_task_complete_ok(xo_task_t *task, const void *val, size_t val_size,
+                         void (*drop_fn)(void *val_ptr));
+void xo_task_complete_err(xo_task_t *task, const void *val, size_t val_size,
+                          uint64_t err_hash, void (*drop_fn)(void *val_ptr),
+                          xo_strbuf_t *fmt_sb, uint8_t is_str);
+uint8_t xo_task_join(void *handle_payload, void *out_buf, size_t out_cap,
+                     uint64_t *out_err_hash);
+void xo_task_frame_enter(xo_join_frame_t *frame);
+uint8_t xo_task_frame_exit(xo_join_frame_t *frame, void *out_buf, size_t out_cap,
+                           uint64_t *out_err_hash);
+void xo_task_frame_exit_discard(xo_join_frame_t *frame);
+uint8_t xo_task_frame_exit_task(xo_join_frame_t *frame, xo_task_t *parent_task);
+int xo_task_shutdown(int exit_code);
 
 #endif

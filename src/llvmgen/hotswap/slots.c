@@ -196,6 +196,36 @@ static void append_type_sig(str_builder_t *sb, const ir_module_t *ir, type_id_t 
         hs_sb_cstr(sb, ")");
         return;
     }
+    if (t != nullptr && t->kind == TYPE_KIND_TASK) {
+        const task_sig_t *ts = type_task_sig(ir->types, tid);
+        hs_sb_cstr(sb, "task(");
+        if (ts != nullptr) {
+            append_type_sig(sb, ir, ts->ok, depth + 1);
+            hs_sb_cstr(sb, ",");
+            append_type_sig(sb, ir, ts->err, depth + 1);
+        }
+        hs_sb_cstr(sb, ")");
+        return;
+    }
+    if (t != nullptr && t->kind == TYPE_KIND_NEVER) {
+        hs_sb_cstr(sb, "never");
+        return;
+    }
+    if (t != nullptr && t->kind == TYPE_KIND_CLOSURE) {
+        const closure_sig_t *cs = type_closure_sig(ir->types, tid);
+        hs_sb_cstr(sb, "closure(");
+        if (cs != nullptr) {
+            for (uint32_t p = 0; p < cs->nparams; p++) {
+                if (p > 0) hs_sb_cstr(sb, ",");
+                append_type_sig(sb, ir, cs->params[p], depth + 1);
+            }
+            hs_sb_cstr(sb, ")->");
+            append_type_sig(sb, ir, cs->ret, depth + 1);
+        } else {
+            hs_sb_cstr(sb, ")");
+        }
+        return;
+    }
     if (t != nullptr && t->kind == TYPE_KIND_UNION) {
         const union_sig_t *us = type_union_sig(ir->types, tid);
         hs_sb_cstr(sb, "union(");
@@ -225,11 +255,27 @@ char *hs_build_fn_sig_key(const ir_module_t *ir, const ir_fn_t *fn, char **displ
         dname = "<main>";
     } else if (fn->name.len > 0 && fn->name.ptr != nullptr) {
         hs_sb_append(&sb, fn->name.ptr, fn->name.len);
+    } else if (fn->is_task) {
+        char tmp[32];
+        snprintf(tmp, sizeof tmp, "<task#%" PRIu32 ">", fn->id);
+        hs_sb_cstr(&sb, tmp);
     } else {
-        hs_sb_cstr(&sb, "<fn>");
+        char tmp[32];
+        snprintf(tmp, sizeof tmp, "<fn#%" PRIu32 ">", fn->id);
+        hs_sb_cstr(&sb, tmp);
     }
     if (display_out != nullptr) {
         *display_out = hs_dup_cstr(dname != nullptr ? dname : (sb.buf != nullptr ? sb.buf : "<fn>"));
+    }
+    if (fn->ncaptures > 0) {
+        hs_sb_cstr(&sb, "[");
+        for (uint32_t c = 0; c < fn->ncaptures; c++) {
+            if (c > 0) hs_sb_cstr(&sb, ",");
+            ir_slot_id_t cs = fn->captures[c];
+            type_id_t ct = cs < fn->slots.len ? fn->slots.items[cs].type : TYPE_NONE;
+            append_type_sig(&sb, ir, ct, 0);
+        }
+        hs_sb_cstr(&sb, "]");
     }
     hs_sb_cstr(&sb, "(");
     for (uint32_t p = 0; p < fn->nparams; p++) {

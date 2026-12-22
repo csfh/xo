@@ -163,7 +163,8 @@ bool llvmgen_emit_glue_object(arena_t *arena, const ir_module_t *mod_ir,
     bool main_is_list = type_is_list(mod_ir->types, main_ret);
     bool uses_wrapper = main_is_shape || main_ret == TYPE_STR || main_is_list ||
                         type_is_closure(mod_ir->types, main_ret) ||
-                        type_is_sum(mod_ir->types, main_ret);
+                        type_is_sum(mod_ir->types, main_ret) ||
+                        type_is_task(mod_ir->types, main_ret);
     if (out_uses_wrapper != nullptr) {
         *out_uses_wrapper = uses_wrapper;
     }
@@ -282,6 +283,10 @@ bool llvmgen_emit_glue_object(arena_t *arena, const ir_module_t *mod_ir,
         }
         LLVMValueRef ret_code = LLVMBuildSelect(b, is_err, LLVMConstInt(i32_ty, 1, 0),
                                                 base_code, "exitc");
+        LLVMTypeRef shut_ty = nullptr;
+        LLVMValueRef shut_fn = lg_get_rt_fn(mod, ctx, "xo_task_shutdown", i32_ty,
+                                            &i32_ty, 1, &shut_ty);
+        ret_code = LLVMBuildCall2(b, shut_ty, shut_fn, &ret_code, 1, "finexit");
         LLVMBuildRet(b, ret_code);
         LLVMDisposeBuilder(b);
     }
@@ -389,8 +394,22 @@ bool lg_emit_main_value_printer(arena_t *arena, llvmgen_result_t *res,
     }
     if (returns_i32) {
         /* Non-unit, non-integer top-level return values yield exit code 1. */
+        LLVMTypeRef i32_ty = ret_ty;
         int code = res->main_return_type == TYPE_UNIT ? 0 : 1;
-        LLVMBuildRet(builder, LLVMConstInt(ret_ty, (uint64_t)code, 0));
+        LLVMValueRef base = LLVMConstInt(i32_ty, (uint64_t)code, 0);
+        LLVMTypeRef take_ty = nullptr;
+        LLVMValueRef take_fn = lg_get_rt_fn(res->mod, res->ctx, "xo_take_err_exit", i32_ty,
+                                            nullptr, 0, &take_ty);
+        LLVMValueRef err_flag = LLVMBuildCall2(builder, take_ty, take_fn, nullptr, 0, "errf");
+        LLVMValueRef is_err = LLVMBuildICmp(builder, LLVMIntNE, err_flag, LLVMConstInt(i32_ty, 0, 0),
+                                            "iserr");
+        LLVMValueRef ret_code = LLVMBuildSelect(builder, is_err, LLVMConstInt(i32_ty, 1, 0),
+                                                base, "exitc");
+        LLVMTypeRef shut_ty = nullptr;
+        LLVMValueRef shut_fn = lg_get_rt_fn(res->mod, res->ctx, "xo_task_shutdown", i32_ty,
+                                            &i32_ty, 1, &shut_ty);
+        ret_code = LLVMBuildCall2(builder, shut_ty, shut_fn, &ret_code, 1, "finexit");
+        LLVMBuildRet(builder, ret_code);
     } else {
         LLVMBuildRetVoid(builder);
     }

@@ -91,9 +91,19 @@ static void lower_bind_item(lower_t *l, node_id_t item_id) {
     lw_store_symbol(l, sym_id, val);
 }
 
+/* True when an `&` effect block (not merely a `- { ... }` join block) is active. */
+static bool in_effect_block_lower(const lower_t *l) {
+    for (size_t i = l->effects.len; i > 0; i--) {
+        if (!l->effects.items[i - 1].is_join) {
+            return true;
+        }
+    }
+    return false;
+}
+
 /* True when `expr_id` will auto-unwrap a `result(Ok, Err)` call in an effect block. */
 static bool will_unwrap_call(const lower_t *l, node_id_t expr_id) {
-    if (l->effects.len == 0) {
+    if (!in_effect_block_lower(l)) {
         return false;
     }
     const ast_node_t *expr = ast_get(lw_cur_ast(l), expr_id);
@@ -172,7 +182,8 @@ static bool is_printable_type(const type_table_t *types, type_id_t ty) {
     }
     const type_t *t = type_get(types, ty);
     if (t == nullptr || t->kind == TYPE_KIND_FN || t->kind == TYPE_KIND_CLOSURE ||
-        t->kind == TYPE_KIND_FN_PENDING) {
+        t->kind == TYPE_KIND_FN_PENDING || t->kind == TYPE_KIND_TASK ||
+        t->kind == TYPE_KIND_NEVER) {
         return false;
     }
     if (t->kind == TYPE_KIND_LIST) {
@@ -201,8 +212,9 @@ static bool is_printable_type(const type_table_t *types, type_id_t ty) {
     return true;
 }
 
-/* Reports an unhandled top-level error payload to stderr, unwinds scopes, and exits 1. */
-static void lower_main_err_exit(lower_t *l, ir_val_t val, type_id_t val_ty) {
+/* Reports an unhandled top-level error payload to stderr, unwinds scopes from `from_depth`, and exits 1. */
+static void lower_main_err_exit_from(lower_t *l, ir_val_t val, type_id_t val_ty,
+                                     uint32_t from_depth) {
     if (is_printable_type(&l->check->types, val_ty) && val != IR_VAL_NONE) {
         ir_inst_t pin = {
             .op = IR_PRINT,
@@ -234,9 +246,54 @@ static void lower_main_err_exit(lower_t *l, ir_val_t val, type_id_t val_ty) {
         };
         (void)lw_emit_inst(l, pin, false);
     }
-    lw_emit_unwind_scopes(l, 0);
+    lw_emit_unwind_scope_range(l, from_depth, 0);
     lw_set_term(l, (ir_term_t){.kind = IR_TERM_RET, .cond = IR_VAL_NONE,
                                .ret_val = IR_VAL_NONE, .err_exit = true});
+}
+
+static void lower_main_err_exit(lower_t *l, ir_val_t val, type_id_t val_ty) {
+    lower_main_err_exit_from(l, val, val_ty, (uint32_t)l->scope_stack.len);
+}
+
+/* Emits `IR_JOIN_FRAME_ENTER` for a join block frame. */
+static void emit_join_frame_enter(lower_t *l, uint32_t frame_id) {
+    ir_inst_t in = {
+        .op = IR_JOIN_FRAME_ENTER,
+        .tok_op = TOK_EOF,
+        .type = TYPE_UNIT,
+        .aux_type = TYPE_NONE,
+        .scope_id = frame_id,
+    };
+    (void)lw_emit_inst(l, in, false);
+}
+
+/*
+ * Emits `IR_JOIN_FRAME_EXIT` for a join block frame.
+ * When `discard` is true or `owned_err_ty == TYPE_NEVER`, emits a void exit
+ * (`TYPE_UNIT`) that waits for children and discards any child errors.
+ * Otherwise yields `result(unit, owned_err_ty)`.
+ */
+static ir_val_t emit_join_frame_exit(lower_t *l, uint32_t frame_id, type_id_t owned_err_ty,
+                                     bool discard) {
+    type_id_t res_ty = TYPE_UNIT;
+    uint8_t flags = discard ? IR_F_JOIN_DISCARD : 0;
+    if (!discard && owned_err_ty != TYPE_NONE && owned_err_ty != TYPE_NEVER) {
+        res_ty = type_find_result(l->mod->types, TYPE_UNIT, owned_err_ty);
+        if (res_ty == TYPE_NONE) {
+            lw_fail(l, "missing interned result(unit, %" PRIu32 ") for join frame exit",
+                    owned_err_ty);
+            return IR_VAL_NONE;
+        }
+    }
+    ir_inst_t in = {
+        .op = IR_JOIN_FRAME_EXIT,
+        .tok_op = TOK_EOF,
+        .flags = flags,
+        .type = res_ty,
+        .aux_type = TYPE_NONE,
+        .scope_id = frame_id,
+    };
+    return lw_emit_inst(l, in, res_ty != TYPE_UNIT);
 }
 
 /* Wraps an effect exit value into its bound result or plain/union target type. */
@@ -262,27 +319,57 @@ static ir_val_t lw_wrap_effect_value(lower_t *l, const effect_lower_ctx_t *eff,
     return lw_emit_union_wrap(l, payload, arm_ty, eff->bound_ty, is_err ? 1 : 0);
 }
 
-/* Emits the failure exit from inside an `&` effect block. */
+/*
+ * Emits a failure exit from inside `&` / `- { ... }` or from a failed `- h` /
+ * unbound join block. Unwinds every active join frame (waiting for owned tasks
+ * and discarding child errors) down to the nearest bound effect/join block,
+ * or all the way out to the enclosing function/task or `<main>`.
+ */
 static void lower_effect_err_exit(lower_t *l, ir_val_t err_val, type_id_t err_ty) {
+    size_t target_idx = SIZE_MAX;
     for (size_t i = l->effects.len; i > 0; i--) {
-        effect_lower_ctx_t *eff = &l->effects.items[i - 1];
-        if (!eff->bound) {
+        if (l->effects.items[i - 1].bound) {
+            target_idx = i - 1;
+            break;
+        }
+    }
+
+    uint32_t cur_depth = (uint32_t)l->scope_stack.len;
+    size_t stop = target_idx == SIZE_MAX ? 0 : target_idx;
+    for (size_t i = l->effects.len; i > stop; i--) {
+        const effect_lower_ctx_t *eff = &l->effects.items[i - 1];
+        if (!eff->is_join) {
             continue;
         }
+        lw_emit_unwind_scope_range(l, cur_depth, eff->scope_depth);
+        cur_depth = eff->scope_depth;
+        (void)emit_join_frame_exit(l, eff->frame_id, TYPE_NEVER, true);
+    }
+
+    if (target_idx != SIZE_MAX) {
+        effect_lower_ctx_t *eff = &l->effects.items[target_idx];
+        lw_emit_unwind_scope_range(l, cur_depth, eff->scope_depth);
         if (eff->bound_ty != TYPE_UNIT) {
             ir_val_t stored = lw_wrap_effect_value(l, eff, err_val, err_ty, true);
             lw_emit_store_slot(l, eff->bound_slot, stored);
         }
-        lw_emit_unwind_scopes(l, eff->scope_depth);
         lw_emit_br(l, eff->end_bb);
         eff->end_reachable = true;
         return;
     }
+
     if (l->is_main) {
-        lower_main_err_exit(l, err_val, err_ty);
+        lower_main_err_exit_from(l, err_val, err_ty, cur_depth);
         return;
     }
     type_id_t ret_ty = l->inst->return_type;
+    if (l->info->is_task && !type_is_result(&l->check->types, ret_ty)) {
+        /* Error-only task (`ok_type == never`): return the error payload directly. */
+        ir_val_t val = lw_maybe_wrap_sum(l, err_val, err_ty, ret_ty);
+        lw_emit_unwind_scope_range(l, cur_depth, 0);
+        lw_emit_ret(l, val);
+        return;
+    }
     const result_sig_t *rs = type_result_sig(&l->check->types, ret_ty);
     if (rs == nullptr) {
         lw_fail(l, "error propagation in non-result function instance %" PRIu32, l->inst->id);
@@ -291,7 +378,7 @@ static void lower_effect_err_exit(lower_t *l, ir_val_t err_val, type_id_t err_ty
     ir_val_t val = lw_maybe_wrap_sum(l, err_val, err_ty, rs->err);
     val = lw_lower_postconditions(l, val, rs->err, true);
     ir_val_t wrapped = lw_emit_union_wrap(l, val, rs->err, ret_ty, 1);
-    lw_emit_unwind_scopes(l, 0);
+    lw_emit_unwind_scope_range(l, cur_depth, 0);
     lw_emit_ret(l, wrapped);
 }
 
@@ -378,6 +465,26 @@ static void lower_return(lower_t *l, const ast_node_t *node) {
         }
         /* Re-fetch after potential array growth during lowering. */
         eff = &l->effects.items[l->effects.len - 1];
+        if (eff->is_join) {
+            /*
+             * Inside a join block `- { ... }`, capture the yielded value before
+             * waiting for owned tasks in `ok_exit_bb`.
+             */
+            if (eff->bound && eff->ok_slot != UINT32_MAX) {
+                if (node->a == NODE_NONE) {
+                    ir_inst_t u = {.op = IR_CONST_UNIT, .tok_op = TOK_EOF, .type = TYPE_UNIT,
+                                   .aux_type = TYPE_NONE};
+                    val = lw_emit_inst(l, u, true);
+                    val_ty = TYPE_UNIT;
+                }
+                ir_val_t stored = lw_maybe_wrap_sum(l, val, val_ty, eff->ok_ty);
+                lw_emit_store_slot(l, eff->ok_slot, stored);
+            }
+            lw_emit_unwind_scopes(l, eff->scope_depth);
+            lw_emit_br(l, eff->ok_exit_bb);
+            eff->ok_exit_reachable = true;
+            return;
+        }
         if (eff->bound && eff->bound_ty != TYPE_UNIT) {
             ir_val_t stored = lw_wrap_effect_value(l, eff, val, val_ty, false);
             lw_emit_store_slot(l, eff->bound_slot, stored);
@@ -399,7 +506,7 @@ static void lower_return(lower_t *l, const ast_node_t *node) {
             ir_inst_t u = {.op = IR_CONST_UNIT, .tok_op = TOK_EOF, .type = TYPE_UNIT,
                            .aux_type = TYPE_NONE};
             payload = lw_emit_inst(l, u, true);
-            pty = TYPE_UNIT;
+            payload = lw_maybe_wrap_sum(l, payload, TYPE_UNIT, rs->ok);
         } else {
             type_id_t expr_ty = lw_cur_type_of(l, node->a);
             payload = lw_lower_expr(l, node->a);
@@ -417,6 +524,16 @@ static void lower_return(lower_t *l, const ast_node_t *node) {
     if (node->a == NODE_NONE || ret_ty == TYPE_UNIT) {
         if (node->a != NODE_NONE) {
             (void)lw_lower_expr(l, node->a);
+        }
+        if (ret_ty != TYPE_UNIT && type_is_union(&l->check->types, ret_ty)) {
+            /* Bare `^` inside a task whose ok type is a union containing `unit`. */
+            ir_inst_t u = {.op = IR_CONST_UNIT, .tok_op = TOK_EOF, .type = TYPE_UNIT,
+                           .aux_type = TYPE_NONE};
+            ir_val_t uv = lw_emit_inst(l, u, true);
+            ir_val_t wrapped = lw_maybe_wrap_sum(l, uv, TYPE_UNIT, ret_ty);
+            lw_emit_unwind_scopes(l, 0);
+            lw_emit_ret(l, wrapped);
+            return;
         }
         (void)lw_lower_postconditions(l, IR_VAL_NONE, TYPE_UNIT, false);
         lw_emit_unwind_scopes(l, 0);
@@ -449,6 +566,13 @@ static void lower_err_return(lower_t *l, const ast_node_t *node) {
         return;
     }
     type_id_t ret_ty = l->inst->return_type;
+    if (l->info->is_task && !type_is_result(&l->check->types, ret_ty)) {
+        /* Error-only task (`ok_type == never`): return the error payload directly. */
+        val = lw_maybe_wrap_sum(l, val, expr_ty, ret_ty);
+        lw_emit_unwind_scopes(l, 0);
+        lw_emit_ret(l, val);
+        return;
+    }
     const result_sig_t *rs = type_result_sig(&l->check->types, ret_ty);
     if (rs == nullptr) {
         lw_fail(l, "error return in non-result function instance %" PRIu32, l->inst->id);
@@ -540,6 +664,910 @@ static void lower_effect(lower_t *l, node_id_t id, const ast_node_t *node) {
     }
 }
 
+/*
+ * Computes the raw IR return type of a task with handle type `task(ok, err)`:
+ *   - `ok` when `err == never`
+ *   - `err` when `ok == never`
+ *   - `result(ok, err)` when both exist.
+ */
+static type_id_t task_raw_outcome_type(lower_t *l, const task_sig_t *ts) {
+    if (ts->err == TYPE_NEVER) {
+        return ts->ok;
+    }
+    if (ts->ok == TYPE_NEVER) {
+        return ts->err;
+    }
+    type_id_t rty = type_find_result(l->mod->types, ts->ok, ts->err);
+    if (rty == TYPE_NONE) {
+        lw_fail(l, "missing interned result(%" PRIu32 ", %" PRIu32 ") for task",
+                ts->ok, ts->err);
+    }
+    return rty;
+}
+
+/*
+ * Lowers a call-body spawn (`+ f(a, b)`, `+ obj.m(a)`, `+ cl(a)`):
+ * evaluates the callee/receiver/arguments in order in the spawner, synthesizes
+ * a thin `is_task_call_wrapper` `ir_fn_t` whose captures hold those values,
+ * and emits `IR_SPAWN` targeting the wrapper.
+ */
+static ir_val_t lower_spawn_call(lower_t *l, node_id_t spawn_id, node_id_t call_id,
+                                 type_id_t task_ty, const task_sig_t *ts) {
+    const ast_t *ast = l->check->ast;
+    const ast_node_t *call_node = ast_get(ast, call_id);
+    if (call_node == nullptr || call_node->kind != AST_CALL) {
+        lw_fail(l, "spawn call body missing AST_CALL at #%" PRIu32, spawn_id);
+        return IR_VAL_NONE;
+    }
+
+    uint16_t call_flags = lw_cur_flags_of(l, call_id);
+    node_list_t arg_nodes = ast_kids(ast, call_id);
+
+    enum {
+        WRAP_PRINT,
+        WRAP_SLEEP,
+        WRAP_NOW,
+        WRAP_INDIRECT,
+        WRAP_DIRECT,
+    } kind = WRAP_DIRECT;
+
+    type_id_t call_ret = lw_cur_type_of(l, call_id);
+    instance_id_t direct_target = INSTANCE_NONE;
+    bool direct_has_env = false;
+    bool child_err = false;
+    type_id_t indirect_callee_ty = TYPE_NONE;
+    type_id_t print_arg_ty = TYPE_NONE;
+
+    array_t(ir_val_t) cap_vals = {0};
+    array_t(type_id_t) cap_tys = {0};
+
+    if ((call_flags & RESOLVE_F_BUILTIN_PRINT) != 0) {
+        kind = WRAP_PRINT;
+        call_ret = TYPE_UNIT;
+        if (arg_nodes.len != 1) {
+            lw_fail(l, "invalid arity for spawned print");
+            return IR_VAL_NONE;
+        }
+        ir_val_t av = lw_lower_expr(l, arg_nodes.items[0]);
+        print_arg_ty = lw_cur_type_of(l, arg_nodes.items[0]);
+        if (!array_push(l->arena, &cap_vals, av) ||
+            !array_push(l->arena, &cap_tys, print_arg_ty)) {
+            l->oom = true;
+            return IR_VAL_NONE;
+        }
+    } else if ((call_flags & RESOLVE_F_SLEEP_MS) != 0) {
+        kind = WRAP_SLEEP;
+        call_ret = TYPE_UNIT;
+        if (arg_nodes.len != 1) {
+            lw_fail(l, "invalid arity for spawned runtime.sleep_ms");
+            return IR_VAL_NONE;
+        }
+        ir_val_t av = lw_lower_expr(l, arg_nodes.items[0]);
+        if (!array_push(l->arena, &cap_vals, av) ||
+            !array_push(l->arena, &cap_tys, TYPE_I64)) {
+            l->oom = true;
+            return IR_VAL_NONE;
+        }
+    } else if ((call_flags & RESOLVE_F_NOW_MS) != 0) {
+        kind = WRAP_NOW;
+        call_ret = TYPE_I64;
+    } else {
+        type_id_t callee_ty = lw_cur_type_of(l, call_node->a);
+        if (type_is_closure(&l->check->types, callee_ty)) {
+            kind = WRAP_INDIRECT;
+            indirect_callee_ty = callee_ty;
+            ir_val_t cv = lw_lower_expr(l, call_node->a);
+            if (!array_push(l->arena, &cap_vals, cv) ||
+                !array_push(l->arena, &cap_tys, callee_ty)) {
+                l->oom = true;
+                return IR_VAL_NONE;
+            }
+            for (uint32_t i = 0; i < arg_nodes.len; i++) {
+                ir_val_t av = lw_lower_expr(l, arg_nodes.items[i]);
+                type_id_t aty = lw_cur_type_of(l, arg_nodes.items[i]);
+                if (!array_push(l->arena, &cap_vals, av) ||
+                    !array_push(l->arena, &cap_tys, aty)) {
+                    l->oom = true;
+                    return IR_VAL_NONE;
+                }
+            }
+        } else {
+            kind = WRAP_DIRECT;
+            direct_target = lw_cur_call_target(l, call_id);
+            if (direct_target == INSTANCE_NONE || direct_target >= l->check->instances.len) {
+                lw_fail(l, "missing call target for spawned call #%" PRIu32, call_id);
+                return IR_VAL_NONE;
+            }
+            const fn_instance_t *tinst = l->check->instances.items[direct_target];
+            const fn_info_t *tinfo = &l->check->names.fns.items[tinst->fn_info];
+            call_ret = tinst->return_type;
+            child_err = tinst->spawned_err_types.len > 0;
+
+            if (tinfo->captures.len > 0) {
+                direct_has_env = true;
+                bool caller_owns_caps = (l->inst->key.fn.node == tinfo->parent_fn);
+                if (!caller_owns_caps && l->info->captures.len > 0) {
+                    bool all_match = true;
+                    for (size_t ci = 0; ci < tinfo->captures.len; ci++) {
+                        symbol_id_t want_root = tinfo->captures.items[ci].root_sym;
+                        bool found = false;
+                        for (size_t cj = 0; cj < l->info->captures.len; cj++) {
+                            if (l->info->captures.items[cj].root_sym == want_root) {
+                                found = true;
+                                break;
+                            }
+                        }
+                        if (!found) {
+                            all_match = false;
+                            break;
+                        }
+                    }
+                    caller_owns_caps = all_match;
+                }
+                ir_val_t env_val = IR_VAL_NONE;
+                type_id_t env_ty = callee_ty;
+                if (caller_owns_caps) {
+                    type_id_t fty = TYPE_NONE;
+                    for (size_t ti = 0; ti < l->check->types.types.len; ti++) {
+                        if (type_fn_node(&l->check->types, (type_id_t)ti) == tinfo->node) {
+                            fty = (type_id_t)ti;
+                            break;
+                        }
+                    }
+                    if (fty == TYPE_NONE) {
+                        lw_fail(l, "missing function type for spawned capturing fn #%" PRIu32,
+                                tinfo->node);
+                        return IR_VAL_NONE;
+                    }
+                    env_ty = fty;
+                    env_val = lw_emit_closure_new_for(l, direct_target, fty);
+                } else {
+                    env_val = lw_lower_expr(l, call_node->a);
+                }
+                if (!array_push(l->arena, &cap_vals, env_val) ||
+                    !array_push(l->arena, &cap_tys, env_ty)) {
+                    l->oom = true;
+                    return IR_VAL_NONE;
+                }
+            }
+
+            const ast_node_t *callee = ast_get(ast, call_node->a);
+            bool is_method = callee != nullptr &&
+                             ((callee->kind == AST_FIELD &&
+                               (lw_cur_flags_of(l, call_node->a) & RESOLVE_F_MOD_REF) == 0) ||
+                              (callee->kind == AST_RECEIVER && callee->a != NODE_NONE));
+            if (is_method) {
+                ir_val_t rv = IR_VAL_NONE;
+                type_id_t rty = TYPE_NONE;
+                if (callee->kind == AST_RECEIVER) {
+                    rv = l->in_post ? lw_load_result(l)
+                                    : lw_load_receiver(l, lw_cur_shape_of(l, call_node->a));
+                    rty = l->in_post ? l->result_type
+                                     : lw_lookup_shape_type(l, lw_cur_shape_of(l, call_node->a));
+                } else {
+                    rv = lw_lower_expr(l, callee->a);
+                    rty = lw_cur_type_of(l, callee->a);
+                }
+                if (!array_push(l->arena, &cap_vals, rv) ||
+                    !array_push(l->arena, &cap_tys, rty)) {
+                    l->oom = true;
+                    return IR_VAL_NONE;
+                }
+            }
+            for (uint32_t i = 0; i < arg_nodes.len; i++) {
+                ir_val_t av = lw_lower_expr(l, arg_nodes.items[i]);
+                type_id_t aty = lw_cur_type_of(l, arg_nodes.items[i]);
+                if (!array_push(l->arena, &cap_vals, av) ||
+                    !array_push(l->arena, &cap_tys, aty)) {
+                    l->oom = true;
+                    return IR_VAL_NONE;
+                }
+            }
+        }
+    }
+    if (l->oom || l->error != nullptr) {
+        return IR_VAL_NONE;
+    }
+
+    type_id_t raw_ret = task_raw_outcome_type(l, ts);
+    if (l->oom || l->error != nullptr) {
+        return IR_VAL_NONE;
+    }
+
+    /* Synthesize the wrapper `ir_fn_t` for the call body. */
+    instance_id_t wrap_id = (instance_id_t)l->mod->fns.len;
+    ir_fn_t w = {
+        .id = wrap_id,
+        .node = spawn_id,
+        .return_type = raw_ret,
+        .has_err_return = ts->err != TYPE_NEVER,
+        .is_task = true,
+        .is_task_call_wrapper = true,
+        .has_unjoined_err_children = child_err,
+        .task_ok_type = ts->ok,
+        .task_err_type = ts->err,
+        .shape = SHAPE_NONE,
+        .recv_slot = UINT32_MAX,
+    };
+    uint32_t ncaps = (uint32_t)cap_tys.len;
+    if (ncaps > 0) {
+        w.captures = arena_alloc(l->arena, ncaps * sizeof *w.captures);
+        if (w.captures == nullptr || !array_reserve(l->arena, &w.slots, ncaps)) {
+            l->oom = true;
+            return IR_VAL_NONE;
+        }
+        for (uint32_t i = 0; i < ncaps; i++) {
+            ir_slot_t sl = {
+                .type = cap_tys.items[i],
+                .scope_id = 0,
+                .kind = BIND_DOLLAR,
+                .alloc_kind = IR_ALLOC_NONE,
+                .alloc_scope = UINT32_MAX,
+            };
+            (void)array_push(l->arena, &w.slots, sl);
+            w.captures[i] = i;
+        }
+        w.ncaptures = ncaps;
+    }
+
+    /* Build the wrapper body using a temporary sub-lowerer targeting `&w`. */
+    lower_t wl = {
+        .arena = l->arena,
+        .check = l->check,
+        .mod = l->mod,
+        .fn = &w,
+        .node = spawn_id,
+        .result_slot = UINT32_MAX,
+    };
+    wl.cur_bb = lw_new_block(&wl, "entry");
+    if (!array_push(l->arena, &wl.scope_stack, 0u)) {
+        l->oom = true;
+        return IR_VAL_NONE;
+    }
+    lw_emit_scope_enter(&wl, 0u);
+
+    ir_val_t *loaded = ncaps > 0 ? arena_alloc(l->arena, ncaps * sizeof *loaded) : nullptr;
+    if (ncaps > 0 && loaded == nullptr) {
+        l->oom = true;
+        return IR_VAL_NONE;
+    }
+    for (uint32_t i = 0; i < ncaps; i++) {
+        loaded[i] = lw_emit_load_slot(&wl, i, cap_tys.items[i]);
+    }
+
+    ir_val_t rv = IR_VAL_NONE;
+    switch (kind) {
+    case WRAP_PRINT: {
+        ir_inst_t in = {
+            .op = IR_PRINT,
+            .tok_op = TOK_EOF,
+            .type = TYPE_UNIT,
+            .aux_type = print_arg_ty,
+            .unop = {.operand = loaded[0]},
+        };
+        (void)lw_emit_inst(&wl, in, false);
+        break;
+    }
+    case WRAP_SLEEP: {
+        ir_inst_t in = {
+            .op = IR_SLEEP_MS,
+            .tok_op = TOK_EOF,
+            .type = TYPE_UNIT,
+            .aux_type = TYPE_I64,
+            .unop = {.operand = loaded[0]},
+        };
+        (void)lw_emit_inst(&wl, in, false);
+        break;
+    }
+    case WRAP_NOW: {
+        ir_inst_t in = {
+            .op = IR_NOW_MS,
+            .tok_op = TOK_EOF,
+            .type = TYPE_I64,
+            .aux_type = TYPE_NONE,
+        };
+        rv = lw_emit_inst(&wl, in, true);
+        break;
+    }
+    case WRAP_INDIRECT: {
+        uint32_t astart = (uint32_t)w.args.len;
+        for (uint32_t i = 1; i < ncaps; i++) {
+            if (!array_push(l->arena, &w.args, loaded[i])) {
+                l->oom = true;
+                return IR_VAL_NONE;
+            }
+        }
+        ir_inst_t in = {
+            .op = IR_CALL_INDIRECT,
+            .tok_op = TOK_EOF,
+            .type = call_ret,
+            .aux_type = indirect_callee_ty,
+            .call_indirect = {
+                .callee = loaded[0],
+                .arg_start = astart,
+                .arg_count = ncaps - 1,
+            },
+        };
+        rv = lw_emit_inst(&wl, in, true);
+        break;
+    }
+    case WRAP_DIRECT: {
+        uint32_t first_arg = direct_has_env ? 1u : 0u;
+        uint32_t astart = (uint32_t)w.args.len;
+        for (uint32_t i = first_arg; i < ncaps; i++) {
+            if (!array_push(l->arena, &w.args, loaded[i])) {
+                l->oom = true;
+                return IR_VAL_NONE;
+            }
+        }
+        ir_inst_t in = {
+            .op = IR_CALL,
+            .tok_op = TOK_EOF,
+            .type = call_ret,
+            .aux_type = TYPE_NONE,
+            .call = {
+                .target = direct_target,
+                .arg_start = astart,
+                .arg_count = ncaps - first_arg,
+                .env = direct_has_env ? loaded[0] : IR_VAL_NONE,
+            },
+        };
+        rv = lw_emit_inst(&wl, in, true);
+        break;
+    }
+    }
+
+    if (raw_ret == call_ret) {
+        lw_emit_scope_exit(&wl, 0u);
+        lw_emit_ret(&wl, call_ret == TYPE_UNIT ? IR_VAL_NONE : rv);
+    } else if (call_ret == TYPE_UNIT) {
+        ir_inst_t u = {.op = IR_CONST_UNIT, .tok_op = TOK_EOF, .type = TYPE_UNIT,
+                       .aux_type = TYPE_NONE};
+        ir_val_t uv = lw_emit_inst(&wl, u, true);
+        ir_val_t wrapped = lw_emit_union_wrap(&wl, uv, TYPE_UNIT, raw_ret, 0);
+        lw_emit_scope_exit(&wl, 0u);
+        lw_emit_ret(&wl, wrapped);
+    } else if (!type_is_result(l->mod->types, call_ret)) {
+        ir_val_t wrapped = lw_emit_union_wrap(&wl, rv, call_ret, raw_ret, 0);
+        lw_emit_scope_exit(&wl, 0u);
+        lw_emit_ret(&wl, wrapped);
+    } else {
+        /* Widen `result(Ok, E)` into `result(Ok, union(E, str))`. */
+        const result_sig_t *crs = type_result_sig(l->mod->types, call_ret);
+        const result_sig_t *wrs = type_result_sig(l->mod->types, raw_ret);
+        ir_slot_id_t res_slot = lw_alloc_temp_slot(&wl, call_ret);
+        lw_emit_store_slot(&wl, res_slot, rv);
+        ir_val_t r0 = lw_emit_load_slot(&wl, res_slot, call_ret);
+        ir_val_t tag = lw_emit_inst(&wl, (ir_inst_t){
+            .op = IR_UNION_TAG, .tok_op = TOK_EOF, .type = TYPE_UI8,
+            .aux_type = call_ret, .unop = {.operand = r0},
+        }, true);
+        ir_val_t zero = lw_emit_inst(&wl, (ir_inst_t){
+            .op = IR_CONST_INT, .tok_op = TOK_EOF, .type = TYPE_UI8,
+            .aux_type = TYPE_NONE, .ival = 0,
+        }, true);
+        ir_val_t is_ok = lw_emit_binop(&wl, TOK_EQ_EQ, TYPE_UI8, TYPE_BOOL, tag, zero);
+        ir_block_id_t ok_bb = lw_new_block(&wl, "wrap.ok");
+        ir_block_id_t err_bb = lw_new_block(&wl, "wrap.err");
+        lw_emit_cond_br(&wl, is_ok, ok_bb, err_bb);
+
+        wl.cur_bb = ok_bb;
+        ir_val_t ok_pay = IR_VAL_NONE;
+        if (crs->ok == TYPE_UNIT) {
+            ok_pay = lw_emit_inst(&wl, (ir_inst_t){
+                .op = IR_CONST_UNIT, .tok_op = TOK_EOF, .type = TYPE_UNIT,
+                .aux_type = TYPE_NONE,
+            }, true);
+        } else {
+            ir_val_t r1 = lw_emit_load_slot(&wl, res_slot, call_ret);
+            ok_pay = lw_emit_inst(&wl, (ir_inst_t){
+                .op = IR_UNION_UNWRAP, .tok_op = TOK_EOF, .type = crs->ok,
+                .aux_type = call_ret, .union_op = {.operand = r1, .variant_idx = 0},
+            }, true);
+        }
+        ir_val_t ok_w = lw_emit_union_wrap(&wl, ok_pay, wrs->ok, raw_ret, 0);
+        lw_emit_scope_exit(&wl, 0u);
+        lw_emit_ret(&wl, ok_w);
+
+        wl.cur_bb = err_bb;
+        ir_val_t err_pay = IR_VAL_NONE;
+        if (crs->err == TYPE_UNIT) {
+            err_pay = lw_emit_inst(&wl, (ir_inst_t){
+                .op = IR_CONST_UNIT, .tok_op = TOK_EOF, .type = TYPE_UNIT,
+                .aux_type = TYPE_NONE,
+            }, true);
+        } else {
+            ir_val_t r2 = lw_emit_load_slot(&wl, res_slot, call_ret);
+            err_pay = lw_emit_inst(&wl, (ir_inst_t){
+                .op = IR_UNION_UNWRAP, .tok_op = TOK_EOF, .type = crs->err,
+                .aux_type = call_ret, .union_op = {.operand = r2, .variant_idx = 1},
+            }, true);
+        }
+        err_pay = lw_maybe_wrap_sum(&wl, err_pay, crs->err, wrs->err);
+        ir_val_t err_w = lw_emit_union_wrap(&wl, err_pay, wrs->err, raw_ret, 1);
+        lw_emit_scope_exit(&wl, 0u);
+        lw_emit_ret(&wl, err_w);
+    }
+
+    lw_finalize_fn(&wl);
+    if (wl.oom) {
+        l->oom = true;
+        return IR_VAL_NONE;
+    }
+    if (wl.error != nullptr) {
+        l->error = wl.error;
+        return IR_VAL_NONE;
+    }
+    if (!array_push(l->arena, &l->mod->fns, w)) {
+        l->oom = true;
+        return IR_VAL_NONE;
+    }
+    /* Refresh `l->fn` in case `mod->fns` reallocated. */
+    l->fn = &l->mod->fns.items[l->inst->id];
+
+    uint32_t arg_start = (uint32_t)l->fn->args.len;
+    for (uint32_t i = 0; i < ncaps; i++) {
+        if (!array_push(l->arena, &l->fn->args, cap_vals.items[i])) {
+            l->oom = true;
+            return IR_VAL_NONE;
+        }
+    }
+    ir_inst_t sin = {
+        .op = IR_SPAWN,
+        .tok_op = TOK_EOF,
+        .type = task_ty,
+        .aux_type = TYPE_NONE,
+        .spawn = {
+            .target = wrap_id,
+            .arg_start = arg_start,
+            .arg_count = ncaps,
+        },
+    };
+    return lw_emit_inst(l, sin, true);
+}
+
+static void lower_spawn(lower_t *l, node_id_t id, const ast_node_t *node) {
+    type_id_t task_ty = lw_cur_type_of(l, id);
+    const task_sig_t *ts = type_task_sig(&l->check->types, task_ty);
+    if (ts == nullptr) {
+        lw_fail(l, "spawn #%" PRIu32 " missing task handle type", id);
+        return;
+    }
+
+    const ast_node_t *body = ast_get(l->check->ast, node->b);
+    ir_val_t handle = IR_VAL_NONE;
+    if (body != nullptr && (body->kind == AST_BLOCK || body->kind == AST_CLOSURE)) {
+        instance_id_t target = lw_cur_call_target(l, id);
+        if (target == INSTANCE_NONE || target >= l->check->instances.len) {
+            lw_fail(l, "missing task body instance for spawn #%" PRIu32, id);
+            return;
+        }
+        const fn_instance_t *tinst = l->check->instances.items[target];
+        const fn_info_t *tinfo = &l->check->names.fns.items[tinst->fn_info];
+        uint32_t ncaps = (uint32_t)tinfo->captures.len;
+        ir_val_t *vals = ncaps > 0 ? arena_alloc(l->arena, ncaps * sizeof *vals) : nullptr;
+        if (ncaps > 0 && vals == nullptr) {
+            l->oom = true;
+            return;
+        }
+        for (uint32_t i = 0; i < ncaps; i++) {
+            vals[i] = lw_load_capture_arg(l, tinfo->node, i,
+                                          tinfo->captures.items[i].outer_sym,
+                                          tinfo->captures.items[i].root_sym);
+            if (l->oom || l->error != nullptr) {
+                return;
+            }
+        }
+        uint32_t arg_start = (uint32_t)l->fn->args.len;
+        for (uint32_t i = 0; i < ncaps; i++) {
+            if (!array_push(l->arena, &l->fn->args, vals[i])) {
+                l->oom = true;
+                return;
+            }
+        }
+        ir_inst_t sin = {
+            .op = IR_SPAWN,
+            .tok_op = TOK_EOF,
+            .type = task_ty,
+            .aux_type = TYPE_NONE,
+            .spawn = {
+                .target = target,
+                .arg_start = arg_start,
+                .arg_count = ncaps,
+            },
+        };
+        handle = lw_emit_inst(l, sin, true);
+    } else if (body != nullptr && body->kind == AST_CALL) {
+        handle = lower_spawn_call(l, id, node->b, task_ty, ts);
+    } else {
+        lw_fail(l, "invalid spawn body at #%" PRIu32, id);
+        return;
+    }
+
+    if (l->oom || l->error != nullptr) {
+        return;
+    }
+    if (node->a != NODE_NONE) {
+        symbol_id_t sym_id = check_symbol_of(l->check, l->inst->id, id);
+        lw_store_symbol(l, sym_id, handle);
+    }
+}
+
+static void lower_join_block(lower_t *l, node_id_t id, const ast_node_t *node) {
+    bool is_bound = node->a != NODE_NONE;
+    type_id_t bound_ty = TYPE_NONE;
+    ir_slot_id_t bound_slot = UINT32_MAX;
+    if (is_bound) {
+        symbol_id_t sym_id = check_symbol_of(l->check, l->inst->id, id);
+        if (sym_id == SYMBOL_NONE || sym_id >= l->check->names.symbols.len) {
+            lw_fail(l, "missing symbol for bound join block #%" PRIu32, id);
+            return;
+        }
+        const symbol_t *sym = &l->check->names.symbols.items[sym_id];
+        if (sym->fn != l->inst->key.fn.node || sym->slot.index >= l->inst->nslots) {
+            lw_fail(l, "slot out of range for bound join block #%" PRIu32, id);
+            return;
+        }
+        bound_slot = sym->slot.index;
+        bound_ty = l->inst->slot_types[bound_slot];
+    }
+
+    type_id_t owned_err_ty = check_join_owned_err(l->check, l->inst->id, id);
+    if (owned_err_ty == TYPE_NONE) {
+        owned_err_ty = TYPE_NEVER;
+    }
+    bool wraps_result = is_bound && check_effect_wraps_result(l->check, l->inst->id, id);
+
+    /*
+     * Determine the ok value slot (if any) used to hold the block's yielded
+     * value while waiting for owned tasks at `IR_JOIN_FRAME_EXIT`.
+     */
+    type_id_t ok_ty = TYPE_UNIT;
+    ir_slot_id_t ok_slot = UINT32_MAX;
+    if (is_bound) {
+        if (wraps_result) {
+            const result_sig_t *rs = type_result_sig(&l->check->types, bound_ty);
+            if (rs != nullptr) {
+                ok_ty = rs->ok;
+            }
+        } else if (owned_err_ty == TYPE_NEVER) {
+            ok_ty = bound_ty;
+        } else {
+            ok_ty = TYPE_NEVER;
+        }
+        if (ok_ty != TYPE_UNIT && ok_ty != TYPE_NEVER && ok_ty != TYPE_NONE) {
+            ok_slot = lw_alloc_temp_slot(l, ok_ty);
+        }
+    }
+
+    uint32_t frame_id = l->next_join_frame++;
+    ir_block_id_t ok_exit_bb = lw_new_block(l, "join.ok_exit");
+    ir_block_id_t end_bb = lw_new_block(l, "join.end");
+    uint32_t outer_depth = (uint32_t)l->scope_stack.len;
+
+    /* Bracket the block's lexical scope with `IR_JOIN_FRAME_ENTER` / `EXIT`. */
+    emit_join_frame_enter(l, frame_id);
+
+    effect_lower_ctx_t ctx = {
+        .bound = is_bound,
+        .is_join = true,
+        .wraps_result = wraps_result,
+        .frame_id = frame_id,
+        .owned_err_ty = owned_err_ty,
+        .bound_ty = bound_ty,
+        .bound_slot = bound_slot,
+        .ok_ty = ok_ty,
+        .ok_slot = ok_slot,
+        .end_bb = end_bb,
+        .ok_exit_bb = ok_exit_bb,
+        .scope_depth = outer_depth,
+        .end_reachable = false,
+        .ok_exit_reachable = false,
+    };
+    if (!array_push(l->arena, &l->effects, ctx)) {
+        l->oom = true;
+        return;
+    }
+
+    const ast_node_t *block = ast_get(l->check->ast, node->b);
+    uint32_t scope_id = (block != nullptr && block->kind == AST_BLOCK &&
+                         node->b < l->check->ast->nodes.len)
+                            ? l->check->names.scope_of[node->b]
+                            : UINT32_MAX;
+    bool pushed = false;
+    if (scope_id != UINT32_MAX) {
+        if (!array_push(l->arena, &l->scope_stack, scope_id)) {
+            l->oom = true;
+            l->effects.len--;
+            return;
+        }
+        lw_emit_scope_enter(l, scope_id);
+        pushed = true;
+    }
+
+    if (block != nullptr && block->kind == AST_BLOCK) {
+        lw_lower_stmts(l, node->b);
+    }
+
+    if (!l->oom && l->error == nullptr && !lw_cur_terminated(l)) {
+        if (is_bound && ok_slot != UINT32_MAX) {
+            ir_inst_t u = {.op = IR_CONST_UNIT, .tok_op = TOK_EOF, .type = TYPE_UNIT,
+                           .aux_type = TYPE_NONE};
+            ir_val_t uv = lw_emit_inst(l, u, true);
+            ir_val_t stored = lw_maybe_wrap_sum(l, uv, TYPE_UNIT, ok_ty);
+            lw_emit_store_slot(l, ok_slot, stored);
+        }
+        if (pushed) {
+            lw_emit_scope_exit(l, scope_id);
+        }
+        lw_emit_br(l, ok_exit_bb);
+        l->effects.items[l->effects.len - 1].ok_exit_reachable = true;
+    }
+    if (pushed) {
+        l->scope_stack.len--;
+    }
+
+    /* Pop this join frame before emitting `ok_exit_bb` so unbound owned errors propagate outward. */
+    effect_lower_ctx_t done = l->effects.items[--l->effects.len];
+
+    if (!l->oom && l->error == nullptr && done.ok_exit_reachable) {
+        l->cur_bb = ok_exit_bb;
+        ir_val_t jf = emit_join_frame_exit(l, frame_id, owned_err_ty, false);
+        if (owned_err_ty != TYPE_NEVER) {
+            type_id_t jf_ty = type_find_result(l->mod->types, TYPE_UNIT, owned_err_ty);
+            ir_slot_id_t jf_slot = lw_alloc_temp_slot(l, jf_ty);
+            lw_emit_store_slot(l, jf_slot, jf);
+            ir_val_t j0 = lw_emit_load_slot(l, jf_slot, jf_ty);
+            ir_val_t tag = lw_emit_inst(l, (ir_inst_t){
+                .op = IR_UNION_TAG, .tok_op = TOK_EOF, .type = TYPE_UI8,
+                .aux_type = jf_ty, .unop = {.operand = j0},
+            }, true);
+            ir_val_t zero = lw_emit_inst(l, (ir_inst_t){
+                .op = IR_CONST_INT, .tok_op = TOK_EOF, .type = TYPE_UI8,
+                .aux_type = TYPE_NONE, .ival = 0,
+            }, true);
+            ir_val_t is_ok = lw_emit_binop(l, TOK_EQ_EQ, TYPE_UI8, TYPE_BOOL, tag, zero);
+
+            ir_block_id_t ok_done_bb = lw_new_block(l, "join.ok_done");
+            ir_block_id_t owned_err_bb = lw_new_block(l, "join.owned_err");
+            lw_emit_cond_br(l, is_ok, ok_done_bb, owned_err_bb);
+
+            l->cur_bb = owned_err_bb;
+            ir_val_t err_val = IR_VAL_NONE;
+            if (owned_err_ty == TYPE_UNIT) {
+                err_val = lw_emit_inst(l, (ir_inst_t){
+                    .op = IR_CONST_UNIT, .tok_op = TOK_EOF, .type = TYPE_UNIT,
+                    .aux_type = TYPE_NONE,
+                }, true);
+            } else {
+                ir_val_t j1 = lw_emit_load_slot(l, jf_slot, jf_ty);
+                err_val = lw_emit_inst(l, (ir_inst_t){
+                    .op = IR_UNION_UNWRAP, .tok_op = TOK_EOF, .type = owned_err_ty,
+                    .aux_type = jf_ty, .union_op = {.operand = j1, .variant_idx = 1},
+                }, true);
+            }
+            if (is_bound) {
+                if (bound_ty != TYPE_UNIT) {
+                    ir_val_t stored = lw_wrap_effect_value(l, &done, err_val, owned_err_ty, true);
+                    lw_emit_store_slot(l, bound_slot, stored);
+                }
+                lw_emit_br(l, end_bb);
+                done.end_reachable = true;
+            } else {
+                lower_effect_err_exit(l, err_val, owned_err_ty);
+            }
+
+            l->cur_bb = ok_done_bb;
+        }
+        if (is_bound && bound_ty != TYPE_UNIT) {
+            ir_val_t ok_val = IR_VAL_NONE;
+            if (ok_slot != UINT32_MAX) {
+                ok_val = lw_emit_load_slot(l, ok_slot, ok_ty);
+            }
+            ir_val_t stored = lw_wrap_effect_value(l, &done, ok_val, ok_ty, false);
+            lw_emit_store_slot(l, bound_slot, stored);
+        }
+        lw_emit_br(l, end_bb);
+        done.end_reachable = true;
+    }
+
+    if (done.end_reachable) {
+        l->cur_bb = end_bb;
+    }
+}
+
+static void lower_join_handle(lower_t *l, node_id_t id, const ast_node_t *node) {
+    bool is_bound = node->a != NODE_NONE;
+    bool unwraps = is_bound && check_join_unwraps(l->check, l->inst->id, id);
+    type_id_t handle_ty = lw_cur_type_of(l, node->b);
+    const task_sig_t *ts = type_task_sig(&l->check->types, handle_ty);
+    if (ts == nullptr) {
+        lw_fail(l, "join #%" PRIu32 " expected task handle type", id);
+        return;
+    }
+    ir_val_t handle = lw_lower_expr(l, node->b);
+    if (l->oom || l->error != nullptr) {
+        return;
+    }
+
+    type_id_t raw_ty = task_raw_outcome_type(l, ts);
+    if (l->oom || l->error != nullptr) {
+        return;
+    }
+    ir_inst_t jin = {
+        .op = IR_JOIN,
+        .tok_op = TOK_EOF,
+        .type = raw_ty,
+        .aux_type = handle_ty,
+        .unop = {.operand = handle},
+    };
+    ir_val_t raw = lw_emit_inst(l, jin, raw_ty != TYPE_UNIT);
+
+    if (ts->err == TYPE_NEVER) {
+        if (is_bound && ts->ok != TYPE_UNIT) {
+            symbol_id_t sym_id = check_symbol_of(l->check, l->inst->id, id);
+            lw_store_symbol(l, sym_id, raw);
+        }
+        return;
+    }
+    if (ts->ok == TYPE_NEVER) {
+        if (is_bound && !unwraps) {
+            symbol_id_t sym_id = check_symbol_of(l->check, l->inst->id, id);
+            lw_store_symbol(l, sym_id, raw);
+        } else {
+            lower_effect_err_exit(l, raw, ts->err);
+        }
+        return;
+    }
+    /* Both ok and err exist: `raw` has type `result(Ok, Err)`. */
+    if (is_bound && !unwraps) {
+        symbol_id_t sym_id = check_symbol_of(l->check, l->inst->id, id);
+        lw_store_symbol(l, sym_id, raw);
+        return;
+    }
+
+    /* Unbound `- h` or auto-unwrapped `- r = h` inside `&`: branch on ok vs err. */
+    ir_slot_id_t res_slot = lw_alloc_temp_slot(l, raw_ty);
+    lw_emit_store_slot(l, res_slot, raw);
+    ir_val_t r0 = lw_emit_load_slot(l, res_slot, raw_ty);
+    ir_val_t tag = lw_emit_inst(l, (ir_inst_t){
+        .op = IR_UNION_TAG, .tok_op = TOK_EOF, .type = TYPE_UI8,
+        .aux_type = raw_ty, .unop = {.operand = r0},
+    }, true);
+    ir_val_t zero = lw_emit_inst(l, (ir_inst_t){
+        .op = IR_CONST_INT, .tok_op = TOK_EOF, .type = TYPE_UI8,
+        .aux_type = TYPE_NONE, .ival = 0,
+    }, true);
+    ir_val_t is_ok = lw_emit_binop(l, TOK_EQ_EQ, TYPE_UI8, TYPE_BOOL, tag, zero);
+
+    ir_block_id_t ok_bb = lw_new_block(l, "join.ok");
+    ir_block_id_t err_bb = lw_new_block(l, "join.err");
+    lw_emit_cond_br(l, is_ok, ok_bb, err_bb);
+
+    l->cur_bb = err_bb;
+    ir_val_t err_val = IR_VAL_NONE;
+    if (ts->err == TYPE_UNIT) {
+        err_val = lw_emit_inst(l, (ir_inst_t){
+            .op = IR_CONST_UNIT, .tok_op = TOK_EOF, .type = TYPE_UNIT,
+            .aux_type = TYPE_NONE,
+        }, true);
+    } else {
+        ir_val_t r_err = lw_emit_load_slot(l, res_slot, raw_ty);
+        err_val = lw_emit_inst(l, (ir_inst_t){
+            .op = IR_UNION_UNWRAP, .tok_op = TOK_EOF, .type = ts->err,
+            .aux_type = raw_ty, .union_op = {.operand = r_err, .variant_idx = 1},
+        }, true);
+    }
+    lower_effect_err_exit(l, err_val, ts->err);
+
+    l->cur_bb = ok_bb;
+    if (is_bound && ts->ok != TYPE_UNIT) {
+        ir_val_t r_ok = lw_emit_load_slot(l, res_slot, raw_ty);
+        ir_val_t ok_val = lw_emit_inst(l, (ir_inst_t){
+            .op = IR_UNION_UNWRAP, .tok_op = TOK_EOF, .type = ts->ok,
+            .aux_type = raw_ty, .union_op = {.operand = r_ok, .variant_idx = 0},
+        }, true);
+        symbol_id_t sym_id = check_symbol_of(l->check, l->inst->id, id);
+        lw_store_symbol(l, sym_id, ok_val);
+    }
+}
+
+static void lower_join(lower_t *l, node_id_t id, const ast_node_t *node) {
+    const ast_node_t *body = ast_get(l->check->ast, node->b);
+    if (body != nullptr && body->kind == AST_BLOCK) {
+        lower_join_block(l, id, node);
+    } else {
+        lower_join_handle(l, id, node);
+    }
+}
+
+/*
+ * Unwinds scopes and any intervening `- { ... }` join frames on `<` or `>`.
+ * If any exited join frame observes a failed owned task, that failure takes
+ * precedence over the loop jump and routes to the join block's error handler.
+ */
+static void lower_break_or_continue(lower_t *l, node_id_t id, bool is_break) {
+    if (l->loops.len == 0) {
+        lw_fail(l, "%s outside loop at node #%" PRIu32, is_break ? "break" : "continue", id);
+        return;
+    }
+    loop_ctx_t *loop = &l->loops.items[l->loops.len - 1];
+    if (is_break) {
+        loop->has_break = true;
+    }
+    ir_block_id_t target_bb = is_break ? loop->break_bb : loop->continue_bb;
+    uint32_t loop_scope_depth = loop->scope_depth;
+    uint32_t loop_eff_depth = loop->effect_depth;
+
+    uint32_t cur_depth = (uint32_t)l->scope_stack.len;
+    size_t saved_scopes = l->scope_stack.len;
+    size_t saved_eff_len = l->effects.len;
+    for (size_t ei = saved_eff_len; ei > loop_eff_depth; ei--) {
+        effect_lower_ctx_t eff = l->effects.items[ei - 1];
+        if (!eff.is_join) {
+            continue;
+        }
+        lw_emit_unwind_scope_range(l, cur_depth, eff.scope_depth);
+        cur_depth = eff.scope_depth;
+        ir_val_t jf = emit_join_frame_exit(l, eff.frame_id, eff.owned_err_ty, false);
+        if (eff.owned_err_ty != TYPE_NEVER) {
+            type_id_t jf_ty = type_find_result(l->mod->types, TYPE_UNIT, eff.owned_err_ty);
+            l->scope_stack.len = cur_depth;
+            ir_slot_id_t jf_slot = lw_alloc_temp_slot(l, jf_ty);
+            l->scope_stack.len = saved_scopes;
+            lw_emit_store_slot(l, jf_slot, jf);
+            ir_val_t j0 = lw_emit_load_slot(l, jf_slot, jf_ty);
+            ir_val_t tag = lw_emit_inst(l, (ir_inst_t){
+                .op = IR_UNION_TAG, .tok_op = TOK_EOF, .type = TYPE_UI8,
+                .aux_type = jf_ty, .unop = {.operand = j0},
+            }, true);
+            ir_val_t zero = lw_emit_inst(l, (ir_inst_t){
+                .op = IR_CONST_INT, .tok_op = TOK_EOF, .type = TYPE_UI8,
+                .aux_type = TYPE_NONE, .ival = 0,
+            }, true);
+            ir_val_t is_ok = lw_emit_binop(l, TOK_EQ_EQ, TYPE_UI8, TYPE_BOOL, tag, zero);
+
+            ir_block_id_t ok_bb = lw_new_block(l, "join.jump_ok");
+            ir_block_id_t err_bb = lw_new_block(l, "join.jump_err");
+            lw_emit_cond_br(l, is_ok, ok_bb, err_bb);
+
+            l->cur_bb = err_bb;
+            ir_val_t err_val = IR_VAL_NONE;
+            if (eff.owned_err_ty == TYPE_UNIT) {
+                err_val = lw_emit_inst(l, (ir_inst_t){
+                    .op = IR_CONST_UNIT, .tok_op = TOK_EOF, .type = TYPE_UNIT,
+                    .aux_type = TYPE_NONE,
+                }, true);
+            } else {
+                ir_val_t j1 = lw_emit_load_slot(l, jf_slot, jf_ty);
+                err_val = lw_emit_inst(l, (ir_inst_t){
+                    .op = IR_UNION_UNWRAP, .tok_op = TOK_EOF, .type = eff.owned_err_ty,
+                    .aux_type = jf_ty, .union_op = {.operand = j1, .variant_idx = 1},
+                }, true);
+            }
+            if (eff.bound) {
+                if (eff.bound_ty != TYPE_UNIT) {
+                    ir_val_t stored = lw_wrap_effect_value(l, &eff, err_val, eff.owned_err_ty, true);
+                    lw_emit_store_slot(l, eff.bound_slot, stored);
+                }
+                lw_emit_br(l, eff.end_bb);
+                l->effects.items[ei - 1].end_reachable = true;
+            } else {
+                /* Shrink `l->effects` and `l->scope_stack` temporarily to reflect already-exited frames. */
+                l->effects.len = ei - 1;
+                l->scope_stack.len = cur_depth;
+                lower_effect_err_exit(l, err_val, eff.owned_err_ty);
+                l->scope_stack.len = saved_scopes;
+                l->effects.len = saved_eff_len;
+            }
+
+            l->cur_bb = ok_bb;
+        }
+    }
+    lw_emit_unwind_scope_range(l, cur_depth, loop_scope_depth);
+    lw_emit_br(l, target_bb);
+}
+
 void lw_lower_stmts(lower_t *l, node_id_t container_id) {
     const ast_t *ast = l->check->ast;
     node_list_t stmts = ast_kids(ast, container_id);
@@ -618,6 +1646,14 @@ void lw_lower_stmts(lower_t *l, node_id_t container_id) {
             lower_effect(l, id, node);
             i++;
             break;
+        case AST_SPAWN:
+            lower_spawn(l, id, node);
+            i++;
+            break;
+        case AST_JOIN:
+            lower_join(l, id, node);
+            i++;
+            break;
         case AST_RETURN:
             lower_return(l, node);
             i++;
@@ -626,29 +1662,14 @@ void lw_lower_stmts(lower_t *l, node_id_t container_id) {
             lower_err_return(l, node);
             i++;
             break;
-        case AST_BREAK: {
-            if (l->loops.len == 0) {
-                lw_fail(l, "break outside loop at node #%" PRIu32, id);
-                return;
-            }
-            loop_ctx_t *loop = &l->loops.items[l->loops.len - 1];
-            loop->has_break = true;
-            lw_emit_unwind_scopes(l, loop->scope_depth);
-            lw_emit_br(l, loop->break_bb);
+        case AST_BREAK:
+            lower_break_or_continue(l, id, true);
             i++;
             break;
-        }
-        case AST_CONTINUE: {
-            if (l->loops.len == 0) {
-                lw_fail(l, "continue outside loop at node #%" PRIu32, id);
-                return;
-            }
-            loop_ctx_t *loop = &l->loops.items[l->loops.len - 1];
-            lw_emit_unwind_scopes(l, loop->scope_depth);
-            lw_emit_br(l, loop->continue_bb);
+        case AST_CONTINUE:
+            lower_break_or_continue(l, id, false);
             i++;
             break;
-        }
         case AST_EXPR_STMT:
             (void)lw_lower_effect_rhs(l, node->a, nullptr, false);
             i++;
