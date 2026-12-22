@@ -347,6 +347,7 @@ void smt_add_writer(smt_enc_t *e, smt_arr_t *arr, uint32_t task_idx, uint32_t fr
                     const char *ref, const char *active, const char *why);
 void smt_remove_task_writers(smt_enc_t *e, smt_state_t *st, uint32_t task_idx);
 void smt_remove_frame_writers(smt_enc_t *e, smt_state_t *st, uint32_t frame_uid);
+void smt_narrow_joined_writers(smt_frame_t *f, const char *hterm);
 void smt_forget_arr_ref(smt_frame_t *f, uint32_t list, bool is_len, const char *ref,
                         const char *why);
 void smt_forget_arr_ref_if(smt_frame_t *f, uint32_t list, bool is_len, const char *ref,

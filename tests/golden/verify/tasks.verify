@@ -71,4 +71,14 @@ unknown header_side_effect_spawn_race()
 ok      spawn_and_false([i64]): 1 obligation
 unknown concurrent_pusher_list_loop_race()
   tasks.xo:627: postcondition of 'concurrent_pusher_list_loop_race': ^ . == 1, at tasks.xo:645: cannot be proven; it depends on a list concurrently written by a task
-27 ok, 0 failed, 21 unknown
+ok      cond_spawn_join_same_path_ok(bool): 4 obligations
+ok      cond_spawn_then_join_always_ok(bool): 4 obligations
+ok      list_handle_joined_ok(): 5 obligations
+ok      shape_handle_joined_ok(): 4 obligations
+unknown cond_spawn_join_wrong_path_race(bool)
+  tasks.xo:728: postcondition of 'cond_spawn_join_wrong_path_race': ^ . == 1, at tasks.xo:747: cannot be proven; it depends on a list concurrently written by a task
+unknown reassigned_handle_dropped_race(bool)
+  tasks.xo:751: postcondition of 'reassigned_handle_dropped_race': ^ . == 1, at tasks.xo:768: cannot be proven; it depends on a list concurrently written by a task
+unknown list_handle_partial_join_race()
+  tasks.xo:772: postcondition of 'list_handle_partial_join_race': ^ . == 1, at tasks.xo:786: cannot be proven; it depends on a list concurrently written by a task
+31 ok, 0 failed, 24 unknown

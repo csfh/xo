@@ -1282,6 +1282,10 @@ void smt_join(smt_frame_t *f, const ir_inst_t *in) {
         return;
     }
 
+    if (hterm != nullptr) {
+        smt_narrow_joined_writers(f, hterm);
+    }
+
     if (in->result != IR_VAL_NONE) {
         smt_sym_t res = unknown(e, in->type, "depends on the result of an unknown task handle");
         const char *lossy = smt_facts(e, &f->st, res.term, in->type, SMT_FACT_INVARIANTS, f->pc);

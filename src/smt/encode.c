@@ -301,6 +301,65 @@ void smt_remove_frame_writers(smt_enc_t *e, smt_state_t *st, uint32_t frame_uid)
     }
 }
 
+static const smt_writer_t *narrow_writers(smt_enc_t *e, const smt_writer_t *list,
+                                          const char *hterm) {
+    const smt_writer_t *head = nullptr;
+    for (const smt_writer_t *w = list; w != nullptr; w = w->next) {
+        smt_writer_t *copy = arena_new(e->arena, smt_writer_t);
+        if (copy == nullptr) {
+            e->script->oom = true;
+            return head;
+        }
+        *copy = *w;
+        if (w->task_idx < e->tasks.len) {
+            const char *handle = e->tasks.items[w->task_idx].handle_term;
+            if (handle != nullptr) {
+                copy->active = smt_and(e, w->active,
+                                       smt_fmt(e->arena, "(distinct %s %s)", hterm, handle));
+            }
+        }
+        copy->next = head;
+        head = copy;
+    }
+    return head;
+}
+
+void smt_narrow_joined_writers(smt_frame_t *f, const char *hterm) {
+    smt_enc_t *e = f->e;
+    if (hterm == nullptr) {
+        return;
+    }
+    const char *why = "depends on a list written by a joined task";
+    for (uint32_t list = 0; list < e->prog->nlists; list++) {
+        if (f->st.len[list].writers != nullptr) {
+            for (const smt_writer_t *w = f->st.len[list].writers; w != nullptr; w = w->next) {
+                if (w->task_idx < e->tasks.len &&
+                    e->tasks.items[w->task_idx].handle_term != nullptr) {
+                    const char *matched = smt_and(
+                        e, w->active,
+                        smt_fmt(e->arena, "(= %s %s)", hterm,
+                                e->tasks.items[w->task_idx].handle_term));
+                    smt_forget_arr_ref_if(f, list, true, w->ref, matched, why);
+                }
+            }
+            f->st.len[list].writers = narrow_writers(e, f->st.len[list].writers, hterm);
+        }
+        if (f->st.data[list].writers != nullptr) {
+            for (const smt_writer_t *w = f->st.data[list].writers; w != nullptr; w = w->next) {
+                if (w->task_idx < e->tasks.len &&
+                    e->tasks.items[w->task_idx].handle_term != nullptr) {
+                    const char *matched = smt_and(
+                        e, w->active,
+                        smt_fmt(e->arena, "(= %s %s)", hterm,
+                                e->tasks.items[w->task_idx].handle_term));
+                    smt_forget_arr_ref_if(f, list, false, w->ref, matched, why);
+                }
+            }
+            f->st.data[list].writers = narrow_writers(e, f->st.data[list].writers, hterm);
+        }
+    }
+}
+
 void smt_forget_arr_ref_if(smt_frame_t *f, uint32_t list, bool is_len, const char *ref,
                            const char *cond, const char *why) {
     smt_enc_t *e = f->e;

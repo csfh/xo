@@ -645,6 +645,147 @@ $ concurrent_pusher_list_loop_race = () [
   ^ v
 }
 
+; Handles joined through `~` reassignment, lists, or shape fields narrow live writers.
+% HandleBox {
+  ~ h
+}
+
+$ cond_spawn_join_same_path_ok = (flag) [
+  ^ . == 1
+] {
+  ~ xs = [0, 0, 0]
+  + h0 = {
+    ^ 0
+  }
+  ~ h = h0
+  ? flag {
+    + h1 = {
+      $ ok = set0(xs, 99)
+      ^ 0
+    }
+    ~ h = h1
+  }
+  ? flag {
+    - h
+  }
+  ~ xs[0] = 1
+  $ v = xs[0]
+  ^ v
+}
+
+$ cond_spawn_then_join_always_ok = (flag) [
+  ^ . == 1
+] {
+  ~ xs = [0, 0, 0]
+  + h0 = {
+    ^ 0
+  }
+  ~ h = h0
+  ? flag {
+    + h1 = {
+      $ ok = set0(xs, 99)
+      ^ 0
+    }
+    ~ h = h1
+  }
+  - h
+  ~ xs[0] = 1
+  $ v = xs[0]
+  ^ v
+}
+
+$ list_handle_joined_ok = () [
+  ^ . == 1
+] {
+  ~ xs = [0, 0, 0]
+  + h = {
+    $ ok = set0(xs, 99)
+    ^ 0
+  }
+  ~ hs = [h]
+  - hs[0]
+  ~ xs[0] = 1
+  $ v = xs[0]
+  ^ v
+}
+
+$ shape_handle_joined_ok = () [
+  ^ . == 1
+] {
+  ~ xs = [0, 0, 0]
+  + h1 = {
+    $ ok = set0(xs, 99)
+    ^ 0
+  }
+  $ b = HandleBox { h: h1 }
+  - b.h
+  ~ xs[0] = 1
+  $ v = xs[0]
+  ^ v
+}
+
+$ cond_spawn_join_wrong_path_race = (flag) [
+  ^ . == 1
+] {
+  ~ xs = [0, 0, 0]
+  + h0 = {
+    ^ 0
+  }
+  ~ h = h0
+  ? flag {
+    + h1 = {
+      $ ok = set0(xs, 99)
+      ^ 0
+    }
+    ~ h = h1
+  }
+  ? !flag {
+    - h
+  }
+  ~ xs[0] = 1
+  $ v = xs[0]
+  ^ v
+}
+
+$ reassigned_handle_dropped_race = (flag) [
+  ^ . == 1
+] {
+  ~ xs = [0, 0, 0]
+  + h0 = {
+    ^ 0
+  }
+  + h1 = {
+    $ ok = set0(xs, 99)
+    ^ 0
+  }
+  ~ h = h1
+  ? flag {
+    ~ h = h0
+  }
+  - h
+  ~ xs[0] = 1
+  $ v = xs[0]
+  ^ v
+}
+
+$ list_handle_partial_join_race = () [
+  ^ . == 1
+] {
+  ~ xs = [0, 0, 0]
+  + h0 = {
+    ^ 0
+  }
+  + h1 = {
+    $ ok = set0(xs, 99)
+    ^ 0
+  }
+  ~ hs = [h0, h1]
+  - hs[0]
+  ~ xs[0] = 1
+  $ v = xs[0]
+  ^ v
+}
+
 $ a = positive_work(5)
 $ b = call_task_post(5)
 $ c = fallible_task(3)
@@ -682,3 +823,10 @@ $ z8 = param_loop_may_run_race(1)
 $ z9 = cond_spawn_modular_race(|)
 $ z10 = header_side_effect_spawn_race()
 $ z11 = concurrent_pusher_list_loop_race()
+$ z12 = cond_spawn_join_same_path_ok(|)
+$ z13 = cond_spawn_then_join_always_ok(|)
+$ z14 = list_handle_joined_ok()
+$ z15 = shape_handle_joined_ok()
+$ z16 = cond_spawn_join_wrong_path_race(|)
+$ z17 = reassigned_handle_dropped_race(|)
+$ z18 = list_handle_partial_join_race()
