@@ -179,6 +179,146 @@ $ write_after_join_ok = () [
   ^ r
 }
 
+$ push_val = (xs, val) [
+  ^ |
+] {
+  ~ xs[] = val
+  ^ |
+}
+
+; Spawner writing and reading a list while an unjoined writer task is live must report `unknown`.
+$ spawner_writes_over_live_task = () [
+  ^ . == 1
+] {
+  ~ xs = [0, 0, 0]
+  + h1 = {
+    $ ok = set0(xs, 99)
+    ^ 0
+  }
+  ~ xs[0] = 1
+  $ v = xs[0]
+  - h1
+  ^ v
+}
+
+; A second task reading after the spawner writes while `h1` is still live must report `unknown`.
+$ second_task_reads_live_writer = () [
+  ^ . == 1
+] {
+  ~ xs = [0, 0, 0]
+  + h1 = {
+    $ ok = set0(xs, 99)
+    ^ 0
+  }
+  ~ xs[0] = 1
+  + h2 = {
+    ^ xs[0]
+  }
+  - v = h2
+  - h1
+  ^ v
+}
+
+; Concurrent list push while a pusher task is live must report `unknown`.
+$ push_race_live_task = () [
+  ^ . == 4
+] {
+  ~ xs = [0, 0, 0]
+  + h1 = {
+    $ ok = push_val(xs, 99)
+    ^ 0
+  }
+  ~ xs[] = 1
+  $ n = xs.len
+  - h1
+  ^ n
+}
+
+; Two reads of a list with a live writer cannot assume they observe the same value.
+$ toctou_live_writer = () [
+  ^ . == 1
+] {
+  ~ xs = [0, 0, 0]
+  + h1 = {
+    $ ok = set0(xs, 99)
+    ^ 0
+  }
+  ? xs[0] == 1 {
+    $ v = xs[0]
+    - h1
+    ^ v
+  }
+  - h1
+  ^ 1
+}
+
+; A writer spawned two helper calls deep must keep the list live until joined.
+$ spawn_writer_inner = (xs) [
+  ? xs.len > 0
+] {
+  + {
+    $ ok = set0(xs, 99)
+  }
+}
+
+$ spawn_writer_outer = (xs) [
+  ? xs.len > 0
+] {
+  spawn_writer_inner(xs)
+}
+
+$ two_deep_helper_live_writer = () [
+  ^ . == 1
+] {
+  ~ xs = [0, 0, 0]
+  spawn_writer_outer(xs)
+  ~ xs[0] = 1
+  $ v = xs[0]
+  ^ v
+}
+
+$ two_deep_helper_joined_ok = () [
+  ^ . == 1
+] {
+  ~ xs = [0, 0, 0]
+  - {
+    spawn_writer_outer(xs)
+  }
+  ~ xs[0] = 1
+  $ v = xs[0]
+  ^ v
+}
+
+; Writing and reading AFTER joining the writer task, or on a disjoint list, still verifies `ok`.
+$ write_after_writer_join_ok = () [
+  ^ . == 1
+] {
+  ~ xs = [0, 0, 0]
+  + h1 = {
+    $ ok = set0(xs, 99)
+    ^ 0
+  }
+  - h1
+  ~ xs[0] = 1
+  $ v = xs[0]
+  ^ v
+}
+
+$ disjoint_list_live_writer_ok = () [
+  ^ . == 1
+] {
+  ~ xs = [0, 0, 0]
+  ~ ys = [0, 0, 0]
+  + h1 = {
+    $ ok = set0(xs, 99)
+    ^ 0
+  }
+  ~ ys[0] = 1
+  $ v = ys[0]
+  - h1
+  ^ v
+}
+
 $ a = positive_work(5)
 $ b = call_task_post(5)
 $ c = fallible_task(3)
@@ -189,3 +329,11 @@ $ g = spawner_writes_before_join()
 $ h = sibling_writes_list()
 $ i = inner_bounds_race()
 $ j = write_after_join_ok()
+$ k = spawner_writes_over_live_task()
+$ l = second_task_reads_live_writer()
+$ m = push_race_live_task()
+$ n = toctou_live_writer()
+$ o = two_deep_helper_live_writer()
+$ p = two_deep_helper_joined_ok()
+$ q = write_after_writer_join_ok()
+$ r = disjoint_list_live_writer_ok()

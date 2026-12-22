@@ -396,6 +396,40 @@ io.print(cond_join_ok(|))
 io.print(early_ret_before_join(|))
 io.print(early_ret_before_join(_))
 
+$ else_join_fail = (flag) {
+  - r = {
+    + h = boom_msg("else_kaboom")
+    ? flag {
+      $ noop = 1
+    }
+    : {
+      - h
+    }
+    ^ 42
+  }
+  ^ r
+}
+
+$ both_branch_join_ok = (flag) {
+  - r = {
+    + h = div(20, 4)
+    ? flag {
+      - v1 = h
+      ^ v1
+    }
+    : {
+      - v2 = h
+      ^ v2
+    }
+  }
+  ^ r
+}
+
+io.print(else_join_fail(|))
+io.print(else_join_fail(_))
+io.print(both_branch_join_ok(|))
+io.print(both_branch_join_ok(_))
+
 ; Reassigned handle joined twice (different tasks), and overwritten failing handle in join block.
 + h_seq1 = {
   ^ 11

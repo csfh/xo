@@ -34,6 +34,10 @@ err("kaboom")
 42
 err("early_err")
 ok(42)
+err("else_kaboom")
+err("else_kaboom")
+ok(ok(5))
+ok(ok(5))
 rejoin:11,22
 err("div by zero")
 err("from dyn closure")

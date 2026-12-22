@@ -64,6 +64,7 @@ typedef array_t(smt_write_t) smt_write_array_t;
 
 typedef struct smt_fx_t {
     smt_write_array_t writes;
+    smt_write_array_t spawn_writes; /* writes of tasks that may outlive this function */
     bool reads_heap;
     bool nondet;   /* two calls with equal arguments may differ */
     bool indirect; /* calls a function value: anything may change */
@@ -145,9 +146,29 @@ typedef struct smt_taint_t {
     const struct smt_taint_t *next;
 } smt_taint_t;
 
+/*
+ * A live concurrent task that may write `ref` (`NULL` = any list in this
+ * heap partition) at any interleaving point until joined or its frame exits.
+ */
+typedef struct smt_writer_t {
+    uint32_t task_idx; /* index in e->tasks, or UINT32_MAX for an opaque/callee-spawned writer */
+    uint32_t frame_uid; /* owning join frame uid, or UINT32_MAX if unowned */
+    const char *ref;
+    const char *why;
+    const struct smt_writer_t *next;
+} smt_writer_t;
+
+/* Per-path active join-block frame stack (mirrors runtime `tls_top_frame`). */
+typedef struct smt_jframe_t {
+    uint32_t scope_id;
+    uint32_t uid;
+    const struct smt_jframe_t *prev;
+} smt_jframe_t;
+
 typedef struct smt_arr_t {
     const char *term;  /* NULL: as on entry */
     const smt_taint_t *taint;
+    const smt_writer_t *writers;
 } smt_arr_t;
 
 /* The frame slots and the list heap at a point. */
@@ -156,6 +177,7 @@ typedef struct smt_state_t {
     uint32_t nslots;
     smt_arr_t *len;  /* per prog->lists */
     smt_arr_t *data;
+    const smt_jframe_t *join_frames;
     /*
      * Why a counterexample on a path to here may not be real: something
      * assumed on it was not modeled exactly, so the assumption says less
@@ -222,6 +244,7 @@ typedef struct smt_enc_t {
     uint32_t depth;  /* nesting of walks */
     uint32_t allocs; /* lists allocated: the n-th is the reference -n */
     uint32_t task_ids;
+    uint32_t frame_uids;
     smt_task_array_t tasks;
 
     /* Of those, the ones the function itself makes; and see `apart` of an
@@ -247,7 +270,6 @@ typedef struct smt_frame_t {
     uint32_t cur_inst;
     const uint64_t *bodies;
     uint32_t words;
-    array_t(uint32_t) join_frames;
 } smt_frame_t;
 
 /* True when the frame's block is inside loop `loop` of its function. */
@@ -307,6 +329,14 @@ const char *smt_data_term(smt_enc_t *e, const smt_state_t *st, uint32_t list);
 /* Why the content of list `ref` is in doubt, or NULL. */
 const char *smt_taint_of(const smt_enc_t *e, const smt_arr_t *arr, const char *ref);
 void smt_taint(smt_enc_t *e, smt_arr_t *arr, const char *ref, const char *why);
+/* Active concurrent writers on a heap array. */
+const smt_writer_t *smt_live_writer(const smt_enc_t *e, const smt_arr_t *arr, const char *ref);
+void smt_add_writer(smt_enc_t *e, smt_arr_t *arr, uint32_t task_idx, uint32_t frame_uid,
+                    const char *ref, const char *why);
+void smt_remove_task_writers(smt_enc_t *e, smt_state_t *st, uint32_t task_idx);
+void smt_remove_frame_writers(smt_enc_t *e, smt_state_t *st, uint32_t frame_uid);
+void smt_forget_arr_ref(smt_frame_t *f, uint32_t list, bool is_len, const char *ref,
+                        const char *why);
 
 typedef struct smt_returned_t {
     smt_sym_t ret;     /* term NULL for unit */

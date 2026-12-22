@@ -18,4 +18,20 @@ unknown sibling_writes_list()
 unknown inner_bounds_race()
   tasks.xo:162: index is in bounds: cannot be proven; it depends on a list concurrently written while a task runs
 ok      write_after_join_ok(): 3 obligations
-9 ok, 0 failed, 5 unknown
+unknown spawner_writes_over_live_task()
+  tasks.xo:191: postcondition of 'spawner_writes_over_live_task': ^ . == 1, at tasks.xo:201: cannot be proven; it depends on a list concurrently written by a task
+unknown second_task_reads_live_writer()
+  tasks.xo:206: postcondition of 'second_task_reads_live_writer': ^ . == 1, at tasks.xo:219: cannot be proven; it depends on a list concurrently written by a task
+unknown push_race_live_task()
+  tasks.xo:224: postcondition of 'push_race_live_task': ^ . == 4, at tasks.xo:234: cannot be proven; it depends on a list concurrently written by a task
+ok      push_val([i64], i64): 1 obligation
+unknown toctou_live_writer()
+  tasks.xo:239: postcondition of 'toctou_live_writer': ^ . == 1, at tasks.xo:249: cannot be proven; it depends on a list concurrently written by a task
+unknown two_deep_helper_live_writer()
+  tasks.xo:271: postcondition of 'two_deep_helper_live_writer': ^ . == 1, at tasks.xo:277: cannot be proven; it depends on a list concurrently written by a task
+ok      spawn_writer_outer([i64]): 1 obligation
+ok      spawn_writer_inner([i64]): 1 obligation
+ok      two_deep_helper_joined_ok(): 4 obligations
+ok      write_after_writer_join_ok(): 4 obligations
+ok      disjoint_list_live_writer_ok(): 4 obligations
+15 ok, 0 failed, 10 unknown
