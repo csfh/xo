@@ -28,3 +28,18 @@ closure:42
 "big"
 10
 ok("ok_union")
+err("kaboom")
+err("kaboom")
+42
+42
+err("early_err")
+ok(42)
+rejoin:11,22
+err("div by zero")
+err("from dyn closure")
+ok(42)
+err("task failed: \"from dyn closure\"")
+err("task failed: \"from dyn closure\"")
+err("from dyn closure")
+err("from dyn closure")
+err("param dyn")

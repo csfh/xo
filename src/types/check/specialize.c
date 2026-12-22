@@ -45,6 +45,8 @@ static void check_pass(checker_t *k, fn_instance_t *inst) {
     spawned_handle_array_t outer_fn_spawned = k->fn_spawned;
     bool outer_fn_spawn_unk = k->fn_spawn_unknown;
     symbol_id_array_t outer_joined = k->joined_syms;
+    uint32_t outer_branch_depth = k->branch_depth;
+    size_t outer_loop_eff = k->loop_effect_depth;
     bool outer_in_spawn_call = k->in_spawn_call;
     k->result_type = TYPE_NONE;
     k->effect_base = k->effects.len;
@@ -53,6 +55,8 @@ static void check_pass(checker_t *k, fn_instance_t *inst) {
     k->fn_spawned = (spawned_handle_array_t){0};
     k->fn_spawn_unknown = false;
     k->joined_syms = (symbol_id_array_t){0};
+    k->branch_depth = 0;
+    k->loop_effect_depth = k->effect_base;
     k->in_spawn_call = false;
 
     ck_fill_u32(inst->types, inst->count, TYPE_NONE);
@@ -122,6 +126,8 @@ static void check_pass(checker_t *k, fn_instance_t *inst) {
             k->fn_spawned = outer_fn_spawned;
             k->fn_spawn_unknown = outer_fn_spawn_unk;
             k->joined_syms = outer_joined;
+            k->branch_depth = outer_branch_depth;
+            k->loop_effect_depth = outer_loop_eff;
             k->in_spawn_call = outer_in_spawn_call;
             k->result_type = outer_result;
             k->inst = outer;
@@ -294,6 +300,7 @@ static void check_pass(checker_t *k, fn_instance_t *inst) {
             inst->spawned_err_types = next_spawned;
             inst->spawned_unknown = k->fn_spawn_unknown;
             k->field_progress = true;
+            ck_sync_closure_spawns(k);
         }
     }
     if (!ck_is_main(inst) && !info->is_task) {
@@ -307,6 +314,8 @@ static void check_pass(checker_t *k, fn_instance_t *inst) {
     k->fn_spawned = outer_fn_spawned;
     k->fn_spawn_unknown = outer_fn_spawn_unk;
     k->joined_syms = outer_joined;
+    k->branch_depth = outer_branch_depth;
+    k->loop_effect_depth = outer_loop_eff;
     k->in_spawn_call = outer_in_spawn_call;
     k->result_type = outer_result;
     k->inst = outer;
@@ -326,7 +335,7 @@ void ck_run_passes(checker_t *k, fn_instance_t *inst) {
         before = inst->return_type;
         check_pass(k, inst);
     }
-    if (inst->saw_unknown && before == TYPE_UNKNOWN && inst->return_type != TYPE_UNKNOWN &&
+    if (inst->saw_unknown && before != inst->return_type && inst->return_type != TYPE_UNKNOWN &&
         !k->c->oom) {
         check_pass(k, inst);
     }

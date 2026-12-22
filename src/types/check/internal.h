@@ -41,6 +41,16 @@ typedef struct fn_group_t {
 
 typedef array_t(fn_group_t) fn_group_array_t;
 
+/* Per `closure_id` tracking of coerced instances and their unjoined spawned errors. */
+typedef struct closure_spawn_info_t {
+    instance_id_array_t members;
+    type_id_array_t err_types;
+    bool saw_unknown;
+    instance_id_array_t callers;
+} closure_spawn_info_t;
+
+typedef array_t(closure_spawn_info_t) closure_spawn_array_t;
+
 /* Temporary identifier narrowing inside a `% ShapeName { ... }` match arm. */
 typedef struct narrow_entry_t {
     symbol_id_t sym;
@@ -61,6 +71,9 @@ typedef array_t(effect_exit_t) effect_exit_array_t;
 typedef struct spawned_handle_t {
     symbol_id_t sym; /* SYMBOL_NONE for unbound spawns or transitive callee spawns */
     type_id_t err_ty;
+    uint32_t branch_depth;
+    size_t effect_depth;
+    bool maybe_bypassed;
     bool joined;
 } spawned_handle_t;
 
@@ -139,6 +152,9 @@ typedef struct checker_t {
     /* Pending callable unification groups (resolved to TYPE_KIND_CLOSURE before return). */
     fn_group_array_t fn_groups;
 
+    /* Per-`closure_id` spawned-error summary for indirect calls through erased closures. */
+    closure_spawn_array_t closure_spawns;
+
     /* Per-symbol callable/union type hint (for `~` promotion across re-checks). */
     type_id_t *sym_hints;
 
@@ -159,6 +175,12 @@ typedef struct checker_t {
 
     /* Handle symbols joined on the current straight-line path (for static double-join). */
     symbol_id_array_t joined_syms;
+
+    /* Nesting depth of conditional/match/loop branches in the current function. */
+    uint32_t branch_depth;
+
+    /* `effects.len` when entering the innermost enclosing loop (for `<` / `>` bypass checks). */
+    size_t loop_effect_depth;
 
     /* True while type-checking the call expression of `+ f(...)` (callee spawns belong to the task). */
     bool in_spawn_call;
@@ -260,6 +282,10 @@ type_id_t ck_call_pending_group(checker_t *k, node_id_t at, type_id_t callee,
                                 const type_id_t *args, uint32_t nargs);
 void ck_record_coerced_target(checker_t *k, node_id_t expr, type_id_t fn_ty,
                               type_id_t closure_ty);
+void ck_register_closure_member(checker_t *k, type_id_t closure_ty, instance_id_t member_id);
+void ck_sync_closure_spawns(checker_t *k);
+void ck_propagate_closure_spawns(checker_t *k, type_id_t closure_ty);
+void ck_closure_spawn_status(checker_t *k, type_id_t closure_ty, bool *out_err, bool *out_unk);
 void ck_finalize_fn_groups(checker_t *k);
 bool ck_is_printable_type(const type_table_t *types, type_id_t ty);
 bool ck_sum_supports_eq(const checker_t *k, type_id_t ty);
@@ -271,6 +297,7 @@ type_id_t ck_literal_pending(checker_t *k, node_id_t id);
 type_id_t ck_check_assigned(checker_t *k, node_id_t value, type_id_t target);
 type_id_t ck_check_effect_rhs(checker_t *k, node_id_t expr_id, type_id_t hint);
 type_id_t ck_check_effect_assigned(checker_t *k, node_id_t value, type_id_t target);
+void ck_record_spawned_task(checker_t *k, symbol_id_t sym, type_id_t err_ty);
 void ck_propagate_callee_spawns(checker_t *k, const fn_instance_t *callee);
 void ck_clear_joined_sym(checker_t *k, symbol_id_t sym);
 void ck_set_join_owned_err(checker_t *k, node_id_t node, type_id_t err_ty);

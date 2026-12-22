@@ -750,6 +750,8 @@ static void enter_loop(smt_frame_t *f, const cfg_t *cfg, uint32_t li) {
                 smt_fmt(e->arena, "(store %s %s %s)", old, ref, fresh));
         }
         smt_taint(e, &f->st.data[list], ref, elems_known ? nullptr : why);
+        smt_invalidate_tasks(f, list, ref,
+                             "depends on a list concurrently written while a task runs");
     }
 
     smt_sym_t entry = {0};

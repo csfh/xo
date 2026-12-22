@@ -349,3 +349,142 @@ io.print(uok2)
 }
 - uok_fall = h_uok_fall
 io.print(uok_fall)
+
+; 11. Conditional join, early return before join, and reassigned handles at runtime.
+$ boom_msg = (msg) {
+  ! msg
+}
+
+$ cond_join_fail = (flag) {
+  - r = {
+    + h = boom_msg("kaboom")
+    ? flag {
+      - h
+    }
+    ^ 42
+  }
+  ^ r
+}
+
+$ cond_join_ok = (flag) {
+  - r = {
+    + h = add(20, 22)
+    ? flag {
+      - h
+    }
+    ^ 42
+  }
+  ^ r
+}
+
+$ early_ret_before_join = (flag) {
+  - r = {
+    + h = boom_msg("early_err")
+    ? flag {
+      ^ 1
+    }
+    - res = h
+    ^ 42
+  }
+  ^ r
+}
+
+io.print(cond_join_fail(_))
+io.print(cond_join_fail(|))
+io.print(cond_join_ok(_))
+io.print(cond_join_ok(|))
+io.print(early_ret_before_join(|))
+io.print(early_ret_before_join(_))
+
+; Reassigned handle joined twice (different tasks), and overwritten failing handle in join block.
++ h_seq1 = {
+  ^ 11
+}
+~ h_seq = h_seq1
+- seq_v1 = h_seq
++ h_seq2 = {
+  ^ 22
+}
+~ h_seq = h_seq2
+- seq_v2 = h_seq
+io.print("rejoin:{seq_v1},{seq_v2}")
+
+- r_overwrite = {
+  + h_bad = div(10, 0)
+  + h_good = div(10, 2)
+  ~ h_cur = h_bad
+  ~ h_cur = h_good
+  - v = h_cur
+  ^ v
+}
+io.print(r_overwrite)
+
+; 12. Dynamic closures returned from functions that spawn tasks.
+$ make_spawn_cb = (which) {
+  ? which {
+    ^ () {
+      + boom_msg("from dyn closure")
+    }
+  }
+  ^ () {
+    $ x = 1
+  }
+}
+
+$ run_dyn_cb = (which) {
+  $ cb = make_spawn_cb(which)
+  - r = {
+    cb()
+    ^ 42
+  }
+  ^ r
+}
+
+io.print(run_dyn_cb(|))
+io.print(run_dyn_cb(_))
+
+$ dyn_cb_fail = make_spawn_cb(|)
++ h_spawn_dyn_cb = dyn_cb_fail()
+- r_spawn_dyn_cb = h_spawn_dyn_cb
+io.print(r_spawn_dyn_cb)
+
++ h_task_dyn_cb = {
+  dyn_cb_fail()
+  ^ 99
+}
+- r_task_dyn_cb = h_task_dyn_cb
+io.print(r_task_dyn_cb)
+
+$ dyn_cbs = [make_spawn_cb(|), make_spawn_cb(_)]
+- r_list_cb = {
+  dyn_cbs[0]()
+  ^ 7
+}
+io.print(r_list_cb)
+
+% cb_holder {
+  ~ cb
+}
+$ cbh = cb_holder{ cb: make_spawn_cb(|) }
+- r_field_cb = {
+  cbh.cb()
+  ^ 8
+}
+io.print(r_field_cb)
+
+$ make_param_spawn_cb = (which) {
+  ? which {
+    ^ (msg) {
+      + boom_msg(msg)
+    }
+  }
+  ^ (msg) {
+    $ s = msg
+  }
+}
+$ param_cb = make_param_spawn_cb(|)
+- r_param_cb = {
+  param_cb("param dyn")
+  ^ 10
+}
+io.print(r_param_cb)

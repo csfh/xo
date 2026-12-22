@@ -335,6 +335,9 @@ static type_id_t check_call_at(checker_t *k, node_id_t id, const ast_node_t *nod
         if (any_unknown) {
             ck_saw_unknown(k);
         }
+        if (!k->in_spawn_call) {
+            ck_propagate_closure_spawns(k, callee);
+        }
         return cs->ret;
     }
     /* Pending callable group: feed observed concrete argument types into it. */

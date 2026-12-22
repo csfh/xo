@@ -25,8 +25,9 @@ constexpr instance_id_t INSTANCE_NONE = UINT32_MAX;
 constexpr uint32_t CHECK_MAX_NOTES = 8;
 
 /* Per-node checker flags stored in `fn_instance_t.node_flags`. */
-constexpr uint8_t CHECK_F_EFFECT_RESULT = 1u << 0; /* bound AST_EFFECT / AST_JOIN wraps exits in result(Ok, Err) */
-constexpr uint8_t CHECK_F_JOIN_UNWRAP = 1u << 1;   /* bound AST_JOIN handle auto-unwraps inside `&` */
+constexpr uint8_t CHECK_F_EFFECT_RESULT = 1u << 0;  /* bound AST_EFFECT / AST_JOIN wraps exits in result(Ok, Err) */
+constexpr uint8_t CHECK_F_JOIN_UNWRAP = 1u << 1;    /* bound AST_JOIN handle auto-unwraps inside `&` */
+constexpr uint8_t CHECK_F_SPAWN_CHILD_ERR = 1u << 2; /* call-body AST_SPAWN callee can spawn unjoined fallible tasks */
 
 /*
  * Abstract identity of a function. Today it wraps the AST_FUNCTION node id

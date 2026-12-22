@@ -11,4 +11,11 @@ ok      set0([i64], i64): 2 obligations
 unknown nested_child_fail()
   tasks.xo:109: postcondition of 'nested_child_fail': ^ . == 1, at tasks.xo:123: cannot be proven; it depends on the result of a task
   tasks.xo:109: postcondition of 'nested_child_fail': ^ . == 1, at tasks.xo:120: cannot be proven; it depends on the result of a task
-8 ok, 0 failed, 2 unknown
+unknown spawner_writes_before_join()
+  tasks.xo:130: postcondition of 'spawner_writes_before_join': ^ . == 1, at tasks.xo:138: cannot be proven; it depends on a list concurrently written while a task runs
+unknown sibling_writes_list()
+  tasks.xo:143: postcondition of 'sibling_writes_list': ^ . == 1, at tasks.xo:155: cannot be proven; it depends on a list concurrently written while a task runs
+unknown inner_bounds_race()
+  tasks.xo:162: index is in bounds: cannot be proven; it depends on a list concurrently written while a task runs
+ok      write_after_join_ok(): 3 obligations
+9 ok, 0 failed, 5 unknown

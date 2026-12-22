@@ -542,6 +542,11 @@ static type_id_t resolve_group(checker_t *k, node_id_t at, fn_group_t *g) {
     }
     g->resolved_closure = closure_ty;
     k->field_progress = true;
+    for (size_t i = 0; i < g->members.len; i++) {
+        if (g->members.items[i].resolved_inst != INSTANCE_NONE) {
+            ck_register_closure_member(k, closure_ty, g->members.items[i].resolved_inst);
+        }
+    }
     return closure_ty;
 }
 
@@ -631,7 +636,142 @@ type_id_t ck_coerce_fn_to_closure(checker_t *k, node_id_t at, type_id_t fn_ty,
                ck_tname(k, rty, a), ck_tname(k, cs->ret, b));
         return TYPE_ERROR;
     }
+    ck_register_closure_member(k, target_closure, inst->id);
     return target_closure;
+}
+
+static closure_spawn_info_t *ensure_closure_spawn_info(checker_t *k, type_id_t closure_ty) {
+    const type_t *t = type_get(&k->c->types, closure_ty);
+    if (t == nullptr || t->kind != TYPE_KIND_CLOSURE) {
+        return nullptr;
+    }
+    uint32_t cid = t->closure_id;
+    while (k->closure_spawns.len <= cid) {
+        closure_spawn_info_t empty = {0};
+        if (!array_push(k->c->arena, &k->closure_spawns, empty)) {
+            ck_set_oom(k);
+            return nullptr;
+        }
+    }
+    return &k->closure_spawns.items[cid];
+}
+
+static bool sync_one_closure_spawn_info(checker_t *k, closure_spawn_info_t *info) {
+    bool changed = false;
+    bool any_unk = false;
+    for (size_t i = 0; i < info->members.len; i++) {
+        instance_id_t mid = info->members.items[i];
+        if (mid >= k->c->instances.len) {
+            continue;
+        }
+        const fn_instance_t *m = k->c->instances.items[mid];
+        if (m->spawned_unknown || m->state == INST_CHECKING) {
+            any_unk = true;
+        }
+        for (size_t j = 0; j < m->spawned_err_types.len; j++) {
+            type_id_t ety = m->spawned_err_types.items[j];
+            if (ety == TYPE_NEVER || ety == TYPE_NONE || ety == TYPE_ERROR ||
+                ety == TYPE_UNKNOWN) {
+                continue;
+            }
+            bool dup = false;
+            for (size_t d = 0; d < info->err_types.len; d++) {
+                if (info->err_types.items[d] == ety) {
+                    dup = true;
+                    break;
+                }
+            }
+            if (!dup) {
+                if (!array_push(k->c->arena, &info->err_types, ety)) {
+                    ck_set_oom(k);
+                    return false;
+                }
+                changed = true;
+            }
+        }
+    }
+    if (any_unk != info->saw_unknown) {
+        info->saw_unknown = any_unk;
+        changed = true;
+    }
+    if (changed) {
+        k->field_progress = true;
+        for (size_t c = 0; c < info->callers.len; c++) {
+            instance_id_t caller_id = info->callers.items[c];
+            if (caller_id < k->c->instances.len) {
+                k->c->instances.items[caller_id]->saw_unknown = true;
+            }
+        }
+    }
+    return changed;
+}
+
+static void register_closure_caller(checker_t *k, closure_spawn_info_t *info) {
+    instance_id_t cid = k->inst->id;
+    for (size_t i = 0; i < info->callers.len; i++) {
+        if (info->callers.items[i] == cid) {
+            return;
+        }
+    }
+    if (!array_push(k->c->arena, &info->callers, cid)) {
+        ck_set_oom(k);
+    }
+}
+
+void ck_register_closure_member(checker_t *k, type_id_t closure_ty, instance_id_t member_id) {
+    if (member_id == INSTANCE_NONE) {
+        return;
+    }
+    closure_spawn_info_t *info = ensure_closure_spawn_info(k, closure_ty);
+    if (info == nullptr) {
+        return;
+    }
+    bool found = false;
+    for (size_t i = 0; i < info->members.len; i++) {
+        if (info->members.items[i] == member_id) {
+            found = true;
+            break;
+        }
+    }
+    if (!found && !array_push(k->c->arena, &info->members, member_id)) {
+        ck_set_oom(k);
+        return;
+    }
+    (void)sync_one_closure_spawn_info(k, info);
+}
+
+void ck_sync_closure_spawns(checker_t *k) {
+    for (size_t i = 0; i < k->closure_spawns.len && !k->c->oom; i++) {
+        (void)sync_one_closure_spawn_info(k, &k->closure_spawns.items[i]);
+    }
+}
+
+void ck_propagate_closure_spawns(checker_t *k, type_id_t closure_ty) {
+    closure_spawn_info_t *info = ensure_closure_spawn_info(k, closure_ty);
+    if (info == nullptr) {
+        return;
+    }
+    register_closure_caller(k, info);
+    (void)sync_one_closure_spawn_info(k, info);
+    if (info->saw_unknown) {
+        ck_record_spawned_task(k, SYMBOL_NONE, TYPE_UNKNOWN);
+    }
+    for (size_t i = 0; i < info->err_types.len; i++) {
+        ck_record_spawned_task(k, SYMBOL_NONE, info->err_types.items[i]);
+    }
+}
+
+void ck_closure_spawn_status(checker_t *k, type_id_t closure_ty, bool *out_err, bool *out_unk) {
+    *out_err = false;
+    *out_unk = false;
+    closure_spawn_info_t *info = ensure_closure_spawn_info(k, closure_ty);
+    if (info == nullptr) {
+        return;
+    }
+    register_closure_caller(k, info);
+    (void)sync_one_closure_spawn_info(k, info);
+    *out_err = info->err_types.len > 0;
+    *out_unk = info->saw_unknown;
 }
 
 void ck_record_coerced_target(checker_t *k, node_id_t expr, type_id_t fn_ty,
@@ -659,10 +799,20 @@ void ck_record_coerced_target(checker_t *k, node_id_t expr, type_id_t fn_ty,
         return;
     }
     fn_instance_t *inst = k->inst;
-    if (expr >= inst->lo && expr - inst->lo < inst->count) {
-        inst->targets[expr - inst->lo] = tid;
-        inst->types[expr - inst->lo] = closure_ty;
+    node_id_t cur = expr;
+    while (cur != NODE_NONE) {
+        if (cur >= inst->lo && cur - inst->lo < inst->count) {
+            inst->targets[cur - inst->lo] = tid;
+            inst->types[cur - inst->lo] = closure_ty;
+        }
+        const ast_node_t *n = ast_get(k->c->ast, cur);
+        if (n != nullptr && n->kind == AST_GROUP) {
+            cur = n->a;
+        } else {
+            break;
+        }
     }
+    ck_register_closure_member(k, closure_ty, tid);
 }
 
 type_id_t ck_coerce_expr_to_closure(checker_t *k, node_id_t expr, type_id_t expr_ty,

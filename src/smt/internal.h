@@ -192,12 +192,13 @@ typedef array_t(smt_own_t) smt_own_array_t;
 
 /* One spawned task tracked within a function's SMT encoding. */
 typedef struct smt_task_rec_t {
-    const char *handle_term; /* unique integer constant standing for this handle */
-    uint32_t target_id;      /* `ir_fn_t` id of the task body or call wrapper */
-    uint32_t frame_id;       /* owning join frame id, or UINT32_MAX */
-    smt_sym_t *caps;         /* captured values at spawn time */
+    const char *handle_term;     /* unique integer constant standing for this handle */
+    uint32_t target_id;          /* `ir_fn_t` id of the task body or call wrapper */
+    uint32_t frame_id;           /* owning join frame id, or UINT32_MAX */
+    smt_sym_t *caps;             /* captured values at spawn time */
     uint32_t ncaps;
-    smt_sym_t outcome;       /* symbolic outcome from walking the task body */
+    smt_sym_t outcome;           /* symbolic outcome from walking the task body */
+    const char *invalidated_why; /* non-NULL if a concurrent write invalidated `outcome` */
     bool has_outcome;
     bool joined;
 } smt_task_rec_t;
@@ -347,6 +348,7 @@ void smt_spawn(smt_frame_t *f, const ir_inst_t *in);
 void smt_join(smt_frame_t *f, const ir_inst_t *in);
 void smt_join_frame_enter(smt_frame_t *f, const ir_inst_t *in);
 void smt_join_frame_exit(smt_frame_t *f, const ir_inst_t *in);
+void smt_invalidate_tasks(smt_frame_t *f, uint32_t list, const char *ref, const char *why);
 /*
  * The value of clause `id`'s predicate with its slots taken from `st`, its
  * params from `args` (NULL: from `st` too) and `.` from `result`.

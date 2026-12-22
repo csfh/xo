@@ -138,6 +138,7 @@ static void check_shape_cycles(checker_t *k) {
 static void resolve_unknown_returns(checker_t *k) {
     check_t *c = k->c;
     for (size_t round = 0; round <= (size_t)CHECK_MAX_INSTANCES * 2 + 64 && !c->oom; round++) {
+        ck_sync_closure_spawns(k);
         bool progress = k->field_progress;
         k->field_progress = false;
         for (size_t i = c->instances.len; i-- > 0 && !c->oom;) {
@@ -412,6 +413,15 @@ bool check_join_unwraps(const check_t *check, instance_id_t id, node_id_t node) 
         return false;
     }
     return (inst->node_flags[node - inst->lo] & CHECK_F_JOIN_UNWRAP) != 0;
+}
+
+bool check_spawn_has_child_err(const check_t *check, instance_id_t id, node_id_t node) {
+    const fn_instance_t *inst = check_instance(check, id);
+    if (inst == nullptr || inst->node_flags == nullptr || node < inst->lo ||
+        node - inst->lo >= inst->count) {
+        return false;
+    }
+    return (inst->node_flags[node - inst->lo] & CHECK_F_SPAWN_CHILD_ERR) != 0;
 }
 
 type_id_t check_join_owned_err(const check_t *check, instance_id_t id, node_id_t node) {

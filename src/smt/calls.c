@@ -317,6 +317,8 @@ static void forget_writes(smt_frame_t *f, const ir_fn_t *fn, const smt_sym_t *ar
                         fresh));
         }
         smt_taint(e, &f->st.data[list], ref, why);
+        smt_invalidate_tasks(f, list, ref,
+                             "depends on a list concurrently written while a task runs");
     }
 }
 
@@ -634,6 +636,268 @@ void smt_call(smt_frame_t *f, const ir_inst_t *in) {
     }
 }
 
+/* True when `type` is or contains a list with element type `elem`. */
+static bool type_holds_elem_list(const ir_module_t *mod, type_id_t type, type_id_t elem,
+                                 uint32_t depth) {
+    if (depth > 16) {
+        return true;
+    }
+    const type_t *t = type_get(mod->types, type);
+    if (t == nullptr) {
+        return false;
+    }
+    if (t->kind == TYPE_KIND_LIST) {
+        return t->elem_type == elem || type_holds_elem_list(mod, t->elem_type, elem, depth + 1);
+    }
+    if (t->kind == TYPE_KIND_SHAPE) {
+        const shape_info_t *shape = &mod->shapes->items[t->shape_id];
+        for (uint32_t f = 0; f < shape->nfields; f++) {
+            if (type_holds_elem_list(mod, ir_field_type(mod, t->shape_id, f), elem, depth + 1)) {
+                return true;
+            }
+        }
+        return false;
+    }
+    uint32_t n = type_sum_variant_count(mod->types, type);
+    for (uint32_t v = 0; v < n; v++) {
+        if (type_holds_elem_list(mod, type_sum_variant_type(mod->types, type, v), elem,
+                                 depth + 1)) {
+            return true;
+        }
+    }
+    return false;
+}
+
+/*
+ * True when task `target` (spawned with `caps[0..ncaps-1]`) may read a list of
+ * element type `elem` that could alias `write_ref` (`NULL` = any list of `elem`).
+ */
+static bool task_may_hold_list(const smt_enc_t *e, const ir_fn_t *target, const smt_sym_t *caps,
+                               uint32_t ncaps, type_id_t elem, const char *write_ref) {
+    const ir_module_t *mod = e->prog->mod;
+    if (!e->prog->fx[target->id].reads_heap) {
+        return false;
+    }
+    for (uint32_t i = 0; i < target->ncaptures; i++) {
+        type_id_t cty = target->slots.items[target->captures[i]].type;
+        if (type_is_list(mod->types, cty) && type_list_elem(mod->types, cty) == elem) {
+            if (write_ref == nullptr || i >= ncaps || caps[i].term == nullptr ||
+                smt_may_alias(e, write_ref, caps[i].term)) {
+                return true;
+            }
+            continue;
+        }
+        if (type_holds_elem_list(mod, cty, elem, 0) || smt_type_has_fn(mod, cty)) {
+            return true;
+        }
+    }
+    return false;
+}
+
+void smt_invalidate_tasks(smt_frame_t *f, uint32_t list, const char *ref, const char *why) {
+    smt_enc_t *e = f->e;
+    const ir_module_t *mod = e->prog->mod;
+    if (list >= e->prog->nlists) {
+        return;
+    }
+    type_id_t elem = e->prog->lists[list];
+    for (size_t i = 0; i < e->tasks.len; i++) {
+        smt_task_rec_t *rec = &e->tasks.items[i];
+        if (!rec->has_outcome || rec->target_id >= mod->fns.len) {
+            continue;
+        }
+        const ir_fn_t *target = &mod->fns.items[rec->target_id];
+        if (task_may_hold_list(e, target, rec->caps, rec->ncaps, elem, ref)) {
+            rec->has_outcome = false;
+            rec->invalidated_why = why;
+        }
+    }
+}
+
+/*
+ * Records in `write_data` / `write_len` every list partition written on any CFG
+ * path in `fn` reachable after `(start_block, start_inst)` before `spawn_val` is
+ * definitely joined (via `spawn_val`, a single-assignment slot holding it, or an
+ * `IR_JOIN_FRAME_EXIT` matching `stop_frame_id`).
+ */
+static void scan_future_writes_in_fn(smt_enc_t *e, const ir_fn_t *fn, uint32_t start_block,
+                                     uint32_t start_inst, ir_val_t spawn_val,
+                                     uint32_t stop_frame_id, bool *write_data, bool *write_len) {
+    uint32_t nb = (uint32_t)fn->blocks.len;
+    if (start_block >= nb) {
+        return;
+    }
+    uint32_t h_slot = UINT32_MAX;
+    const ir_block_t *sb = &fn->blocks.items[start_block];
+    if (spawn_val != IR_VAL_NONE && start_inst + 1 < sb->first_inst + sb->inst_count) {
+        const ir_inst_t *nxt = &fn->insts.items[start_inst + 1];
+        if (nxt->op == IR_STORE_SLOT && nxt->slot_op.val == spawn_val) {
+            uint32_t cand = nxt->slot_op.slot;
+            bool unique = true;
+            for (size_t i = 0; i < fn->insts.len; i++) {
+                if (i == start_inst + 1) {
+                    continue;
+                }
+                const ir_inst_t *in = &fn->insts.items[i];
+                if ((in->op == IR_STORE_SLOT && in->slot_op.slot == cand) ||
+                    (in->op == IR_FIELD_SET && in->field_set.slot == cand)) {
+                    unique = false;
+                    break;
+                }
+            }
+            if (unique) {
+                h_slot = cand;
+            }
+        }
+    }
+
+    uint32_t *defs = (spawn_val != IR_VAL_NONE || h_slot != UINT32_MAX)
+                         ? smt_defs(e->arena, fn)
+                         : nullptr;
+    bool *vis = arena_alloc_zeroed(e->arena, (size_t)nb + 1);
+    uint32_t *work = arena_alloc(e->arena, ((size_t)nb + 1) * sizeof *work);
+    if (vis == nullptr || work == nullptr) {
+        e->script->oom = true;
+        return;
+    }
+    uint32_t nlists = e->prog->nlists;
+    uint32_t top = 0;
+    bool first_pass = true;
+    uint32_t cur_b = start_block;
+    for (;;) {
+        const ir_block_t *blk = &fn->blocks.items[cur_b];
+        uint32_t from = first_pass ? start_inst + 1 : blk->first_inst;
+        uint32_t end = blk->first_inst + blk->inst_count;
+        first_pass = false;
+        bool stopped = false;
+        for (uint32_t idx = from; idx < end; idx++) {
+            const ir_inst_t *in = &fn->insts.items[idx];
+            if (in->op == IR_JOIN && defs != nullptr) {
+                ir_val_t hv = in->unop.operand;
+                bool is_same = hv == spawn_val;
+                if (!is_same && h_slot != UINT32_MAX && hv < fn->nvalues &&
+                    defs[hv] != UINT32_MAX) {
+                    const ir_inst_t *d = &fn->insts.items[defs[hv]];
+                    is_same = d->op == IR_LOAD_SLOT && d->slot_op.slot == h_slot;
+                }
+                if (is_same) {
+                    stopped = true;
+                    break;
+                }
+            } else if (in->op == IR_JOIN_FRAME_EXIT && stop_frame_id != UINT32_MAX &&
+                       in->scope_id == stop_frame_id) {
+                stopped = true;
+                break;
+            } else if (in->op == IR_LIST_SET) {
+                uint32_t list = smt_list_index(e->prog, in->aux_type);
+                if (list < nlists) {
+                    write_data[list] = true;
+                }
+            } else if (in->op == IR_LIST_PUSH) {
+                uint32_t list = smt_list_index(e->prog, in->aux_type);
+                if (list < nlists) {
+                    write_data[list] = true;
+                    write_len[list] = true;
+                }
+            } else if (in->op == IR_CALL && in->call.target < e->prog->mod->fns.len) {
+                const smt_write_array_t *ws = &e->prog->fx[in->call.target].writes;
+                for (size_t k = 0; k < ws->len; k++) {
+                    uint32_t list = smt_list_index(e->prog, ws->items[k].elem);
+                    if (list < nlists) {
+                        write_data[list] = true;
+                        if (ws->items[k].len) {
+                            write_len[list] = true;
+                        }
+                    }
+                }
+            } else if (in->op == IR_SPAWN && in->spawn.target < e->prog->mod->fns.len) {
+                const smt_write_array_t *ws = &e->prog->fx[in->spawn.target].writes;
+                for (size_t k = 0; k < ws->len; k++) {
+                    uint32_t list = smt_list_index(e->prog, ws->items[k].elem);
+                    if (list < nlists) {
+                        write_data[list] = true;
+                        if (ws->items[k].len) {
+                            write_len[list] = true;
+                        }
+                    }
+                }
+            } else if (in->op == IR_CALL_INDIRECT) {
+                for (uint32_t l = 0; l < nlists; l++) {
+                    write_data[l] = true;
+                    write_len[l] = true;
+                }
+            }
+        }
+        if (!stopped) {
+            const ir_term_t *t = &blk->term;
+            if ((t->kind == IR_TERM_BR || t->kind == IR_TERM_COND_BR) && t->target < nb &&
+                !vis[t->target]) {
+                vis[t->target] = true;
+                work[top++] = t->target;
+            }
+            if (t->kind == IR_TERM_COND_BR && t->else_bb < nb && !vis[t->else_bb]) {
+                vis[t->else_bb] = true;
+                work[top++] = t->else_bb;
+            }
+        }
+        if (top == 0) {
+            break;
+        }
+        cur_b = work[--top];
+    }
+}
+
+/*
+ * Forgets in `entry` any list partition that `target` may read and that the
+ * spawner (or a sibling task / callee) may write before `target` is joined.
+ */
+static void forget_future_concurrent_writes(smt_frame_t *f, const ir_inst_t *spawn_in,
+                                            const ir_fn_t *target, const smt_sym_t *caps,
+                                            uint32_t ncaps, uint32_t frame_id,
+                                            smt_state_t *entry) {
+    smt_enc_t *e = f->e;
+    uint32_t nlists = e->prog->nlists;
+    if (nlists == 0 || !e->prog->fx[target->id].reads_heap) {
+        return;
+    }
+    bool *write_data = arena_alloc_zeroed(e->arena, (size_t)nlists + 1);
+    bool *write_len = arena_alloc_zeroed(e->arena, (size_t)nlists + 1);
+    if (write_data == nullptr || write_len == nullptr) {
+        e->script->oom = true;
+        return;
+    }
+    scan_future_writes_in_fn(e, f->fn, f->block, f->cur_inst, spawn_in->result, frame_id,
+                             write_data, write_len);
+    if (f != e->top && e->top != nullptr) {
+        scan_future_writes_in_fn(e, e->top->fn, e->top->block, e->top->cur_inst, IR_VAL_NONE,
+                                 UINT32_MAX, write_data, write_len);
+    }
+    const char *why = "depends on a list concurrently written while a task runs";
+    for (uint32_t list = 0; list < nlists; list++) {
+        if (!write_data[list] && !write_len[list]) {
+            continue;
+        }
+        type_id_t elem = e->prog->lists[list];
+        if (!task_may_hold_list(e, target, caps, ncaps, elem, nullptr)) {
+            continue;
+        }
+        if (write_len[list]) {
+            const char *fresh = smt_fresh(e, "heap");
+            smt_sb_printf(&e->body, "(declare-const %s (Array Int Int))\n", fresh);
+            entry->len[list].term = fresh;
+            smt_taint(e, &entry->len[list], nullptr, why);
+        }
+        if (write_data[list]) {
+            const char *sort = smt_sort(e, elem);
+            const char *fresh = smt_fresh(e, "heap");
+            smt_sb_printf(&e->body, "(declare-const %s (Array Int (Array Int %s)))\n", fresh,
+                          sort);
+            entry->data[list].term = fresh;
+            smt_taint(e, &entry->data[list], nullptr, why);
+        }
+    }
+}
+
 /*
  * Forgets and taints every list that task `fn` may write through its captures.
  * Used at both spawn and join so concurrent mutations on shared lists never
@@ -695,6 +959,8 @@ static void forget_task_writes(smt_frame_t *f, const ir_fn_t *fn, const smt_sym_
                         fresh));
         }
         smt_taint(e, &f->st.data[list], ref, why);
+        smt_invalidate_tasks(f, list, ref,
+                             "depends on a list concurrently written by a sibling task");
     }
 }
 
@@ -768,9 +1034,14 @@ void smt_spawn(smt_frame_t *f, const ir_inst_t *in) {
         f->vals[in->result] = (smt_sym_t){.term = handle_term};
     }
 
+    uint32_t frame_id = f->join_frames.len > 0
+                            ? f->join_frames.items[f->join_frames.len - 1]
+                            : UINT32_MAX;
+
     /*
      * Prove the task body under its spawn-site captures and heap snapshot,
-     * without applying its heap writes deterministically back to the spawner.
+     * forgetting any list the spawner or sibling tasks may write before the
+     * task is joined, without applying its heap writes back to the spawner.
      */
     smt_sym_t outcome = {.term = "true"};
     bool has_outcome = false;
@@ -787,6 +1058,7 @@ void smt_spawn(smt_frame_t *f, const ir_inst_t *in) {
             for (uint32_t i = 0; i < target->ncaptures && i < ncaps; i++) {
                 entry.slots[target->captures[i]] = caps[i];
             }
+            forget_future_concurrent_writes(f, in, target, caps, ncaps, frame_id, &entry);
             size_t tasks_before = e->tasks.len;
             smt_returned_t out;
             if (smt_walk(e, target, walk_mode, &entry, f->pc, f->pc_doubt, &out) && out.returns) {
@@ -821,9 +1093,6 @@ void smt_spawn(smt_frame_t *f, const ir_inst_t *in) {
     forget_task_writes(f, target, caps, ncaps,
                        "depends on a list concurrently written by a task");
 
-    uint32_t frame_id = f->join_frames.len > 0
-                            ? f->join_frames.items[f->join_frames.len - 1]
-                            : UINT32_MAX;
     smt_task_rec_t rec = {
         .handle_term = handle_term,
         .target_id = target->id,
@@ -831,6 +1100,7 @@ void smt_spawn(smt_frame_t *f, const ir_inst_t *in) {
         .caps = caps,
         .ncaps = ncaps,
         .outcome = outcome,
+        .invalidated_why = nullptr,
         .has_outcome = has_outcome,
         .joined = false,
     };
@@ -857,15 +1127,20 @@ void smt_join(smt_frame_t *f, const ir_inst_t *in) {
 
     if (rec != nullptr) {
         rec->joined = true;
+        bool has_outcome = rec->has_outcome && rec->outcome.term != nullptr;
+        smt_sym_t outcome = rec->outcome;
+        const char *inv_why = rec->invalidated_why;
         const ir_fn_t *target = &mod->fns.items[rec->target_id];
         /* Re-forget any lists the task may have written so post-join reads stay sound. */
         forget_task_writes(f, target, rec->caps, rec->ncaps,
                            "depends on a list written by a joined task");
         if (in->result != IR_VAL_NONE) {
-            if (rec->has_outcome && rec->outcome.term != nullptr) {
-                f->vals[in->result] = rec->outcome;
+            if (has_outcome) {
+                f->vals[in->result] = outcome;
             } else {
-                smt_sym_t res = unknown(e, in->type, "depends on the result of a task");
+                smt_sym_t res = unknown(e, in->type,
+                                        inv_why != nullptr ? inv_why
+                                                           : "depends on the result of a task");
                 const char *lossy =
                     smt_facts(e, &f->st, res.term, in->type, SMT_FACT_INVARIANTS, f->pc);
                 f->st.doubt = either(f->st.doubt, lossy);

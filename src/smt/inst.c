@@ -401,6 +401,8 @@ static void exec_list_set(smt_frame_t *f, const ir_inst_t *in) {
                 ref.term, index.term, item.term));
     smt_taint(e, &f->st.data[list], ref.term,
               either(item.doubt, either(ref.doubt, index.doubt)));
+    smt_invalidate_tasks(f, list, ref.term,
+                         "depends on a list concurrently written while a task runs");
 }
 
 static void exec_list_push(smt_frame_t *f, const ir_inst_t *in) {
@@ -424,6 +426,8 @@ static void exec_list_push(smt_frame_t *f, const ir_inst_t *in) {
         smt_fmt(e->arena, "(store %s %s (+ %s 1))", smt_len_term(e, &f->st, list), ref.term,
                 len));
     smt_taint(e, &f->st.len[list], ref.term, ref.doubt);
+    smt_invalidate_tasks(f, list, ref.term,
+                         "depends on a list concurrently written while a task runs");
 }
 
 /* `value` (a `type`) with the field at `path` replaced by `item`. */
@@ -724,6 +728,8 @@ void smt_exec(smt_frame_t *f, const ir_inst_t *in) {
             f->st.data[i].term = data;
             smt_taint(e, &f->st.len[i], nullptr, why);
             smt_taint(e, &f->st.data[i], nullptr, why);
+            smt_invalidate_tasks(f, i, nullptr,
+                                 "depends on a list concurrently written while a task runs");
         }
         if (in->result != IR_VAL_NONE) {
             opaque(f, in, "depends on the result of a function value");

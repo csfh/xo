@@ -125,9 +125,67 @@ $ nested_child_fail = () [
   }
 }
 
+; Spawner mutating a list after spawning a task that reads it must report `unknown`.
+$ spawner_writes_before_join = () [
+  ^ . == 1
+] {
+  ~ xs = [1, 2, 3]
+  + h = {
+    ^ xs[0]
+  }
+  ~ xs[0] = 99
+  - r = h
+  ^ r
+}
+
+; Sibling task mutating a list that an earlier task reads must report `unknown`.
+$ sibling_writes_list = () [
+  ^ . == 1
+] {
+  ~ xs = [1, 2, 3]
+  + h1 = {
+    ^ xs[0]
+  }
+  + h2 = {
+    $ ok = set0(xs, 99)
+    ^ 0
+  }
+  - r = h1
+  - h2
+  ^ r
+}
+
+; A task's own bounds check must report `unknown` if the spawner mutates the list concurrently.
+$ inner_bounds_race = () {
+  ~ xs = [1, 2, 3]
+  + h = {
+    ^ xs[xs[0]]
+  }
+  ~ xs[0] = 99
+  - r = h
+  ^ r
+}
+
+; Mutating the list AFTER joining the reader task is not concurrent and still verifies `ok`.
+$ write_after_join_ok = () [
+  ^ . == 1
+] {
+  ~ xs = [1, 2, 3]
+  + h = {
+    ^ xs[0]
+  }
+  - r = h
+  ~ xs[0] = 99
+  ^ r
+}
+
 $ a = positive_work(5)
 $ b = call_task_post(5)
 $ c = fallible_task(3)
 $ d = join_block_ok(2)
 $ e = racy_list_task()
 $ f = nested_child_fail()
+$ g = spawner_writes_before_join()
+$ h = sibling_writes_list()
+$ i = inner_bounds_race()
+$ j = write_after_join_ok()

@@ -125,6 +125,9 @@ bool check_effect_wraps_result(const check_t *check, instance_id_t inst, node_id
 /* True when bound handle AST_JOIN `node` in instance `inst` auto-unwraps inside `&`. */
 bool check_join_unwraps(const check_t *check, instance_id_t inst, node_id_t node);
 
+/* True when call-body AST_SPAWN `node` calls a function/closure that can spawn fallible children. */
+bool check_spawn_has_child_err(const check_t *check, instance_id_t inst, node_id_t node);
+
 /* Returns the joined error type of tasks owned by join block `node`, or TYPE_NEVER. */
 type_id_t check_join_owned_err(const check_t *check, instance_id_t inst, node_id_t node);
 

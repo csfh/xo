@@ -144,9 +144,12 @@ static bool in_exit_block(const checker_t *k) {
     return k->effects.len > k->effect_base;
 }
 
-static effect_ctx_t *find_bound_effect(checker_t *k) {
+static effect_ctx_t *find_bound_effect(checker_t *k, size_t *out_depth) {
     for (size_t i = k->effects.len; i > k->effect_base; i--) {
         if (k->effects.items[i - 1].bound) {
+            if (out_depth != nullptr) {
+                *out_depth = i;
+            }
             return &k->effects.items[i - 1];
         }
     }
@@ -184,7 +187,7 @@ void ck_set_join_owned_err(checker_t *k, node_id_t node, type_id_t err_ty) {
     inst->join_err_types[node - inst->lo] = err_ty;
 }
 
-static void record_spawned_task(checker_t *k, symbol_id_t sym, type_id_t err_ty) {
+void ck_record_spawned_task(checker_t *k, symbol_id_t sym, type_id_t err_ty) {
     if (err_ty == TYPE_ERROR || err_ty == TYPE_NEVER || err_ty == TYPE_NONE) {
         return;
     }
@@ -198,10 +201,44 @@ static void record_spawned_task(checker_t *k, symbol_id_t sym, type_id_t err_ty)
         ck_saw_unknown(k);
         return;
     }
-    spawned_handle_t entry = {.sym = sym, .err_ty = err_ty, .joined = false};
+    spawned_handle_t entry = {
+        .sym = sym,
+        .err_ty = err_ty,
+        .branch_depth = k->branch_depth,
+        .effect_depth = k->effects.len,
+        .maybe_bypassed = false,
+        .joined = false,
+    };
     spawned_handle_array_t *dst = jb != nullptr ? &jb->spawned : &k->fn_spawned;
     if (!array_push(k->c->arena, dst, entry)) {
         ck_set_oom(k);
+    }
+}
+
+/*
+ * Marks any currently-unjoined spawned tasks at `effect_depth >= target_effect_depth`
+ * as potentially bypassed by an early exit (`^`, `<`, `>`, or an error caught by an
+ * inner bound `&` block), so a subsequent `- h` cannot mark `h` unconditionally joined.
+ */
+static void mark_spawned_maybe_bypassed(checker_t *k, size_t target_effect_depth) {
+    for (size_t i = k->effects.len; i > k->effect_base; i--) {
+        effect_ctx_t *ctx = &k->effects.items[i - 1];
+        if (!ctx->is_join) {
+            continue;
+        }
+        for (size_t j = 0; j < ctx->spawned.len; j++) {
+            spawned_handle_t *sh = &ctx->spawned.items[j];
+            if (!sh->joined && sh->effect_depth >= target_effect_depth) {
+                sh->maybe_bypassed = true;
+            }
+        }
+    }
+    if (target_effect_depth <= k->effect_base) {
+        for (size_t j = 0; j < k->fn_spawned.len; j++) {
+            if (!k->fn_spawned.items[j].joined) {
+                k->fn_spawned.items[j].maybe_bypassed = true;
+            }
+        }
     }
 }
 
@@ -215,15 +252,23 @@ static void mark_spawned_joined(checker_t *k, symbol_id_t sym) {
             continue;
         }
         for (size_t j = ctx->spawned.len; j-- > 0;) {
-            if (ctx->spawned.items[j].sym == sym && !ctx->spawned.items[j].joined) {
-                ctx->spawned.items[j].joined = true;
+            spawned_handle_t *sh = &ctx->spawned.items[j];
+            if (sh->sym == sym && !sh->joined) {
+                if (!sh->maybe_bypassed && sh->branch_depth == k->branch_depth &&
+                    sh->effect_depth == k->effects.len) {
+                    sh->joined = true;
+                }
                 return;
             }
         }
     }
     for (size_t j = k->fn_spawned.len; j-- > 0;) {
-        if (k->fn_spawned.items[j].sym == sym && !k->fn_spawned.items[j].joined) {
-            k->fn_spawned.items[j].joined = true;
+        spawned_handle_t *sh = &k->fn_spawned.items[j];
+        if (sh->sym == sym && !sh->joined) {
+            if (!sh->maybe_bypassed && sh->branch_depth == k->branch_depth &&
+                sh->effect_depth == k->effects.len) {
+                sh->joined = true;
+            }
             return;
         }
     }
@@ -234,10 +279,10 @@ void ck_propagate_callee_spawns(checker_t *k, const fn_instance_t *callee) {
         return;
     }
     if (callee->spawned_unknown) {
-        record_spawned_task(k, SYMBOL_NONE, TYPE_UNKNOWN);
+        ck_record_spawned_task(k, SYMBOL_NONE, TYPE_UNKNOWN);
     }
     for (size_t i = 0; i < callee->spawned_err_types.len; i++) {
-        record_spawned_task(k, SYMBOL_NONE, callee->spawned_err_types.items[i]);
+        ck_record_spawned_task(k, SYMBOL_NONE, callee->spawned_err_types.items[i]);
     }
 }
 
@@ -267,7 +312,9 @@ static bool has_joined_sym(const checker_t *k, symbol_id_t sym) {
 /* Saves `joined_syms` before a non-straight-line branch/loop, preserving outer clears. */
 static void check_block_branch(checker_t *k, node_id_t block_id) {
     size_t saved_len = k->joined_syms.len;
+    k->branch_depth++;
     ck_check_block(k, block_id);
+    k->branch_depth--;
     /* Any symbol added inside the branch does not carry past it; outer clears survive. */
     k->joined_syms.len = saved_len;
 }
@@ -326,6 +373,11 @@ static void add_exit_to_list(checker_t *k, effect_exit_array_t *list, bool *saw_
                     ck_record_coerced_target(k, expr_id, raw, existing);
                 }
             }
+            if (type_fn_node(&k->c->types, existing) != NODE_NONE &&
+                expr_id != NODE_NONE && expr_id != list->items[i].expr) {
+                /* Keep distinct bare-fn exit expressions so later unification coerces all of them. */
+                continue;
+            }
             return;
         }
         if (ck_is_callable_type(&k->c->types, existing) &&
@@ -342,10 +394,17 @@ static void add_exit_to_list(checker_t *k, effect_exit_array_t *list, bool *saw_
                 return;
             }
             if (type_is_closure(&k->c->types, unified)) {
-                if (list->items[i].expr != NODE_NONE) {
-                    type_id_t raw = check_type_of(k->c, k->inst->id, list->items[i].expr);
-                    if (type_fn_node(&k->c->types, raw) != NODE_NONE) {
-                        ck_record_coerced_target(k, list->items[i].expr, raw, unified);
+                for (size_t j = 0; j < list->len; j++) {
+                    if (!ck_is_callable_type(&k->c->types,
+                                             ck_unwrap_pending(k, list->items[j].type))) {
+                        continue;
+                    }
+                    list->items[j].type = unified;
+                    if (list->items[j].expr != NODE_NONE) {
+                        type_id_t raw = check_type_of(k->c, k->inst->id, list->items[j].expr);
+                        if (type_fn_node(&k->c->types, raw) != NODE_NONE) {
+                            ck_record_coerced_target(k, list->items[j].expr, raw, unified);
+                        }
                     }
                 }
                 if (expr_id != NODE_NONE) {
@@ -354,10 +413,17 @@ static void add_exit_to_list(checker_t *k, effect_exit_array_t *list, bool *saw_
                         ck_record_coerced_target(k, expr_id, raw, unified);
                     }
                 }
-            } else if (ck_type_has_pending(&k->c->types, unified)) {
-                ck_saw_unknown(k);
+            } else {
+                if (ck_type_has_pending(&k->c->types, unified)) {
+                    ck_saw_unknown(k);
+                }
+                for (size_t j = 0; j < list->len; j++) {
+                    if (ck_is_callable_type(&k->c->types,
+                                            ck_unwrap_pending(k, list->items[j].type))) {
+                        list->items[j].type = unified;
+                    }
+                }
             }
-            list->items[i].type = unified;
             return;
         }
     }
@@ -415,9 +481,13 @@ type_id_t ck_join_exit_types(checker_t *k, const effect_exit_array_t *list, bool
 }
 
 static void record_effect_err(checker_t *k, node_id_t at_id, node_id_t expr_id, type_id_t err_ty) {
-    effect_ctx_t *bound = find_bound_effect(k);
+    size_t bound_depth = 0;
+    effect_ctx_t *bound = find_bound_effect(k, &bound_depth);
     if (bound != nullptr) {
         effect_add_exit_type(k, bound, at_id, expr_id, err_ty, true);
+        if (!bound->is_join) {
+            mark_spawned_maybe_bypassed(k, bound_depth);
+        }
         return;
     }
     if (ck_inst_info(k, k->inst)->is_task) {
@@ -451,7 +521,7 @@ type_id_t ck_check_effect_rhs(checker_t *k, node_id_t expr_id, type_id_t hint) {
         if (expr != nullptr && expr->kind == AST_CALL) {
             type_id_t raw = ck_check_expr_hint(k, expr_id, TYPE_NONE);
             if (raw == TYPE_UNKNOWN) {
-                effect_ctx_t *bound = find_bound_effect(k);
+                effect_ctx_t *bound = find_bound_effect(k, nullptr);
                 if (bound != nullptr) {
                     bound->saw_unknown = true;
                 }
@@ -459,7 +529,7 @@ type_id_t ck_check_effect_rhs(checker_t *k, node_id_t expr_id, type_id_t hint) {
                 return TYPE_UNKNOWN;
             }
             if (raw == TYPE_ERROR) {
-                effect_ctx_t *bound = find_bound_effect(k);
+                effect_ctx_t *bound = find_bound_effect(k, nullptr);
                 if (bound != nullptr) {
                     bound->saw_error = true;
                 }
@@ -619,7 +689,11 @@ static void fold_return_slot(checker_t *k, node_id_t id, node_id_t expr, type_id
                 *unknown_flag = true;
                 ck_saw_unknown(k);
             } else {
-                *slot = unified;
+                if (unified != *slot) {
+                    *slot = unified;
+                    /* Re-check this instance so earlier return sites coerce to `unified`. */
+                    ck_saw_unknown(k);
+                }
                 if (type_is_closure(&k->c->types, unified) && expr != NODE_NONE) {
                     (void)ck_coerce_expr_to_closure(k, expr, type, unified);
                 }
@@ -889,6 +963,516 @@ static void check_match(checker_t *k, node_id_t id, const ast_node_t *node) {
 }
 
 
+static void check_effect(checker_t *k, node_id_t id, const ast_node_t *node) {
+    bool is_bound = node->a != NODE_NONE;
+    effect_ctx_t ctx = {.node = id, .bound = is_bound, .is_join = false};
+    if (!array_push(k->c->arena, &k->effects, ctx)) {
+        ck_set_oom(k);
+        return;
+    }
+    ck_check_block(k, node->b);
+    effect_ctx_t done = k->effects.items[--k->effects.len];
+    if (!is_bound) {
+        return;
+    }
+    if ((k->c->names.flags[id] & RESOLVE_F_FALLS_OFF) != 0) {
+        effect_add_exit_type(k, &done, id, NODE_NONE, TYPE_UNIT, false);
+    }
+    type_id_t bound_ty = TYPE_ERROR;
+    bool wraps_result = false;
+    if (done.saw_error) {
+        bound_ty = TYPE_ERROR;
+    } else if (done.saw_unknown) {
+        bound_ty = TYPE_UNKNOWN;
+        ck_saw_unknown(k);
+    } else {
+        bool saw_pending = false;
+        type_id_t ok_ty = ck_join_exit_types(k, &done.ok_exits, &saw_pending);
+        type_id_t err_ty = ck_join_exit_types(k, &done.err_exits, &saw_pending);
+        if (ok_ty == TYPE_ERROR || err_ty == TYPE_ERROR) {
+            bound_ty = TYPE_ERROR;
+        } else if (saw_pending) {
+            bound_ty = TYPE_UNKNOWN;
+            ck_saw_unknown(k);
+        } else if (err_ty == TYPE_NONE) {
+            bound_ty = ok_ty == TYPE_NONE ? TYPE_UNIT : ok_ty;
+        } else if (ok_ty == TYPE_NONE) {
+            bound_ty = err_ty;
+        } else {
+            bound_ty = type_result(&k->c->types, ok_ty, err_ty);
+            if (bound_ty == TYPE_NONE) {
+                ck_set_oom(k);
+                bound_ty = TYPE_ERROR;
+            } else {
+                wraps_result = true;
+            }
+        }
+        if (ck_type_has_pending(&k->c->types, bound_ty)) {
+            ck_saw_unknown(k);
+        }
+    }
+    if (bound_ty == TYPE_UNIT) {
+        str_t name = ast_node_text(k->c->ast, node->a);
+        REPORT(k, id, "cannot bind a value of type unit to '%.*s'", STR_ARG(name));
+        bound_ty = TYPE_ERROR;
+    }
+    if (wraps_result && id >= k->inst->lo && id - k->inst->lo < k->inst->count) {
+        k->inst->node_flags[id - k->inst->lo] |= CHECK_F_EFFECT_RESULT;
+    }
+    symbol_id_t sym_id = k->c->names.symbol_of[id];
+    if (sym_id != SYMBOL_NONE) {
+        const symbol_t *sym = &k->c->names.symbols.items[sym_id];
+        if (sym->fn == k->inst->key.fn.node) {
+            k->inst->slot_types[sym->slot.index] = bound_ty;
+        }
+    }
+    ck_set_type(k, id, bound_ty);
+}
+
+static void check_spawn(checker_t *k, node_id_t id, const ast_node_t *node) {
+    symbol_id_t sym_id = node->a != NODE_NONE ? k->c->names.symbol_of[id] : SYMBOL_NONE;
+    if ((k->c->names.flags[id] & RESOLVE_F_REJECTED) != 0) {
+        if (sym_id != SYMBOL_NONE) {
+            const symbol_t *sym = &k->c->names.symbols.items[sym_id];
+            if (sym->fn == k->inst->key.fn.node) {
+                k->inst->slot_types[sym->slot.index] = TYPE_ERROR;
+            }
+        }
+        ck_set_type(k, id, TYPE_ERROR);
+        return;
+    }
+    const ast_node_t *body = ast_get(k->c->ast, node->b);
+    type_id_t task_ty = TYPE_ERROR;
+    if (body != nullptr && (body->kind == AST_BLOCK || body->kind == AST_CLOSURE)) {
+        const type_id_t *caps = nullptr;
+        uint32_t ncaps = 0;
+        type_id_t cst = ck_collect_cap_types(k, id, &caps, &ncaps);
+        if (cst == TYPE_UNKNOWN) {
+            task_ty = TYPE_UNKNOWN;
+            ck_saw_unknown(k);
+        } else if (cst == TYPE_NONE) {
+            fn_instance_t *tinst = ck_specialize_caps(k, id, id, nullptr, 0, caps, ncaps);
+            if (tinst != nullptr) {
+                if (id >= k->inst->lo && id - k->inst->lo < k->inst->count) {
+                    k->inst->targets[id - k->inst->lo] = tinst->id;
+                }
+                if (tinst->return_type == TYPE_ERROR || tinst->ok_type == TYPE_ERROR ||
+                    tinst->err_type == TYPE_ERROR) {
+                    task_ty = TYPE_ERROR;
+                } else if (tinst->return_type == TYPE_UNKNOWN ||
+                           tinst->ok_type == TYPE_UNKNOWN ||
+                           tinst->err_type == TYPE_UNKNOWN) {
+                    task_ty = TYPE_UNKNOWN;
+                    ck_saw_unknown(k);
+                } else {
+                    type_id_t ok_ty = ck_unwrap_pending(k, tinst->ok_type);
+                    type_id_t err_ty = ck_unwrap_pending(k, tinst->err_type);
+                    if (ok_ty == TYPE_ERROR || err_ty == TYPE_ERROR) {
+                        task_ty = TYPE_ERROR;
+                    } else {
+                        task_ty = type_task(&k->c->types, ok_ty, err_ty);
+                        if (task_ty == TYPE_NONE) {
+                            ck_set_oom(k);
+                            task_ty = TYPE_ERROR;
+                        } else if (ck_type_has_pending(&k->c->types, task_ty)) {
+                            ck_saw_unknown(k);
+                        }
+                    }
+                }
+            }
+        }
+    } else if (body != nullptr && body->kind == AST_CALL) {
+        bool prev_spawn_call = k->in_spawn_call;
+        k->in_spawn_call = true;
+        type_id_t call_ret = ck_unwrap_pending(k, ck_check_expr(k, node->b));
+        k->in_spawn_call = prev_spawn_call;
+        instance_id_t callee_id = check_call_target(k->c, k->inst->id, node->b);
+        bool child_err = false;
+        bool child_unk = false;
+        if (callee_id != INSTANCE_NONE) {
+            child_err = k->c->instances.items[callee_id]->spawned_err_types.len > 0;
+            child_unk = k->c->instances.items[callee_id]->spawned_unknown;
+        } else {
+            type_id_t callee_ty = check_type_of(k->c, k->inst->id, body->a);
+            if (type_is_closure(&k->c->types, callee_ty)) {
+                ck_closure_spawn_status(k, callee_ty, &child_err, &child_unk);
+            }
+        }
+        if (child_err && id >= k->inst->lo && id - k->inst->lo < k->inst->count) {
+            k->inst->node_flags[id - k->inst->lo] |= CHECK_F_SPAWN_CHILD_ERR;
+        }
+        if (call_ret == TYPE_ERROR) {
+            task_ty = TYPE_ERROR;
+        } else if (call_ret == TYPE_UNKNOWN || child_unk) {
+            task_ty = TYPE_UNKNOWN;
+            ck_saw_unknown(k);
+        } else {
+            type_id_t ok_ty = call_ret;
+            type_id_t err_ty = TYPE_NEVER;
+            if (type_is_result(&k->c->types, call_ret)) {
+                const result_sig_t *rs = type_result_sig(&k->c->types, call_ret);
+                if (rs != nullptr) {
+                    ok_ty = rs->ok;
+                    err_ty = rs->err;
+                }
+            }
+            if (child_err) {
+                if (err_ty == TYPE_NEVER) {
+                    err_ty = TYPE_STR;
+                } else if (err_ty != TYPE_STR) {
+                    type_id_t pair[2] = {err_ty, TYPE_STR};
+                    err_ty = type_union(&k->c->types, pair, 2);
+                    if (err_ty == TYPE_NONE) {
+                        ck_set_oom(k);
+                        err_ty = TYPE_ERROR;
+                    }
+                }
+            }
+            if (err_ty == TYPE_ERROR) {
+                task_ty = TYPE_ERROR;
+            } else {
+                task_ty = type_task(&k->c->types, ok_ty, err_ty);
+                if (task_ty == TYPE_NONE) {
+                    ck_set_oom(k);
+                    task_ty = TYPE_ERROR;
+                } else if (ck_type_has_pending(&k->c->types, task_ty)) {
+                    ck_saw_unknown(k);
+                }
+            }
+        }
+    }
+    if (sym_id != SYMBOL_NONE) {
+        const symbol_t *sym = &k->c->names.symbols.items[sym_id];
+        if (sym->fn == k->inst->key.fn.node) {
+            k->inst->slot_types[sym->slot.index] = task_ty;
+        }
+    }
+    ck_set_type(k, id, task_ty);
+    if (task_ty == TYPE_UNKNOWN) {
+        ck_record_spawned_task(k, sym_id, TYPE_UNKNOWN);
+    } else if (type_is_task(&k->c->types, task_ty)) {
+        const task_sig_t *ts = type_task_sig(&k->c->types, task_ty);
+        if (ts != nullptr && ts->err != TYPE_NEVER) {
+            ck_record_spawned_task(k, sym_id, ts->err);
+        }
+    }
+}
+
+static void check_join(checker_t *k, node_id_t id, const ast_node_t *node) {
+    bool is_bound = node->a != NODE_NONE;
+    symbol_id_t sym_id = is_bound ? k->c->names.symbol_of[id] : SYMBOL_NONE;
+    if ((k->c->names.flags[id] & RESOLVE_F_REJECTED) != 0) {
+        if (sym_id != SYMBOL_NONE) {
+            const symbol_t *sym = &k->c->names.symbols.items[sym_id];
+            if (sym->fn == k->inst->key.fn.node) {
+                k->inst->slot_types[sym->slot.index] = TYPE_ERROR;
+            }
+        }
+        ck_set_type(k, id, TYPE_ERROR);
+        return;
+    }
+    const ast_node_t *body = ast_get(k->c->ast, node->b);
+    if (body != nullptr && body->kind == AST_BLOCK) {
+        effect_ctx_t ctx = {.node = id, .bound = is_bound, .is_join = true};
+        if (!array_push(k->c->arena, &k->effects, ctx)) {
+            ck_set_oom(k);
+            return;
+        }
+        ck_check_block(k, node->b);
+        effect_ctx_t done = k->effects.items[--k->effects.len];
+
+        /* Gather unjoined owned tasks' error types. */
+        effect_exit_array_t owned_errs = {0};
+        for (size_t si = 0; si < done.spawned.len; si++) {
+            const spawned_handle_t *sh = &done.spawned.items[si];
+            if (sh->joined || sh->err_ty == TYPE_NEVER || sh->err_ty == TYPE_NONE) {
+                continue;
+            }
+            effect_add_exit_type(k, &done, id, NODE_NONE, sh->err_ty, true);
+            bool oerr = false, ounk = false;
+            add_exit_to_list(k, &owned_errs, &oerr, &ounk, id, NODE_NONE, sh->err_ty);
+        }
+        if (done.saw_spawn_unknown) {
+            done.saw_unknown = true;
+            ck_saw_unknown(k);
+        }
+        bool owned_pending = false;
+        type_id_t owned_err_ty = ck_join_exit_types(k, &owned_errs, &owned_pending);
+        if (owned_pending) {
+            done.saw_unknown = true;
+            ck_saw_unknown(k);
+            ck_set_join_owned_err(k, id, TYPE_UNKNOWN);
+        } else if (owned_err_ty == TYPE_NONE) {
+            ck_set_join_owned_err(k, id, TYPE_NEVER);
+        } else {
+            ck_set_join_owned_err(k, id, owned_err_ty);
+        }
+
+        if (!is_bound) {
+            if (done.saw_spawn_unknown) {
+                record_effect_err(k, id, NODE_NONE, TYPE_UNKNOWN);
+            } else if (owned_err_ty != TYPE_NONE && owned_err_ty != TYPE_NEVER &&
+                       owned_err_ty != TYPE_ERROR) {
+                record_effect_err(k, id, NODE_NONE, owned_err_ty);
+            }
+            return;
+        }
+        if ((k->c->names.flags[id] & RESOLVE_F_FALLS_OFF) != 0) {
+            effect_add_exit_type(k, &done, id, NODE_NONE, TYPE_UNIT, false);
+        }
+        type_id_t bound_ty = TYPE_ERROR;
+        bool wraps_result = false;
+        if (done.saw_error) {
+            bound_ty = TYPE_ERROR;
+        } else if (done.saw_unknown) {
+            bound_ty = TYPE_UNKNOWN;
+            ck_saw_unknown(k);
+        } else {
+            bool saw_pending = false;
+            type_id_t ok_ty = ck_join_exit_types(k, &done.ok_exits, &saw_pending);
+            type_id_t err_ty = ck_join_exit_types(k, &done.err_exits, &saw_pending);
+            if (ok_ty == TYPE_ERROR || err_ty == TYPE_ERROR) {
+                bound_ty = TYPE_ERROR;
+            } else if (saw_pending) {
+                bound_ty = TYPE_UNKNOWN;
+                ck_saw_unknown(k);
+            } else if (err_ty == TYPE_NONE) {
+                bound_ty = ok_ty == TYPE_NONE ? TYPE_UNIT : ok_ty;
+            } else if (ok_ty == TYPE_NONE) {
+                bound_ty = err_ty;
+            } else {
+                bound_ty = type_result(&k->c->types, ok_ty, err_ty);
+                if (bound_ty == TYPE_NONE) {
+                    ck_set_oom(k);
+                    bound_ty = TYPE_ERROR;
+                } else {
+                    wraps_result = true;
+                }
+            }
+            if (ck_type_has_pending(&k->c->types, bound_ty)) {
+                ck_saw_unknown(k);
+            }
+        }
+        if (bound_ty == TYPE_UNIT) {
+            str_t name = ast_node_text(k->c->ast, node->a);
+            REPORT(k, id, "cannot bind a value of type unit to '%.*s'", STR_ARG(name));
+            bound_ty = TYPE_ERROR;
+        }
+        if (wraps_result && id >= k->inst->lo && id - k->inst->lo < k->inst->count) {
+            k->inst->node_flags[id - k->inst->lo] |= CHECK_F_EFFECT_RESULT;
+        }
+        if (sym_id != SYMBOL_NONE) {
+            const symbol_t *sym = &k->c->names.symbols.items[sym_id];
+            if (sym->fn == k->inst->key.fn.node) {
+                k->inst->slot_types[sym->slot.index] = bound_ty;
+            }
+        }
+        ck_set_type(k, id, bound_ty);
+        return;
+    }
+
+    /* Handle join: `- h` or `- r = h`. */
+    type_id_t h_ty = ck_unwrap_pending(k, ck_check_expr(k, node->b));
+    node_id_t h_expr = node->b;
+    const ast_node_t *hn = ast_get(k->c->ast, h_expr);
+    while (hn != nullptr && hn->kind == AST_GROUP) {
+        h_expr = hn->a;
+        hn = ast_get(k->c->ast, h_expr);
+    }
+    symbol_id_t h_sym = (hn != nullptr && hn->kind == AST_IDENT)
+                            ? k->c->names.symbol_of[h_expr]
+                            : SYMBOL_NONE;
+    if (h_ty == TYPE_UNKNOWN) {
+        ck_saw_unknown(k);
+        if (sym_id != SYMBOL_NONE) {
+            const symbol_t *sym = &k->c->names.symbols.items[sym_id];
+            if (sym->fn == k->inst->key.fn.node) {
+                k->inst->slot_types[sym->slot.index] = TYPE_UNKNOWN;
+            }
+        }
+        ck_set_type(k, id, TYPE_UNKNOWN);
+        return;
+    }
+    if (h_ty == TYPE_ERROR) {
+        if (sym_id != SYMBOL_NONE) {
+            const symbol_t *sym = &k->c->names.symbols.items[sym_id];
+            if (sym->fn == k->inst->key.fn.node) {
+                k->inst->slot_types[sym->slot.index] = TYPE_ERROR;
+            }
+        }
+        ck_set_type(k, id, TYPE_ERROR);
+        return;
+    }
+    if (!type_is_task(&k->c->types, h_ty)) {
+        char buf[64];
+        REPORT(k, node->b, "join expects a task handle, found %s",
+               type_name(&k->c->types, h_ty, buf, sizeof buf));
+        if (sym_id != SYMBOL_NONE) {
+            const symbol_t *sym = &k->c->names.symbols.items[sym_id];
+            if (sym->fn == k->inst->key.fn.node) {
+                k->inst->slot_types[sym->slot.index] = TYPE_ERROR;
+            }
+        }
+        ck_set_type(k, id, TYPE_ERROR);
+        return;
+    }
+    if (h_sym != SYMBOL_NONE) {
+        if (has_joined_sym(k, h_sym)) {
+            const symbol_t *sym = &k->c->names.symbols.items[h_sym];
+            REPORT(k, id, "task '%.*s' is joined more than once", STR_ARG(sym->name));
+        } else if (!array_push(k->c->arena, &k->joined_syms, h_sym)) {
+            ck_set_oom(k);
+        }
+        mark_spawned_joined(k, h_sym);
+    }
+    const task_sig_t *ts = type_task_sig(&k->c->types, h_ty);
+    if (ts == nullptr) {
+        return;
+    }
+    if (!is_bound) {
+        if (ts->err != TYPE_NEVER) {
+            record_effect_err(k, id, NODE_NONE, ts->err);
+        }
+        ck_set_type(k, id, TYPE_UNIT);
+        return;
+    }
+    type_id_t bound_ty = TYPE_ERROR;
+    bool wraps_result = false;
+    bool unwraps_eff = false;
+    if (in_effect_block(k) && ts->err != TYPE_NEVER) {
+        /* Inside `&`, bound `- v = h` auto-unwraps fallible handles like a call. */
+        record_effect_err(k, id, NODE_NONE, ts->err);
+        bound_ty = ts->ok;
+        unwraps_eff = true;
+        if (bound_ty == TYPE_UNIT || bound_ty == TYPE_NEVER) {
+            str_t name = ast_node_text(k->c->ast, node->a);
+            REPORT(k, id, "cannot bind a value of type %s to '%.*s'",
+                   bound_ty == TYPE_UNIT ? "unit" : "never", STR_ARG(name));
+            bound_ty = TYPE_ERROR;
+        }
+    } else {
+        if (ts->err == TYPE_NEVER) {
+            bound_ty = ts->ok;
+        } else if (ts->ok == TYPE_NEVER) {
+            bound_ty = ts->err;
+        } else {
+            bound_ty = type_result(&k->c->types, ts->ok, ts->err);
+            if (bound_ty == TYPE_NONE) {
+                ck_set_oom(k);
+                bound_ty = TYPE_ERROR;
+            } else {
+                wraps_result = true;
+            }
+        }
+        if (bound_ty == TYPE_UNIT) {
+            str_t name = ast_node_text(k->c->ast, node->a);
+            REPORT(k, id, "cannot bind a value of type unit to '%.*s'", STR_ARG(name));
+            bound_ty = TYPE_ERROR;
+        }
+    }
+    if (ck_type_has_pending(&k->c->types, bound_ty)) {
+        ck_saw_unknown(k);
+    }
+    if (id >= k->inst->lo && id - k->inst->lo < k->inst->count) {
+        if (wraps_result) {
+            k->inst->node_flags[id - k->inst->lo] |= CHECK_F_EFFECT_RESULT;
+        }
+        if (unwraps_eff) {
+            k->inst->node_flags[id - k->inst->lo] |= CHECK_F_JOIN_UNWRAP;
+        }
+    }
+    if (sym_id != SYMBOL_NONE) {
+        const symbol_t *sym = &k->c->names.symbols.items[sym_id];
+        if (sym->fn == k->inst->key.fn.node) {
+            k->inst->slot_types[sym->slot.index] = bound_ty;
+        }
+    }
+    ck_set_type(k, id, bound_ty);
+}
+
+static void check_loop(checker_t *k, node_id_t id, const ast_node_t *node) {
+    ck_check_loop_invariants(k, id);
+    size_t prev_loop_eff = k->loop_effect_depth;
+    k->loop_effect_depth = k->effects.len;
+    if (node->a != NODE_NONE) {
+        /* For-in loop: `a..b` range (same integer type) or list `[T]`. */
+        const ast_node_t *iter = ast_get(k->c->ast, node->b);
+        type_id_t elem_ty = TYPE_ERROR;
+        if (iter != nullptr && iter->kind == AST_BINARY && iter->op == TOK_DOT_DOT) {
+            bool ll = ck_int_literal(k, iter->a) != NODE_NONE;
+            bool lr = ck_int_literal(k, iter->b) != NODE_NONE;
+            type_id_t lt = TYPE_ERROR;
+            type_id_t rt = TYPE_ERROR;
+            if (ll != lr) {
+                node_id_t lit = ll ? iter->a : iter->b;
+                type_id_t other = ck_check_expr(k, ll ? iter->b : iter->a);
+                type_id_t own = type_is_int(other) ? ck_check_literal_as(k, lit, other)
+                                : other == TYPE_UNKNOWN || other == TYPE_ERROR
+                                    ? ck_literal_pending(k, lit)
+                                    : ck_check_expr(k, lit);
+                lt = ll ? own : other;
+                rt = ll ? other : own;
+            } else {
+                lt = ck_check_expr(k, iter->a);
+                rt = ck_check_expr(k, iter->b);
+            }
+            if (!type_is_sentinel(lt) && !type_is_int(lt)) {
+                char a[32];
+                REPORT(k, iter->a, "range bound must be an integer, found %s",
+                       ck_tname(k, lt, a));
+            } else if (!type_is_sentinel(rt) && !type_is_int(rt)) {
+                char a[32];
+                REPORT(k, iter->b, "range bound must be an integer, found %s",
+                       ck_tname(k, rt, a));
+            } else if (lt == TYPE_UNKNOWN || rt == TYPE_UNKNOWN) {
+                ck_saw_unknown(k);
+                elem_ty = TYPE_UNKNOWN;
+            } else if (lt != TYPE_ERROR && rt != TYPE_ERROR) {
+                if (lt != rt) {
+                    char a[32];
+                    char b[32];
+                    REPORT(k, node->b,
+                           "mismatched range bounds: %s and %s (no implicit conversion)",
+                           ck_tname(k, lt, a), ck_tname(k, rt, b));
+                } else {
+                    elem_ty = lt;
+                }
+            }
+            ck_set_type(k, node->b, elem_ty);
+        } else {
+            type_id_t ity = ck_check_expr(k, node->b);
+            if (type_is_sentinel(ity)) {
+                elem_ty = ity;
+                if (ity == TYPE_UNKNOWN) {
+                    ck_saw_unknown(k);
+                }
+            } else if (type_is_list(&k->c->types, ity)) {
+                elem_ty = type_list_elem(&k->c->types, ity);
+            } else {
+                char a[32];
+                REPORT(k, node->b, "cannot iterate over a value of type %s",
+                       ck_tname(k, ity, a));
+            }
+        }
+        symbol_id_t vsym = k->c->names.symbol_of[node->a];
+        if (vsym != SYMBOL_NONE) {
+            const symbol_t *sym = &k->c->names.symbols.items[vsym];
+            if (sym->fn == k->inst->key.fn.node) {
+                k->inst->slot_types[sym->slot.index] = elem_ty;
+            }
+        }
+        ck_set_type(k, node->a, elem_ty);
+        check_block_branch(k, node->c);
+        k->loop_effect_depth = prev_loop_eff;
+        return;
+    }
+    if (node->b != NODE_NONE) {
+        check_cond(k, node->b);
+    }
+    check_block_branch(k, node->c);
+    k->loop_effect_depth = prev_loop_eff;
+}
+
 static void check_stmt(checker_t *k, node_id_t id) {
     const ast_node_t *node = ast_get(k->c->ast, id);
     if (node == nullptr || k->c->oom || resolve_unsupported(k->c->ast, id) != nullptr) {
@@ -958,12 +1542,14 @@ static void check_stmt(checker_t *k, node_id_t id) {
             if (eff->bound) {
                 effect_add_exit_type(k, eff, id, node->a, val_ty, false);
             }
+            mark_spawned_maybe_bypassed(k, k->effects.len);
             break;
         }
         if (ck_inst_info(k, k->inst)->is_task) {
             type_id_t val_ty =
                 node->a == NODE_NONE ? TYPE_UNIT : ck_check_expr(k, node->a);
             ck_task_add_exit(k, id, node->a, val_ty, false);
+            mark_spawned_maybe_bypassed(k, k->effect_base);
             break;
         }
         /*
@@ -984,13 +1570,18 @@ static void check_stmt(checker_t *k, node_id_t id) {
             check_return(k, id, node->a,
                          node->a == NODE_NONE ? TYPE_UNIT : ck_check_expr_hint(k, node->a, rhint));
         }
+        mark_spawned_maybe_bypassed(k, k->effect_base);
         break;
     case AST_ERR_RETURN:
         if (in_exit_block(k)) {
-            effect_ctx_t *bound = find_bound_effect(k);
+            size_t bound_depth = 0;
+            effect_ctx_t *bound = find_bound_effect(k, &bound_depth);
             if (bound != nullptr) {
                 type_id_t ety = ck_check_expr(k, node->a);
                 effect_add_exit_type(k, bound, id, node->a, ety, true);
+                if (!bound->is_join) {
+                    mark_spawned_maybe_bypassed(k, bound_depth);
+                }
                 break;
             }
             if (ck_inst_info(k, k->inst)->is_task) {
@@ -1019,508 +1610,28 @@ static void check_stmt(checker_t *k, node_id_t id) {
             check_err_return(k, id, node->a, ck_check_expr_hint(k, node->a, ehint));
         }
         break;
-    case AST_EFFECT: {
-        bool is_bound = node->a != NODE_NONE;
-        effect_ctx_t ctx = {.node = id, .bound = is_bound, .is_join = false};
-        if (!array_push(k->c->arena, &k->effects, ctx)) {
-            ck_set_oom(k);
-            break;
-        }
-        ck_check_block(k, node->b);
-        effect_ctx_t done = k->effects.items[--k->effects.len];
-        if (!is_bound) {
-            break;
-        }
-        if ((k->c->names.flags[id] & RESOLVE_F_FALLS_OFF) != 0) {
-            effect_add_exit_type(k, &done, id, NODE_NONE, TYPE_UNIT, false);
-        }
-        type_id_t bound_ty = TYPE_ERROR;
-        bool wraps_result = false;
-        if (done.saw_error) {
-            bound_ty = TYPE_ERROR;
-        } else if (done.saw_unknown) {
-            bound_ty = TYPE_UNKNOWN;
-            ck_saw_unknown(k);
-        } else {
-            bool saw_pending = false;
-            type_id_t ok_ty = ck_join_exit_types(k, &done.ok_exits, &saw_pending);
-            type_id_t err_ty = ck_join_exit_types(k, &done.err_exits, &saw_pending);
-            if (ok_ty == TYPE_ERROR || err_ty == TYPE_ERROR) {
-                bound_ty = TYPE_ERROR;
-            } else if (saw_pending) {
-                bound_ty = TYPE_UNKNOWN;
-                ck_saw_unknown(k);
-            } else if (err_ty == TYPE_NONE) {
-                bound_ty = ok_ty == TYPE_NONE ? TYPE_UNIT : ok_ty;
-            } else if (ok_ty == TYPE_NONE) {
-                bound_ty = err_ty;
-            } else {
-                bound_ty = type_result(&k->c->types, ok_ty, err_ty);
-                if (bound_ty == TYPE_NONE) {
-                    ck_set_oom(k);
-                    bound_ty = TYPE_ERROR;
-                } else {
-                    wraps_result = true;
-                }
-            }
-            if (ck_type_has_pending(&k->c->types, bound_ty)) {
-                ck_saw_unknown(k);
-            }
-        }
-        if (bound_ty == TYPE_UNIT) {
-            str_t name = ast_node_text(k->c->ast, node->a);
-            REPORT(k, id, "cannot bind a value of type unit to '%.*s'", STR_ARG(name));
-            bound_ty = TYPE_ERROR;
-        }
-        if (wraps_result && id >= k->inst->lo && id - k->inst->lo < k->inst->count) {
-            k->inst->node_flags[id - k->inst->lo] |= CHECK_F_EFFECT_RESULT;
-        }
-        symbol_id_t sym_id = k->c->names.symbol_of[id];
-        if (sym_id != SYMBOL_NONE) {
-            const symbol_t *sym = &k->c->names.symbols.items[sym_id];
-            if (sym->fn == k->inst->key.fn.node) {
-                k->inst->slot_types[sym->slot.index] = bound_ty;
-            }
-        }
-        ck_set_type(k, id, bound_ty);
+    case AST_EFFECT:
+        check_effect(k, id, node);
         break;
-    }
-    case AST_SPAWN: {
-        symbol_id_t sym_id = node->a != NODE_NONE ? k->c->names.symbol_of[id] : SYMBOL_NONE;
-        if ((k->c->names.flags[id] & RESOLVE_F_REJECTED) != 0) {
-            if (sym_id != SYMBOL_NONE) {
-                const symbol_t *sym = &k->c->names.symbols.items[sym_id];
-                if (sym->fn == k->inst->key.fn.node) {
-                    k->inst->slot_types[sym->slot.index] = TYPE_ERROR;
-                }
-            }
-            ck_set_type(k, id, TYPE_ERROR);
-            break;
-        }
-        const ast_node_t *body = ast_get(k->c->ast, node->b);
-        type_id_t task_ty = TYPE_ERROR;
-        if (body != nullptr && (body->kind == AST_BLOCK || body->kind == AST_CLOSURE)) {
-            const type_id_t *caps = nullptr;
-            uint32_t ncaps = 0;
-            type_id_t cst = ck_collect_cap_types(k, id, &caps, &ncaps);
-            if (cst == TYPE_UNKNOWN) {
-                task_ty = TYPE_UNKNOWN;
-                ck_saw_unknown(k);
-            } else if (cst == TYPE_NONE) {
-                fn_instance_t *tinst = ck_specialize_caps(k, id, id, nullptr, 0, caps, ncaps);
-                if (tinst != nullptr) {
-                    if (id >= k->inst->lo && id - k->inst->lo < k->inst->count) {
-                        k->inst->targets[id - k->inst->lo] = tinst->id;
-                    }
-                    if (tinst->return_type == TYPE_ERROR || tinst->ok_type == TYPE_ERROR ||
-                        tinst->err_type == TYPE_ERROR) {
-                        task_ty = TYPE_ERROR;
-                    } else if (tinst->return_type == TYPE_UNKNOWN ||
-                               tinst->ok_type == TYPE_UNKNOWN ||
-                               tinst->err_type == TYPE_UNKNOWN) {
-                        task_ty = TYPE_UNKNOWN;
-                        ck_saw_unknown(k);
-                    } else {
-                        type_id_t ok_ty = ck_unwrap_pending(k, tinst->ok_type);
-                        type_id_t err_ty = ck_unwrap_pending(k, tinst->err_type);
-                        if (ok_ty == TYPE_ERROR || err_ty == TYPE_ERROR) {
-                            task_ty = TYPE_ERROR;
-                        } else {
-                            task_ty = type_task(&k->c->types, ok_ty, err_ty);
-                            if (task_ty == TYPE_NONE) {
-                                ck_set_oom(k);
-                                task_ty = TYPE_ERROR;
-                            } else if (ck_type_has_pending(&k->c->types, task_ty)) {
-                                ck_saw_unknown(k);
-                            }
-                        }
-                    }
-                }
-            }
-        } else if (body != nullptr && body->kind == AST_CALL) {
-            bool prev_spawn_call = k->in_spawn_call;
-            k->in_spawn_call = true;
-            type_id_t call_ret = ck_unwrap_pending(k, ck_check_expr(k, node->b));
-            k->in_spawn_call = prev_spawn_call;
-            instance_id_t callee_id = check_call_target(k->c, k->inst->id, node->b);
-            bool child_err = callee_id != INSTANCE_NONE &&
-                             k->c->instances.items[callee_id]->spawned_err_types.len > 0;
-            bool child_unk = callee_id != INSTANCE_NONE &&
-                             k->c->instances.items[callee_id]->spawned_unknown;
-            if (call_ret == TYPE_ERROR) {
-                task_ty = TYPE_ERROR;
-            } else if (call_ret == TYPE_UNKNOWN || child_unk) {
-                task_ty = TYPE_UNKNOWN;
-                ck_saw_unknown(k);
-            } else {
-                type_id_t ok_ty = call_ret;
-                type_id_t err_ty = TYPE_NEVER;
-                if (type_is_result(&k->c->types, call_ret)) {
-                    const result_sig_t *rs = type_result_sig(&k->c->types, call_ret);
-                    if (rs != nullptr) {
-                        ok_ty = rs->ok;
-                        err_ty = rs->err;
-                    }
-                }
-                if (child_err) {
-                    if (err_ty == TYPE_NEVER) {
-                        err_ty = TYPE_STR;
-                    } else if (err_ty != TYPE_STR) {
-                        type_id_t pair[2] = {err_ty, TYPE_STR};
-                        err_ty = type_union(&k->c->types, pair, 2);
-                        if (err_ty == TYPE_NONE) {
-                            ck_set_oom(k);
-                            err_ty = TYPE_ERROR;
-                        }
-                    }
-                }
-                if (err_ty == TYPE_ERROR) {
-                    task_ty = TYPE_ERROR;
-                } else {
-                    task_ty = type_task(&k->c->types, ok_ty, err_ty);
-                    if (task_ty == TYPE_NONE) {
-                        ck_set_oom(k);
-                        task_ty = TYPE_ERROR;
-                    } else if (ck_type_has_pending(&k->c->types, task_ty)) {
-                        ck_saw_unknown(k);
-                    }
-                }
-            }
-        }
-        if (sym_id != SYMBOL_NONE) {
-            const symbol_t *sym = &k->c->names.symbols.items[sym_id];
-            if (sym->fn == k->inst->key.fn.node) {
-                k->inst->slot_types[sym->slot.index] = task_ty;
-            }
-        }
-        ck_set_type(k, id, task_ty);
-        if (task_ty == TYPE_UNKNOWN) {
-            record_spawned_task(k, sym_id, TYPE_UNKNOWN);
-        } else if (type_is_task(&k->c->types, task_ty)) {
-            const task_sig_t *ts = type_task_sig(&k->c->types, task_ty);
-            if (ts != nullptr && ts->err != TYPE_NEVER) {
-                record_spawned_task(k, sym_id, ts->err);
-            }
-        }
+    case AST_SPAWN:
+        check_spawn(k, id, node);
         break;
-    }
-    case AST_JOIN: {
-        bool is_bound = node->a != NODE_NONE;
-        symbol_id_t sym_id = is_bound ? k->c->names.symbol_of[id] : SYMBOL_NONE;
-        if ((k->c->names.flags[id] & RESOLVE_F_REJECTED) != 0) {
-            if (sym_id != SYMBOL_NONE) {
-                const symbol_t *sym = &k->c->names.symbols.items[sym_id];
-                if (sym->fn == k->inst->key.fn.node) {
-                    k->inst->slot_types[sym->slot.index] = TYPE_ERROR;
-                }
-            }
-            ck_set_type(k, id, TYPE_ERROR);
-            break;
-        }
-        const ast_node_t *body = ast_get(k->c->ast, node->b);
-        if (body != nullptr && body->kind == AST_BLOCK) {
-            effect_ctx_t ctx = {.node = id, .bound = is_bound, .is_join = true};
-            if (!array_push(k->c->arena, &k->effects, ctx)) {
-                ck_set_oom(k);
-                break;
-            }
-            ck_check_block(k, node->b);
-            effect_ctx_t done = k->effects.items[--k->effects.len];
-
-            /* Gather unjoined owned tasks' error types. */
-            effect_exit_array_t owned_errs = {0};
-            for (size_t si = 0; si < done.spawned.len; si++) {
-                const spawned_handle_t *sh = &done.spawned.items[si];
-                if (sh->joined || sh->err_ty == TYPE_NEVER || sh->err_ty == TYPE_NONE) {
-                    continue;
-                }
-                effect_add_exit_type(k, &done, id, NODE_NONE, sh->err_ty, true);
-                bool oerr = false, ounk = false;
-                add_exit_to_list(k, &owned_errs, &oerr, &ounk, id, NODE_NONE, sh->err_ty);
-            }
-            if (done.saw_spawn_unknown) {
-                done.saw_unknown = true;
-                ck_saw_unknown(k);
-            }
-            bool owned_pending = false;
-            type_id_t owned_err_ty = ck_join_exit_types(k, &owned_errs, &owned_pending);
-            if (owned_pending) {
-                done.saw_unknown = true;
-                ck_saw_unknown(k);
-                ck_set_join_owned_err(k, id, TYPE_UNKNOWN);
-            } else if (owned_err_ty == TYPE_NONE) {
-                ck_set_join_owned_err(k, id, TYPE_NEVER);
-            } else {
-                ck_set_join_owned_err(k, id, owned_err_ty);
-            }
-
-            if (!is_bound) {
-                if (done.saw_spawn_unknown) {
-                    record_effect_err(k, id, NODE_NONE, TYPE_UNKNOWN);
-                } else if (owned_err_ty != TYPE_NONE && owned_err_ty != TYPE_NEVER &&
-                           owned_err_ty != TYPE_ERROR) {
-                    record_effect_err(k, id, NODE_NONE, owned_err_ty);
-                }
-                break;
-            }
-            if ((k->c->names.flags[id] & RESOLVE_F_FALLS_OFF) != 0) {
-                effect_add_exit_type(k, &done, id, NODE_NONE, TYPE_UNIT, false);
-            }
-            type_id_t bound_ty = TYPE_ERROR;
-            bool wraps_result = false;
-            if (done.saw_error) {
-                bound_ty = TYPE_ERROR;
-            } else if (done.saw_unknown) {
-                bound_ty = TYPE_UNKNOWN;
-                ck_saw_unknown(k);
-            } else {
-                bool saw_pending = false;
-                type_id_t ok_ty = ck_join_exit_types(k, &done.ok_exits, &saw_pending);
-                type_id_t err_ty = ck_join_exit_types(k, &done.err_exits, &saw_pending);
-                if (ok_ty == TYPE_ERROR || err_ty == TYPE_ERROR) {
-                    bound_ty = TYPE_ERROR;
-                } else if (saw_pending) {
-                    bound_ty = TYPE_UNKNOWN;
-                    ck_saw_unknown(k);
-                } else if (err_ty == TYPE_NONE) {
-                    bound_ty = ok_ty == TYPE_NONE ? TYPE_UNIT : ok_ty;
-                } else if (ok_ty == TYPE_NONE) {
-                    bound_ty = err_ty;
-                } else {
-                    bound_ty = type_result(&k->c->types, ok_ty, err_ty);
-                    if (bound_ty == TYPE_NONE) {
-                        ck_set_oom(k);
-                        bound_ty = TYPE_ERROR;
-                    } else {
-                        wraps_result = true;
-                    }
-                }
-                if (ck_type_has_pending(&k->c->types, bound_ty)) {
-                    ck_saw_unknown(k);
-                }
-            }
-            if (bound_ty == TYPE_UNIT) {
-                str_t name = ast_node_text(k->c->ast, node->a);
-                REPORT(k, id, "cannot bind a value of type unit to '%.*s'", STR_ARG(name));
-                bound_ty = TYPE_ERROR;
-            }
-            if (wraps_result && id >= k->inst->lo && id - k->inst->lo < k->inst->count) {
-                k->inst->node_flags[id - k->inst->lo] |= CHECK_F_EFFECT_RESULT;
-            }
-            if (sym_id != SYMBOL_NONE) {
-                const symbol_t *sym = &k->c->names.symbols.items[sym_id];
-                if (sym->fn == k->inst->key.fn.node) {
-                    k->inst->slot_types[sym->slot.index] = bound_ty;
-                }
-            }
-            ck_set_type(k, id, bound_ty);
-            break;
-        }
-
-        /* Handle join: `- h` or `- r = h`. */
-        type_id_t h_ty = ck_unwrap_pending(k, ck_check_expr(k, node->b));
-        node_id_t h_expr = node->b;
-        const ast_node_t *hn = ast_get(k->c->ast, h_expr);
-        while (hn != nullptr && hn->kind == AST_GROUP) {
-            h_expr = hn->a;
-            hn = ast_get(k->c->ast, h_expr);
-        }
-        symbol_id_t h_sym = (hn != nullptr && hn->kind == AST_IDENT)
-                                ? k->c->names.symbol_of[h_expr]
-                                : SYMBOL_NONE;
-        if (h_ty == TYPE_UNKNOWN) {
-            ck_saw_unknown(k);
-            if (sym_id != SYMBOL_NONE) {
-                const symbol_t *sym = &k->c->names.symbols.items[sym_id];
-                if (sym->fn == k->inst->key.fn.node) {
-                    k->inst->slot_types[sym->slot.index] = TYPE_UNKNOWN;
-                }
-            }
-            ck_set_type(k, id, TYPE_UNKNOWN);
-            break;
-        }
-        if (h_ty == TYPE_ERROR) {
-            if (sym_id != SYMBOL_NONE) {
-                const symbol_t *sym = &k->c->names.symbols.items[sym_id];
-                if (sym->fn == k->inst->key.fn.node) {
-                    k->inst->slot_types[sym->slot.index] = TYPE_ERROR;
-                }
-            }
-            ck_set_type(k, id, TYPE_ERROR);
-            break;
-        }
-        if (!type_is_task(&k->c->types, h_ty)) {
-            char buf[64];
-            REPORT(k, node->b, "join expects a task handle, found %s",
-                   type_name(&k->c->types, h_ty, buf, sizeof buf));
-            if (sym_id != SYMBOL_NONE) {
-                const symbol_t *sym = &k->c->names.symbols.items[sym_id];
-                if (sym->fn == k->inst->key.fn.node) {
-                    k->inst->slot_types[sym->slot.index] = TYPE_ERROR;
-                }
-            }
-            ck_set_type(k, id, TYPE_ERROR);
-            break;
-        }
-        if (h_sym != SYMBOL_NONE) {
-            if (has_joined_sym(k, h_sym)) {
-                const symbol_t *sym = &k->c->names.symbols.items[h_sym];
-                REPORT(k, id, "task '%.*s' is joined more than once", STR_ARG(sym->name));
-            } else if (!array_push(k->c->arena, &k->joined_syms, h_sym)) {
-                ck_set_oom(k);
-            }
-            mark_spawned_joined(k, h_sym);
-        }
-        const task_sig_t *ts = type_task_sig(&k->c->types, h_ty);
-        if (ts == nullptr) {
-            break;
-        }
-        if (!is_bound) {
-            if (ts->err != TYPE_NEVER) {
-                record_effect_err(k, id, NODE_NONE, ts->err);
-            }
-            ck_set_type(k, id, TYPE_UNIT);
-            break;
-        }
-        type_id_t bound_ty = TYPE_ERROR;
-        bool wraps_result = false;
-        bool unwraps_eff = false;
-        if (in_effect_block(k) && ts->err != TYPE_NEVER) {
-            /* Inside `&`, bound `- v = h` auto-unwraps fallible handles like a call. */
-            record_effect_err(k, id, NODE_NONE, ts->err);
-            bound_ty = ts->ok;
-            unwraps_eff = true;
-            if (bound_ty == TYPE_UNIT || bound_ty == TYPE_NEVER) {
-                str_t name = ast_node_text(k->c->ast, node->a);
-                REPORT(k, id, "cannot bind a value of type %s to '%.*s'",
-                       bound_ty == TYPE_UNIT ? "unit" : "never", STR_ARG(name));
-                bound_ty = TYPE_ERROR;
-            }
-        } else {
-            if (ts->err == TYPE_NEVER) {
-                bound_ty = ts->ok;
-            } else if (ts->ok == TYPE_NEVER) {
-                bound_ty = ts->err;
-            } else {
-                bound_ty = type_result(&k->c->types, ts->ok, ts->err);
-                if (bound_ty == TYPE_NONE) {
-                    ck_set_oom(k);
-                    bound_ty = TYPE_ERROR;
-                } else {
-                    wraps_result = true;
-                }
-            }
-            if (bound_ty == TYPE_UNIT) {
-                str_t name = ast_node_text(k->c->ast, node->a);
-                REPORT(k, id, "cannot bind a value of type unit to '%.*s'", STR_ARG(name));
-                bound_ty = TYPE_ERROR;
-            }
-        }
-        if (ck_type_has_pending(&k->c->types, bound_ty)) {
-            ck_saw_unknown(k);
-        }
-        if (id >= k->inst->lo && id - k->inst->lo < k->inst->count) {
-            if (wraps_result) {
-                k->inst->node_flags[id - k->inst->lo] |= CHECK_F_EFFECT_RESULT;
-            }
-            if (unwraps_eff) {
-                k->inst->node_flags[id - k->inst->lo] |= CHECK_F_JOIN_UNWRAP;
-            }
-        }
-        if (sym_id != SYMBOL_NONE) {
-            const symbol_t *sym = &k->c->names.symbols.items[sym_id];
-            if (sym->fn == k->inst->key.fn.node) {
-                k->inst->slot_types[sym->slot.index] = bound_ty;
-            }
-        }
-        ck_set_type(k, id, bound_ty);
+    case AST_JOIN:
+        check_join(k, id, node);
         break;
-    }
     case AST_LOOP:
-        ck_check_loop_invariants(k, id);
-        if (node->a != NODE_NONE) {
-            /* For-in loop: `a..b` range (same integer type) or list `[T]`. */
-            const ast_node_t *iter = ast_get(k->c->ast, node->b);
-            type_id_t elem_ty = TYPE_ERROR;
-            if (iter != nullptr && iter->kind == AST_BINARY && iter->op == TOK_DOT_DOT) {
-                bool ll = ck_int_literal(k, iter->a) != NODE_NONE;
-                bool lr = ck_int_literal(k, iter->b) != NODE_NONE;
-                type_id_t lt = TYPE_ERROR;
-                type_id_t rt = TYPE_ERROR;
-                if (ll != lr) {
-                    node_id_t lit = ll ? iter->a : iter->b;
-                    type_id_t other = ck_check_expr(k, ll ? iter->b : iter->a);
-                    type_id_t own = type_is_int(other) ? ck_check_literal_as(k, lit, other)
-                                    : other == TYPE_UNKNOWN || other == TYPE_ERROR
-                                        ? ck_literal_pending(k, lit)
-                                        : ck_check_expr(k, lit);
-                    lt = ll ? own : other;
-                    rt = ll ? other : own;
-                } else {
-                    lt = ck_check_expr(k, iter->a);
-                    rt = ck_check_expr(k, iter->b);
-                }
-                if (!type_is_sentinel(lt) && !type_is_int(lt)) {
-                    char a[32];
-                    REPORT(k, iter->a, "range bound must be an integer, found %s",
-                           ck_tname(k, lt, a));
-                } else if (!type_is_sentinel(rt) && !type_is_int(rt)) {
-                    char a[32];
-                    REPORT(k, iter->b, "range bound must be an integer, found %s",
-                           ck_tname(k, rt, a));
-                } else if (lt == TYPE_UNKNOWN || rt == TYPE_UNKNOWN) {
-                    ck_saw_unknown(k);
-                    elem_ty = TYPE_UNKNOWN;
-                } else if (lt != TYPE_ERROR && rt != TYPE_ERROR) {
-                    if (lt != rt) {
-                        char a[32];
-                        char b[32];
-                        REPORT(k, node->b,
-                               "mismatched range bounds: %s and %s (no implicit conversion)",
-                               ck_tname(k, lt, a), ck_tname(k, rt, b));
-                    } else {
-                        elem_ty = lt;
-                    }
-                }
-                ck_set_type(k, node->b, elem_ty);
-            } else {
-                type_id_t ity = ck_check_expr(k, node->b);
-                if (type_is_sentinel(ity)) {
-                    elem_ty = ity;
-                    if (ity == TYPE_UNKNOWN) {
-                        ck_saw_unknown(k);
-                    }
-                } else if (type_is_list(&k->c->types, ity)) {
-                    elem_ty = type_list_elem(&k->c->types, ity);
-                } else {
-                    char a[32];
-                    REPORT(k, node->b, "cannot iterate over a value of type %s",
-                           ck_tname(k, ity, a));
-                }
-            }
-            symbol_id_t vsym = k->c->names.symbol_of[node->a];
-            if (vsym != SYMBOL_NONE) {
-                const symbol_t *sym = &k->c->names.symbols.items[vsym];
-                if (sym->fn == k->inst->key.fn.node) {
-                    k->inst->slot_types[sym->slot.index] = elem_ty;
-                }
-            }
-            ck_set_type(k, node->a, elem_ty);
-            check_block_branch(k, node->c);
-            break;
-        }
-        if (node->b != NODE_NONE) {
-            check_cond(k, node->b);
-        }
-        check_block_branch(k, node->c);
+        check_loop(k, id, node);
         break;
     case AST_MATCH:
         check_match(k, id, node);
         break;
+    case AST_BREAK:
+    case AST_CONTINUE:
+        mark_spawned_maybe_bypassed(k, k->loop_effect_depth);
+        break;
     default:
         /*
-         * AST_BREAK and AST_CONTINUE have no types; AST_ERROR and the `!`
-         * error return (AST_ERR_RETURN) were reported by the resolve pass.
+         * AST_ERROR and unsupported nodes were reported by the resolve pass.
          */
         break;
     }

@@ -756,6 +756,7 @@ static ir_val_t lower_spawn_call(lower_t *l, node_id_t spawn_id, node_id_t call_
         if (type_is_closure(&l->check->types, callee_ty)) {
             kind = WRAP_INDIRECT;
             indirect_callee_ty = callee_ty;
+            child_err = check_spawn_has_child_err(l->check, l->inst->id, spawn_id);
             ir_val_t cv = lw_lower_expr(l, call_node->a);
             if (!array_push(l->arena, &cap_vals, cv) ||
                 !array_push(l->arena, &cap_tys, callee_ty)) {

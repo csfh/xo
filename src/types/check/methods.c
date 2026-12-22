@@ -120,6 +120,9 @@ type_id_t ck_check_method_call_at(checker_t *k, node_id_t id, const ast_node_t *
                 if (any_unknown) {
                     ck_saw_unknown(k);
                 }
+                if (!k->in_spawn_call) {
+                    ck_propagate_closure_spawns(k, ft);
+                }
                 return cs->ret;
             }
             if (type_is_fn_pending(&k->c->types, ft)) {
