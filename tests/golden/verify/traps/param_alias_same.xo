@@ -1,0 +1,19 @@
+/ std/io
+
+$ same = (v)
+  ^ .len == v.len
+{
+  ^ v
+}
+
+$ f = (xs, ys)
+  ? xs.len == 1 && xs[0] == 1 && ys.len == 1
+  ^ . == 1
+{
+  ~ b = same(ys)
+  ~ b[0] = 5
+  ^ xs[0]
+}
+
+~ q = [1]
+io.print(f(q, q))

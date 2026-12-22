@@ -103,14 +103,25 @@ bool smt_inst_writes(smt_program_t *prog, const ir_fn_t *fn, const uint32_t *def
                      const smt_origin_t *slots, const ir_inst_t *in, smt_write_array_t *out);
 bool smt_analyze_effects(smt_program_t *prog);
 /*
- * True when the list that instruction `made` of `fn` makes has only been in
- * variables of `fn` whenever instruction `call` runs: it was given to no
- * call and put in no other value, so that call cannot return it. False when
- * that is not clear, or on OOM.
+ * True when the value that instruction `made` of `fn` produces has only been
+ * in variables (or projections) of `fn` whenever instruction `call` runs: no
+ * list or closure inside it was given to a call or put in another value, so
+ * `call` cannot return a list from it. False when not clear, or on OOM.
  */
-bool smt_is_private(arena_t *arena, const ir_fn_t *fn, uint32_t made, uint32_t call);
+bool smt_is_private(arena_t *arena, const ir_module_t *mod, const ir_fn_t *fn, uint32_t made,
+                    uint32_t call);
+/*
+ * True when every parameter of `fn` that may hold `list_type` (or a function
+ * value) has stayed in variables or projections of `fn` whenever `call` runs.
+ */
+bool smt_params_private(arena_t *arena, const ir_module_t *mod, const ir_fn_t *fn,
+                        type_id_t list_type, uint32_t call);
 /* True when values of `type` hold a list, directly or inside. */
 bool smt_type_has_list(const ir_module_t *mod, type_id_t type);
+/* True when values of `type` hold `list_type`, directly or inside. */
+bool smt_type_has_list_of(const ir_module_t *mod, type_id_t type, type_id_t list_type);
+/* True when values of `type` hold a function or closure, directly or inside. */
+bool smt_type_has_fn(const ir_module_t *mod, type_id_t type);
 /* True when comparing values of `type` may compare floats. */
 bool smt_type_has_float(const ir_module_t *mod, type_id_t type);
 /* The index in prog->lists of list type `list_type`, or UINT32_MAX. */
@@ -163,10 +174,18 @@ typedef enum : uint8_t {
 
 struct smt_frame_t;
 
-/* A list made by instruction `inst` of the function being verified. */
+/* A list source of the function being verified that unrelated calls cannot return. */
+typedef enum : uint8_t {
+    SMT_OWN_ALLOC, /* a list IR_LIST_NEW made in this frame */
+    SMT_OWN_PARAM, /* an entry parameter (or unmodified entry list element) */
+    SMT_OWN_CALL,  /* the fresh return value of an earlier IR_CALL */
+} smt_own_kind_t;
+
 typedef struct smt_own_t {
-    uint32_t alloc; /* the reference -alloc */
+    smt_own_kind_t kind;
     uint32_t inst;
+    const char *term;
+    type_id_t type;
 } smt_own_t;
 
 typedef array_t(smt_own_t) smt_own_array_t;
@@ -206,8 +225,9 @@ typedef struct smt_frame_t {
     const char *pc;
     const char *pc_doubt;
 
-    /* The block being executed, and each loop's blocks (`words` per loop). */
+    /* The block and instruction being executed, and each loop's blocks (`words` per loop). */
     uint32_t block;
+    uint32_t cur_inst;
     const uint64_t *bodies;
     uint32_t words;
 } smt_frame_t;
@@ -243,11 +263,12 @@ const char *smt_define(smt_enc_t *e, const char *sort, const char *expr);
 void smt_assume(smt_enc_t *e, const char *pc, const char *fact);
 const char *smt_and(smt_enc_t *e, const char *a, const char *b);
 /* What must hold at this point: an obligation, then assumed. */
-void smt_oblige(smt_frame_t *f, const char *what, const char *broken, const char *note,
-                const char *goal, const char *doubt, const char *unsupported);
+void smt_oblige(smt_frame_t *f, smt_site_kind_t site_kind, uint32_t clause, const char *what,
+                const char *broken, const char *note, const char *goal, const char *doubt,
+                const char *unsupported);
 /* The obligation that contract `clause` holds here. */
-void smt_oblige_clause(smt_frame_t *f, uint32_t clause, const char *note, const char *goal,
-                       const char *doubt);
+void smt_oblige_clause(smt_frame_t *f, smt_site_kind_t site_kind, uint32_t clause,
+                       const char *note, const char *goal, const char *doubt);
 
 /* A state with `nslots` unset slots and the heap on entry. */
 bool smt_state_init(smt_enc_t *e, smt_state_t *st, uint32_t nslots);

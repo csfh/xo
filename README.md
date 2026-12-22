@@ -371,12 +371,13 @@ are cached under `v<schema>/verify/`, so unchanged functions verify at once.
 
 Verification is modular. A caller sees only a callee's contract, and a loop
 only its invariants (a function with no contract and no loop is evaluated in
-place). So `FAIL` can also mean that a callee's postcondition or a loop
-invariant is too weak to show what is true of the program. It can also come
-from a list that a call returned being taken for one the caller already had:
-no postcondition can say that it is new. Where that alone explains a failure,
-and the caller's list is one it made itself and kept in its own variables, the
-result is `unknown` instead. What it assumes:
+place). When the solver finds a counterexample, `xo verify` first rules out a
+call returning a list the caller kept to itself (one it made, received as an
+unaliased parameter, or got from an earlier call that took no list), and then
+runs the function on the solver's inputs with printing and sleeping muted.
+`FAIL` is reported only when that run breaks the obligation; if the run passes
+or cannot finish (for example because a callee's postcondition or a loop
+invariant said too little), the obligation is `unknown`. What it assumes:
 
 - Termination is not proven: a postcondition is shown to hold if the function
   returns.

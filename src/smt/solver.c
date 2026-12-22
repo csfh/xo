@@ -364,3 +364,49 @@ const char *smt_model_value(arena_t *arena, const char *model, const char *name)
     }
     return nullptr;
 }
+
+const char *smt_eval(arena_t *arena, smt_solver_t *z3, const char *expr) {
+    if (z3 == nullptr || z3->pid <= 0 || expr == nullptr) {
+        return nullptr;
+    }
+    int need = snprintf(nullptr, 0, "(eval %s :completion true)\n", expr);
+    if (need <= 0) {
+        return nullptr;
+    }
+    char *cmd = arena_alloc(arena, (size_t)need + 1);
+    if (cmd == nullptr) {
+        return nullptr;
+    }
+    (void)snprintf(cmd, (size_t)need + 1, "(eval %s :completion true)\n", expr);
+    bool timed_out = false;
+    if (!ask(z3, cmd, (size_t)need, z3->timeout_ms + GRACE_MS, &timed_out) || timed_out) {
+        return nullptr;
+    }
+    const char *p = skip_space(z3->answer);
+    if (*p == '\0' || strncmp(p, "(error", 6) == 0 || is_atom(p, "unsupported")) {
+        return nullptr;
+    }
+    const char *stop = skip_expr(p);
+    if (stop <= p || *skip_space(stop) != '\0') {
+        return nullptr;
+    }
+    char *copy = arena_alloc(arena, (size_t)(stop - p) + 1);
+    if (copy == nullptr) {
+        return nullptr;
+    }
+    if (*p == '"') {
+        size_t len = (size_t)(stop - p);
+        memcpy(copy, p, len);
+        copy[len] = '\0';
+        return copy;
+    }
+    size_t at = 0;
+    for (const char *c = p; c < stop; c++) {
+        char ch = *c == '\n' || *c == '\t' || *c == '\r' ? ' ' : *c;
+        if (ch != ' ' || (at > 0 && copy[at - 1] != ' ')) {
+            copy[at++] = ch;
+        }
+    }
+    copy[at] = '\0';
+    return copy;
+}

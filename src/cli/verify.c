@@ -278,8 +278,8 @@ static void add_line(verify_t *v, lines_t *lines, const char *line) {
 }
 
 /* What the solver makes of obligation `i`; anything not proven is told. */
-static verdict_t check_obligation(verify_t *v, const smt_script_t *script, size_t i,
-                                  lines_t *lines) {
+static verdict_t check_obligation(verify_t *v, const smt_program_t *prog,
+                                  const smt_script_t *script, size_t i, lines_t *lines) {
     const smt_obligation_t *ob = &script->obligations.items[i];
     const char *note = ob->note != nullptr ? format(v->arena, ", %s", ob->note) : "";
     const char *where = format(v->arena, "%s%s", ob->what, note);
@@ -315,20 +315,48 @@ static verdict_t check_obligation(verify_t *v, const smt_script_t *script, size_
     switch (answer) {
     case SMT_UNSAT:
         return VERDICT_OK;
-    case SMT_SAT:
+    case SMT_SAT: {
         if (doubt != nullptr) {
             add_line(v, lines, format(v->arena, "  %s: cannot be proven; it %s", where,
                                       doubt));
             return VERDICT_UNKNOWN;
         }
-        add_line(v, lines, format(v->arena, "  %s%s", ob->broken, note));
-        {
-            const char *values = counterexample(v, ob, output);
-            if (values != nullptr) {
-                add_line(v, lines, format(v->arena, "    counterexample: %s", values));
+        size_t model_len = strlen(output);
+        char *saved_model = arena_alloc(v->arena, model_len + 1);
+        arena_t *run_arena = arena_create(64 * 1024);
+        if (saved_model == nullptr || run_arena == nullptr) {
+            if (run_arena != nullptr) {
+                arena_destroy(run_arena);
             }
+            v->oom = true;
+            return VERDICT_UNKNOWN;
+        }
+        memcpy(saved_model, output, model_len + 1);
+        const char *model = saved_model;
+        smt_run_t ran =
+            smt_run_counterexample(run_arena, prog, script, i, &v->solver, v->arena, &model);
+        arena_destroy(run_arena);
+        if (ran == SMT_RUN_PASSED) {
+            add_line(v, lines,
+                     format(v->arena,
+                            "  %s: cannot be proven; the counterexample did not fail when run",
+                            where));
+            return VERDICT_UNKNOWN;
+        }
+        if (ran == SMT_RUN_INCONCLUSIVE) {
+            add_line(v, lines,
+                     format(v->arena,
+                            "  %s: cannot be proven; the counterexample could not be run",
+                            where));
+            return VERDICT_UNKNOWN;
+        }
+        add_line(v, lines, format(v->arena, "  %s%s", ob->broken, note));
+        const char *values = counterexample(v, ob, model);
+        if (values != nullptr) {
+            add_line(v, lines, format(v->arena, "    counterexample: %s", values));
         }
         return VERDICT_FAIL;
+    }
     case SMT_TIMEOUT:
         add_line(v, lines, format(v->arena, "  %s: the solver timed out (%" PRIu32 " ms)",
                                   where, v->opt->timeout_ms));
@@ -416,7 +444,7 @@ static void verify_function(verify_t *v, smt_program_t *prog, uint32_t id,
     verdict_t verdict = VERDICT_OK;
     lines_t lines = {0};
     for (size_t i = 0; i < n && !v->oom; i++) {
-        verdict_t one = check_obligation(v, script, i, &lines);
+        verdict_t one = check_obligation(v, prog, script, i, &lines);
         verdict = one > verdict ? one : verdict;
     }
     if (verdict == VERDICT_OK && n > 0 && v->opt->use_cache && !v->oom) {

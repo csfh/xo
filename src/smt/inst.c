@@ -46,13 +46,14 @@ static void opaque(smt_frame_t *f, const ir_inst_t *in, const char *why) {
 }
 
 /* `goal` must hold here, or the program traps: `what` holds, else `broken`. */
-static void safety(smt_frame_t *f, const ir_inst_t *in, const char *what, const char *broken,
-                   const char *goal, const char *doubt) {
+static void safety(smt_frame_t *f, const ir_inst_t *in, smt_site_kind_t site_kind,
+                   const char *what, const char *broken, const char *goal,
+                   const char *doubt) {
     switch (f->mode) {
     case SMT_WALK_CHECK:
     case SMT_WALK_OBLIGE: {
         const char *at = smt_line(f->e, in->node);
-        smt_oblige(f, smt_fmt(f->e->arena, "%s: %s", at, what),
+        smt_oblige(f, site_kind, UINT32_MAX, smt_fmt(f->e->arena, "%s: %s", at, what),
                    smt_fmt(f->e->arena, "%s: %s", at, broken), nullptr, goal, doubt, nullptr);
         break;
     }
@@ -93,7 +94,8 @@ static void exec_divide(smt_frame_t *f, const ir_inst_t *in, smt_sym_t x, smt_sy
     type_id_t type = in->aux_type;
     const char *doubt = either(x.doubt, y.doubt);
     bool rem = in->tok_op == TOK_PERCENT;
-    safety(f, in, "divisor is not zero", "division by zero", smt_fmt(e->arena, "(distinct %s 0)", y.term), y.doubt);
+    safety(f, in, SMT_SITE_DIV_ZERO, "divisor is not zero", "division by zero",
+           smt_fmt(e->arena, "(distinct %s 0)", y.term), y.doubt);
     if (!type_is_signed_int(type)) {
         define(f, in, smt_fmt(e->arena, "(%s %s %s)", rem ? "mod" : "div", x.term, y.term),
                doubt);
@@ -103,7 +105,8 @@ static void exec_divide(smt_frame_t *f, const ir_inst_t *in, smt_sym_t x, smt_sy
     const char *hi;
     const char *span;
     smt_int_bounds(type, &lo, &hi, &span);
-    safety(f, in, "division does not overflow", "signed division overflow",
+    safety(f, in, SMT_SITE_DIV_OVERFLOW, "division does not overflow",
+           "signed division overflow",
            smt_fmt(e->arena, "(not (and (= %s %s) (= %s (- 1))))", x.term, lo, y.term), doubt);
     /* SMT `div` rounds so the remainder is positive; truncation mirrors it. */
     const char *term =
@@ -270,7 +273,12 @@ static void exec_list_new(smt_frame_t *f, const ir_inst_t *in) {
     const char *ref = smt_fmt(e->arena, "(- %" PRIu32 ")", ++e->allocs);
     f->vals[in->result] = (smt_sym_t){.term = ref};
     if (f == e->top) {
-        smt_own_t own = {.alloc = e->allocs, .inst = (uint32_t)(in - f->fn->insts.items)};
+        smt_own_t own = {
+            .kind = SMT_OWN_ALLOC,
+            .inst = (uint32_t)(in - f->fn->insts.items),
+            .term = ref,
+            .type = in->type,
+        };
         if (!array_push(e->arena, &e->own, own)) {
             e->script->oom = true;
         }
@@ -329,9 +337,16 @@ static void entry_element(smt_frame_t *f, const ir_inst_t *in, uint32_t list,
     (void)smt_facts(e, &entry, held, in->type, SMT_FACT_PARAM, guard);
     /* Nothing written yet: the element read is that one. */
     const char *name = f->vals[in->result].term;
-    if (f->st.data[list].term == nullptr &&
-        !map_put(&e->entries, (str_t){.ptr = name, .len = strlen(name)}, e)) {
-        e->script->oom = true;
+    if (f->st.data[list].term == nullptr) {
+        if (!map_put(&e->entries, (str_t){.ptr = name, .len = strlen(name)}, e)) {
+            e->script->oom = true;
+        }
+        if (f == e->top) {
+            smt_own_t own = {.kind = SMT_OWN_PARAM, .term = name, .type = in->type};
+            if (!array_push(e->arena, &e->own, own)) {
+                e->script->oom = true;
+            }
+        }
     }
 }
 
@@ -349,7 +364,8 @@ static void exec_list_get(smt_frame_t *f, const ir_inst_t *in) {
                                  len);
     const char *len_doubt =
         either(smt_taint_of(e, &f->st.len[list], ref.term), either(ref.doubt, index.doubt));
-    safety(f, in, "index is in bounds", "index out of bounds", inside, len_doubt);
+    safety(f, in, SMT_SITE_BOUNDS, "index is in bounds", "index out of bounds", inside,
+           len_doubt);
     define(f, in,
            smt_fmt(e->arena, "(select (select %s %s) %s)", smt_data_term(e, &f->st, list),
                    ref.term, index.term),
@@ -375,7 +391,7 @@ static void exec_list_set(smt_frame_t *f, const ir_inst_t *in) {
     const char *len = length_of(f, list, ref.term);
     const char *inside = smt_fmt(e->arena, "(and (<= 0 %s) (< %s %s))", index.term, index.term,
                                  len);
-    safety(f, in, "index is in bounds", "index out of bounds", inside,
+    safety(f, in, SMT_SITE_BOUNDS, "index is in bounds", "index out of bounds", inside,
            either(smt_taint_of(e, &f->st.len[list], ref.term), either(ref.doubt, index.doubt)));
     const char *data = smt_data_term(e, &f->st, list);
     const char *sort = smt_sort(e, in->aux_type);
@@ -518,7 +534,7 @@ static void exec_check(smt_frame_t *f, const ir_inst_t *in) {
     } else if (in->node != c->node) {
         note = smt_fmt(e->arena, "at %s", smt_line(e, in->node));
     }
-    smt_oblige_clause(f, in->check.clause, note, cond.term, cond.doubt);
+    smt_oblige_clause(f, SMT_SITE_CHECK, in->check.clause, note, cond.term, cond.doubt);
 }
 
 void smt_exec(smt_frame_t *f, const ir_inst_t *in) {
@@ -681,7 +697,7 @@ void smt_exec(smt_frame_t *f, const ir_inst_t *in) {
         if (f->mode == SMT_WALK_CHECK || f->mode == SMT_WALK_OBLIGE) {
             const char *call = smt_fmt(e->arena, "%s: a call of a function value",
                                        smt_line(e, in->node));
-            smt_oblige(f, call, call, nullptr, "false", nullptr,
+            smt_oblige(f, SMT_SITE_NONE, UINT32_MAX, call, call, nullptr, "false", nullptr,
                        "the preconditions of an unknown function cannot be checked");
         }
         for (uint32_t i = 0; i < e->prog->nlists; i++) {

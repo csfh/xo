@@ -85,32 +85,35 @@ static void test_emit_smt_needs_no_solver(void) {
 }
 
 static void test_verdicts_and_cache(void) {
-    REQUIRE(write_source("$ half = (n)\n  ? n >= 0\n{\n  ^ n / 2\n}\nhalf(4)\n"));
+    REQUIRE(write_source("$ inv = (n)\n  ? n >= 0\n{\n  ^ 10 / n\n}\ninv(-1)\n"));
     char *argv[] = {source};
 
     REQUIRE(fake_solver(solver, "echo unsat"));
     CHECK(verify(1, argv) == 0);
     CHECK(strstr(text, "ok      main: 1 obligation\n") != nullptr);
-    CHECK(strstr(text, "ok      half(i64): 2 obligations\n") != nullptr);
+    CHECK(strstr(text, "ok      inv(i64): 2 obligations\n") != nullptr);
     CHECK(strstr(text, "2 ok, 0 failed, 0 unknown") != nullptr);
     /* Proven once, the solver is not asked again. */
     CHECK(verify(1, argv) == 0);
-    CHECK(strstr(text, "half(i64): 2 obligations (cached)") != nullptr);
+    CHECK(strstr(text, "inv(i64): 2 obligations (cached)") != nullptr);
     char *fresh[] = {"--no-cache", source};
     CHECK(verify(2, fresh) == 0);
     CHECK(strstr(text, "(cached)") == nullptr);
 
-    REQUIRE(fake_solver(solver, "echo sat;"
-                                " echo '((define-fun cex.0 () Int (- 3)))'"));
+    REQUIRE(fake_solver(solver,
+                        "case $q in\n"
+                        "*'(check-sat)'*) echo sat; echo '((define-fun cex.0 () Int 0))' ;;\n"
+                        "*) echo 0 ;;\n"
+                        "esac"));
     CHECK(verify(2, fresh) == 1);
-    CHECK(strstr(text, "FAIL    half(i64)\n") != nullptr);
-    CHECK(strstr(text, "  p.xo:4: division by zero\n    counterexample: n = -3\n") != nullptr);
-    CHECK(strstr(text, "precondition of 'half' failed: ? n >= 0, called at p.xo:6") != nullptr);
+    CHECK(strstr(text, "FAIL    inv(i64)\n") != nullptr);
+    CHECK(strstr(text, "  p.xo:4: division by zero\n    counterexample: n = 0\n") != nullptr);
+    CHECK(strstr(text, "precondition of 'inv' failed: ? n >= 0, called at p.xo:6") != nullptr);
     CHECK(strstr(text, "0 ok, 2 failed, 0 unknown") != nullptr);
 
     REQUIRE(fake_solver(solver, "echo unknown"));
     CHECK(verify(2, fresh) == 1);
-    CHECK(strstr(text, "unknown half(i64)\n") != nullptr);
+    CHECK(strstr(text, "unknown inv(i64)\n") != nullptr);
     CHECK(strstr(text, "divisor is not zero: the solver could not decide") != nullptr);
     CHECK(strstr(text, "failed:") == nullptr);
 }
@@ -151,11 +154,14 @@ static void test_counterexample_strings(void) {
         {"\\u{ff}", "s = \"\\xff\"\n"},
     };
     for (size_t i = 0; i < sizeof cases / sizeof cases[0]; i++) {
-        char body[256];
+        char body[512];
         snprintf(body, sizeof body,
-                 "echo sat;"
-                 " printf '%%s\\n' '((define-fun cex.0 () String \"%s\"))'",
-                 cases[i].model);
+                 "case $q in\n"
+                 "*'(check-sat)'*) echo sat;"
+                 " printf '%%s\\n' '((define-fun cex.0 () String \"%s\"))' ;;\n"
+                 "*) printf '%%s\\n' '\"%s\"' ;;\n"
+                 "esac",
+                 cases[i].model, cases[i].model);
         REQUIRE(fake_solver(solver, body));
         CHECK(verify(2, argv) == 1);
         CHECK(strstr(text, cases[i].shown) != nullptr);
@@ -186,16 +192,37 @@ static void test_asks_again_about_returned_lists(void) {
     CHECK(verify(2, argv) == 1);
     CHECK(strstr(text, "unknown f()\n") != nullptr);
     CHECK(strstr(text, "it depends on a call returning a list it was never given") != nullptr);
-    CHECK(strstr(text, "FAIL    mk()\n") != nullptr);
+    CHECK(strstr(text, "unknown mk()\n") != nullptr);
     CHECK(fake_starts(solver) == 1);
-    /* Still broken: a failure, told with the second answer's values. */
+    /* Still broken and passes when run: reported as unknown, not a failure. */
+    REQUIRE(fake_solver(solver, "echo sat; echo '((define-fun cex.0 () Int 7))'"));
+    CHECK(verify(2, argv) == 1);
+    CHECK(strstr(text, "unknown f()\n") != nullptr);
+    CHECK(strstr(text, "the counterexample did not fail when run") != nullptr);
+    /* Still broken and truly fails when run: reported with the second answer's values. */
+    REQUIRE(write_source("$ mk = ()\n  ^ .len == 1\n{\n  ^ [0]\n}\n"
+                         "$ f = ()\n  ^ . == 1\n{\n  ~ a = [1]\n  ~ b = mk()\n"
+                         "  ~ b[0] = 5\n  ^ a[0] + 1\n}\nf()\n"));
     REQUIRE(fake_solver(solver, "echo sat; case $q in " APART
                                 ") echo '((define-fun cex.0 () Int 7))' ;;"
                                 " *) echo '((define-fun cex.0 () Int 6))' ;; esac"));
     CHECK(verify(2, argv) == 1);
     CHECK(strstr(text, "FAIL    f()\n") != nullptr);
     CHECK(strstr(text, "counterexample: a.len = 7") != nullptr);
+    /* Solver cannot evaluate inputs for the run: reported as unknown. */
+    REQUIRE(write_source("$ g = (n)\n  ^ . > n\n{\n  ^ n\n}\ng(0)\n"));
+    REQUIRE(fake_solver(solver,
+                        "case $q in\n"
+                        "*'(check-sat)'*) echo sat; echo '((define-fun cex.0 () Int 0))' ;;\n"
+                        "*) echo '(error \"no eval\")' ;;\n"
+                        "esac"));
+    CHECK(verify(2, argv) == 1);
+    CHECK(strstr(text, "unknown g(i64)\n") != nullptr);
+    CHECK(strstr(text, "the counterexample could not be run") != nullptr);
     /* No second answer: not known. */
+    REQUIRE(write_source("$ mk = ()\n  ^ .len == 1\n{\n  ^ [0]\n}\n"
+                         "$ f = ()\n  ^ . == 1\n{\n  ~ a = [1]\n  ~ b = mk()\n"
+                         "  ~ b[0] = 5\n  ^ a[0]\n}\nf()\n"));
     REQUIRE(fake_solver(solver, "case $q in " APART ") echo unknown ;; *) echo sat ;; esac"));
     CHECK(verify(2, argv) == 1);
     CHECK(strstr(text, "unknown f()\n") != nullptr);

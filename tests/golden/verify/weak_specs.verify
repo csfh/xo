@@ -1,0 +1,20 @@
+ok      main: 5 obligations
+unknown weak_callee()
+  weak_specs.xo:16: postcondition of 'weak_callee': ^ . == 5, at weak_specs.xo:18: cannot be proven; the counterexample did not fail when run
+ok      abs_val(i64): 3 obligations
+unknown weak_loop(i64)
+  weak_specs.xo:26: loop invariant in 'weak_loop': ? s >= 0, after an iteration: cannot be proven; the counterexample did not fail when run
+  weak_specs.xo:23: postcondition of 'weak_loop': ^ . == 6, at weak_specs.xo:29: cannot be proven; the counterexample did not fail when run
+FAIL    broken_loop(i64)
+  weak_specs.xo:36: loop invariant in 'broken_loop' failed: ? s <= 2, after an iteration
+    counterexample: <values>
+FAIL    aliased_params([i64], [i64])
+  weak_specs.xo:44: postcondition of 'aliased_params' failed: ^ . == 1, at weak_specs.xo:47
+    counterexample: <values>
+FAIL    muted_print(i64)
+  weak_specs.xo:52: postcondition of 'muted_print' failed: ^ . > 0, at weak_specs.xo:55
+    counterexample: <values>
+FAIL    two_lists([i64], [i64], i64)
+  weak_specs.xo:60: postcondition of 'two_lists' failed: ^ . > n, at weak_specs.xo:62
+    counterexample: <values>
+2 ok, 4 failed, 2 unknown

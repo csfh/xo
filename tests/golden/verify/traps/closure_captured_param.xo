@@ -1,0 +1,21 @@
+/ std/io
+
+$ run_outer = () {
+  ~ shared = [1]
+  $ sneaky = ()
+    ^ .len == 1
+  {
+    ^ shared
+  }
+  $ victim = (xs)
+    ? xs.len == 1 && xs[0] == 1
+    ^ . == 1
+  {
+    ~ b = sneaky()
+    ~ b[0] = 5
+    ^ xs[0]
+  }
+  ^ victim(shared)
+}
+
+io.print(run_outer())

@@ -61,6 +61,25 @@ typedef struct smt_watch_t {
 
 typedef array_t(smt_watch_t) smt_watch_array_t;
 
+/* Which runtime trap or contract check an obligation stands for. */
+typedef enum : uint8_t {
+    SMT_SITE_NONE,
+    SMT_SITE_DIV_ZERO,
+    SMT_SITE_DIV_OVERFLOW,
+    SMT_SITE_BOUNDS,
+    SMT_SITE_CHECK,
+    SMT_SITE_PRECOND,
+    SMT_SITE_ARG_INV,
+} smt_site_kind_t;
+
+typedef struct smt_site_t {
+    smt_site_kind_t kind;
+    uint32_t top_inst;
+    uint32_t fn_id;
+    uint32_t inst;
+    uint32_t clause;
+} smt_site_t;
+
 typedef struct smt_obligation_t {
     /* What must hold: "file:line: <what>: <clause>". */
     const char *what;
@@ -91,6 +110,7 @@ typedef struct smt_obligation_t {
     /* Why it cannot be checked at all (no solver call), or NULL. */
     const char *unsupported;
 
+    smt_site_t site;
     smt_watch_array_t watch;
 } smt_obligation_t;
 
@@ -98,6 +118,8 @@ typedef array_t(smt_obligation_t) smt_obligation_array_t;
 
 /* One function's script. */
 typedef struct smt_script_t {
+    uint32_t fn_id;
+
     /* Datatype, heap and function declarations. */
     const char *prelude;
     size_t prelude_len;
@@ -105,6 +127,13 @@ typedef struct smt_script_t {
     /* Definitions and assumptions, in program order. */
     const char *body;
     size_t body_len;
+
+    /* Entry constant and heap names for counterexample execution. */
+    const char **params;
+    const char **captures;
+    const char **len0;
+    const char **data0;
+    const char **sorts;
 
     smt_obligation_array_t obligations;
 
@@ -180,5 +209,29 @@ smt_verdict_t smt_solve(smt_solver_t *z3, const char *script, size_t len,
  * in `arena`; NULL when the model does not give it.
  */
 const char *smt_model_value(arena_t *arena, const char *model, const char *name);
+
+/*
+ * Evaluates `expr` in `z3`'s active model (after an `SMT_SAT` answer and
+ * before the next question's `(reset)`), returning the trimmed answer text in
+ * `arena`, or NULL when `z3` cannot evaluate it.
+ */
+const char *smt_eval(arena_t *arena, smt_solver_t *z3, const char *expr);
+
+/* What happens when a function is run on a counterexample's entry values. */
+typedef enum : uint8_t {
+    SMT_RUN_FAILED,       /* broke the obligation under test */
+    SMT_RUN_PASSED,       /* returned cleanly, or stopped before reaching it */
+    SMT_RUN_INCONCLUSIVE, /* hit a step/size bound, clock, or missing model */
+} smt_run_t;
+
+/*
+ * Extracts entry values for `script->fn_id` from `z3`'s active model and runs
+ * the function in a bounded, side-effect-free IR interpreter to check whether
+ * obligation `index` actually fails. When `model` is non-NULL and the runner
+ * refines under-constrained list lengths, `*model` is updated in `model_arena`.
+ */
+smt_run_t smt_run_counterexample(arena_t *arena, const smt_program_t *prog,
+                                 const smt_script_t *script, size_t index, smt_solver_t *z3,
+                                 arena_t *model_arena, const char **model);
 
 #endif

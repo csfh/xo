@@ -194,8 +194,8 @@ void smt_taint(smt_enc_t *e, smt_arr_t *arr, const char *ref, const char *why) {
     arr->taint = t;
 }
 
-void smt_oblige_clause(smt_frame_t *f, uint32_t clause, const char *note, const char *goal,
-                       const char *doubt) {
+void smt_oblige_clause(smt_frame_t *f, smt_site_kind_t site_kind, uint32_t clause,
+                       const char *note, const char *goal, const char *doubt) {
     smt_enc_t *e = f->e;
     const ir_module_t *mod = e->prog->mod;
     ir_str_t msg = mod->strings.items[mod->clauses.items[clause].msg];
@@ -207,7 +207,7 @@ void smt_oblige_clause(smt_frame_t *f, uint32_t clause, const char *note, const 
         what = smt_fmt(e->arena, "%.*s%s", (int)(failed - broken), broken,
                        failed + strlen(" failed"));
     }
-    smt_oblige(f, what, broken, note, goal, doubt, nullptr);
+    smt_oblige(f, site_kind, clause, what, broken, note, goal, doubt, nullptr);
 }
 
 /* ---- Merging where paths join ---- */
@@ -868,9 +868,11 @@ static void watch_value(smt_enc_t *e, const smt_state_t *st, const char *label,
     }
 }
 
-void smt_oblige(smt_frame_t *f, const char *what, const char *broken, const char *note,
-                const char *goal, const char *doubt, const char *unsupported) {
+void smt_oblige(smt_frame_t *f, smt_site_kind_t site_kind, uint32_t clause, const char *what,
+                const char *broken, const char *note, const char *goal, const char *doubt,
+                const char *unsupported) {
     smt_enc_t *e = f->e;
+    const smt_frame_t *top = e->top;
     smt_obligation_t ob = {
         .what = what,
         .broken = broken,
@@ -883,8 +885,15 @@ void smt_oblige(smt_frame_t *f, const char *what, const char *broken, const char
                                           : f->st.doubt,
         .apart = e->apart,
         .unsupported = unsupported,
+        .site =
+            {
+                .kind = site_kind,
+                .top_inst = top != nullptr ? top->cur_inst : f->cur_inst,
+                .fn_id = f->fn->id,
+                .inst = f->cur_inst,
+                .clause = clause,
+            },
     };
-    const smt_frame_t *top = e->top;
     for (uint32_t s = 0; top != nullptr && unsupported == nullptr && s < top->st.nslots; s++) {
         const ir_slot_t *slot = &top->fn->slots.items[s];
         if (top->st.slots[s].term == nullptr || (slot->name.len == 0 && !slot->is_receiver)) {
@@ -1002,7 +1011,8 @@ bool smt_walk(smt_enc_t *e, const ir_fn_t *fn, smt_mode_t mode, const smt_state_
 
         const ir_block_t *blk = &fn->blocks.items[b];
         for (uint32_t i = 0; i < blk->inst_count && !e->script->oom; i++) {
-            smt_exec(&f, &fn->insts.items[blk->first_inst + i]);
+            f.cur_inst = blk->first_inst + i;
+            smt_exec(&f, &fn->insts.items[f.cur_inst]);
         }
         pcs[b] = f.pc;
         doubts[b] = f.pc_doubt;
@@ -1136,10 +1146,18 @@ smt_script_t *smt_encode_function(smt_program_t *prog, uint32_t id) {
     e->len0 = arena_alloc_zeroed(arena, ((size_t)prog->nlists + 1) * sizeof *e->len0);
     e->data0 = arena_alloc_zeroed(arena, ((size_t)prog->nlists + 1) * sizeof *e->data0);
     const ir_fn_t *fn = &mod->fns.items[id];
+    script->fn_id = id;
+    script->params = arena_alloc_zeroed(arena, ((size_t)fn->nparams + 1) * sizeof *script->params);
+    script->captures =
+        arena_alloc_zeroed(arena, ((size_t)fn->ncaptures + 1) * sizeof *script->captures);
+    script->len0 = e->len0;
+    script->data0 = e->data0;
+    script->sorts = e->sorts;
     smt_state_t entry;
     map_init(&e->ufuns, arena);
     map_init(&e->entries, arena);
     if (e->sorts == nullptr || e->len0 == nullptr || e->data0 == nullptr ||
+        script->params == nullptr || script->captures == nullptr ||
         !smt_state_init(e, &entry, (uint32_t)fn->slots.len)) {
         return nullptr;
     }
@@ -1148,6 +1166,11 @@ smt_script_t *smt_encode_function(smt_program_t *prog, uint32_t id) {
         bool param = i < fn->nparams;
         uint32_t slot = param ? fn->params[i] : fn->captures[i - fn->nparams];
         const char *name = entry_constant(e, fn, slot, param ? "arg" : "cap");
+        if (param) {
+            script->params[i] = name;
+        } else {
+            script->captures[i - fn->nparams] = name;
+        }
         entry.slots[slot].term = name;
         /* No clause may name a capture, so none says what it holds. */
         entry.slots[slot].doubt =
@@ -1155,10 +1178,17 @@ smt_script_t *smt_encode_function(smt_program_t *prog, uint32_t id) {
         if (!map_put(&e->entries, (str_t){.ptr = name, .len = strlen(name)}, e)) {
             return nullptr;
         }
+        type_id_t slot_type = fn->slots.items[slot].type;
+        if (param && smt_type_has_list(mod, slot_type)) {
+            smt_own_t own = {.kind = SMT_OWN_PARAM, .term = name, .type = slot_type};
+            if (!array_push(arena, &e->own, own)) {
+                return nullptr;
+            }
+        }
         uint32_t flags =
             SMT_FACT_PARAM | (param ? SMT_FACT_ALL_INVARIANTS : SMT_FACT_INVARIANTS);
         const char *lossy =
-            smt_facts(e, &entry, name, fn->slots.items[slot].type, flags, "true");
+            smt_facts(e, &entry, name, slot_type, flags, "true");
         entry.doubt = entry.doubt != nullptr ? entry.doubt : lossy;
     }
 

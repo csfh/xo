@@ -216,7 +216,8 @@ static void prove_invariant(void *ctx, uint32_t clause, const char *term, const 
     const char *goal = strcmp(guard, "true") == 0
                            ? v.term
                            : smt_fmt(e->arena, "(=> %s %s)", guard, v.term);
-    smt_oblige_clause(p->f, clause, p->note, goal, either(v.doubt, p->doubt));
+    smt_oblige_clause(p->f, SMT_SITE_ARG_INV, clause, p->note, goal,
+                      either(v.doubt, p->doubt));
 }
 
 /* Runs `fn` in place on `args`, and takes over the heap it leaves. */
@@ -402,50 +403,125 @@ static void assume_posts(smt_frame_t *f, const ir_fn_t *fn, const smt_sym_t *arg
     }
 }
 
-/* Adds to `out`, where `guard` holds, that no list in `term` is list -`alloc`. */
-static void differs(smt_enc_t *e, const char *term, type_id_t type, const char *guard,
-                    uint32_t alloc, uint32_t depth, uint32_t *parts, smt_sb_t *out) {
+/* Adds to `out`, where `guard` holds, that no list of `own_type` in `term` is `own_term`. */
+static void differs_one(smt_enc_t *e, const char *term, type_id_t type, const char *guard,
+                        const char *own_term, type_id_t own_type, uint32_t depth,
+                        uint32_t *parts, smt_sb_t *out) {
     const ir_module_t *mod = e->prog->mod;
-    if (depth > MAX_FACT_DEPTH || *parts == 0 || !smt_type_has_list(mod, type)) {
+    if (depth > MAX_FACT_DEPTH || *parts == 0 || !smt_type_has_list_of(mod, type, own_type)) {
         return;
     }
     (*parts)--;
-    if (type_is_list(mod->types, type)) {
-        smt_sb_printf(out, " (=> %s (not (= %s (- %" PRIu32 "))))", guard, term, alloc);
+    if (type == own_type) {
+        smt_sb_printf(out, " (=> %s (not (= %s %s)))", guard, term, own_term);
     } else if (type_is_shape(mod->types, type)) {
         shape_id_t sid = type_shape_id(mod->types, type);
         for (uint32_t i = 0; i < mod->shapes->items[sid].nfields; i++) {
-            differs(e, smt_fmt(e->arena, "(%s %s)", smt_field_name(e, sid, i), term),
-                    ir_field_type(mod, sid, i), guard, alloc, depth + 1, parts, out);
+            differs_one(e, smt_fmt(e->arena, "(%s %s)", smt_field_name(e, sid, i), term),
+                        ir_field_type(mod, sid, i), guard, own_term, own_type, depth + 1,
+                        parts, out);
         }
-    } else {
+    } else if (!type_is_list(mod->types, type)) {
         uint32_t n = type_sum_variant_count(mod->types, type);
         for (uint32_t v = 0; v < n; v++) {
             const char *is = smt_fmt(e->arena, "((_ is %s) %s)",
                                      smt_variant_cons(e, type, v), term);
-            differs(e, smt_fmt(e->arena, "(%s %s)", smt_variant_field(e, type, v), term),
-                    type_sum_variant_type(mod->types, type, v), smt_and(e, guard, is), alloc,
-                    depth + 1, parts, out);
+            differs_one(e, smt_fmt(e->arena, "(%s %s)", smt_variant_field(e, type, v), term),
+                        type_sum_variant_type(mod->types, type, v), smt_and(e, guard, is),
+                        own_term, own_type, depth + 1, parts, out);
         }
     }
+}
+
+/* Walks every list inside `own_term` (`own_type`) and keeps `ret` off it. */
+static void differs_owned(smt_frame_t *f, uint32_t call, const char *ret, type_id_t ret_type,
+                          smt_own_kind_t kind, const char *own_term, type_id_t own_type,
+                          const char *own_guard, uint32_t depth, uint32_t *parts,
+                          smt_sb_t *out) {
+    smt_enc_t *e = f->e;
+    const ir_module_t *mod = e->prog->mod;
+    if (depth > MAX_FACT_DEPTH || *parts == 0 || !smt_type_has_list(mod, own_type)) {
+        return;
+    }
+    (*parts)--;
+    if (type_is_list(mod->types, own_type)) {
+        if (kind == SMT_OWN_PARAM &&
+            !smt_params_private(e->arena, mod, f->fn, own_type, call)) {
+            return;
+        }
+        differs_one(e, ret, ret_type, smt_and(e, f->pc, own_guard), own_term, own_type, 0,
+                    parts, out);
+    } else if (type_is_shape(mod->types, own_type)) {
+        shape_id_t sid = type_shape_id(mod->types, own_type);
+        for (uint32_t i = 0; i < mod->shapes->items[sid].nfields; i++) {
+            differs_owned(f, call, ret, ret_type, kind,
+                          smt_fmt(e->arena, "(%s %s)", smt_field_name(e, sid, i), own_term),
+                          ir_field_type(mod, sid, i), own_guard, depth + 1, parts, out);
+        }
+    } else {
+        uint32_t n = type_sum_variant_count(mod->types, own_type);
+        for (uint32_t v = 0; v < n; v++) {
+            const char *is = smt_fmt(e->arena, "((_ is %s) %s)",
+                                     smt_variant_cons(e, own_type, v), own_term);
+            differs_owned(f, call, ret, ret_type, kind,
+                          smt_fmt(e->arena, "(%s %s)", smt_variant_field(e, own_type, v),
+                                  own_term),
+                          type_sum_variant_type(mod->types, own_type, v),
+                          smt_and(e, own_guard, is), depth + 1, parts, out);
+        }
+    }
+}
+
+/* True when every list inside `callee`'s return value must be newly allocated. */
+static bool returns_fresh_lists(const smt_enc_t *e, const ir_fn_t *callee) {
+    const ir_module_t *mod = e->prog->mod;
+    const smt_fx_t *fx = &e->prog->fx[callee->id];
+    if (callee->ncaptures > 0 || fx->indirect ||
+        !smt_type_has_list(mod, callee->return_type) ||
+        smt_type_has_fn(mod, callee->return_type)) {
+        return false;
+    }
+    for (uint32_t i = 0; i < callee->nparams; i++) {
+        type_id_t pt = callee->slots.items[callee->params[i]].type;
+        if (smt_type_has_list(mod, pt) || smt_type_has_fn(mod, pt)) {
+            return false;
+        }
+    }
+    return true;
 }
 
 /*
  * A contract cannot say that a list it returns is new, so the solver may take
  * it for one of the caller's. Call `in` cannot return those it never got.
  */
-static void keep_apart(smt_frame_t *f, const ir_inst_t *in, const char *ret, type_id_t type) {
+static void keep_apart(smt_frame_t *f, const ir_inst_t *in, const ir_fn_t *callee,
+                       const char *ret, type_id_t type) {
     smt_enc_t *e = f->e;
-    if (f != e->top || !smt_type_has_list(e->prog->mod, type)) {
+    const ir_module_t *mod = e->prog->mod;
+    if (f != e->top || !smt_type_has_list(mod, type)) {
         return;
     }
     smt_sb_t facts = {.arena = e->arena};
     uint32_t call = (uint32_t)(in - f->fn->insts.items);
+    bool no_outer_lists = callee->ncaptures == 0 && !e->prog->fx[callee->id].indirect;
     for (size_t i = 0; i < e->own.len; i++) {
         const smt_own_t *own = &e->own.items[i];
-        if (smt_is_private(e->arena, f->fn, own->inst, call)) {
+        bool ok = false;
+        switch (own->kind) {
+        case SMT_OWN_ALLOC:
+            ok = smt_is_private(e->arena, mod, f->fn, own->inst, call);
+            break;
+        case SMT_OWN_PARAM:
+            ok = no_outer_lists;
+            break;
+        case SMT_OWN_CALL:
+            ok = own->inst != call && smt_is_private(e->arena, mod, f->fn, own->inst, call);
+            break;
+        }
+        if (ok) {
             uint32_t parts = MAX_FACT_PARTS;
-            differs(e, ret, type, f->pc, own->alloc, 0, &parts, &facts);
+            differs_owned(f, call, ret, type, own->kind, own->term, own->type, "true", 0,
+                          &parts, &facts);
         }
     }
     if (facts.oom) {
@@ -505,7 +581,7 @@ void smt_call(smt_frame_t *f, const ir_inst_t *in) {
         uint32_t id = fn->preconds.items[i];
         smt_sym_t v = smt_eval_clause(e, id, &f->st, args, nullptr);
         if (checking) {
-            smt_oblige_clause(f, id, note, v.term, either(v.doubt, doubt));
+            smt_oblige_clause(f, SMT_SITE_PRECOND, id, note, v.term, either(v.doubt, doubt));
         } else {
             smt_assume(e, f->pc, v.term);
         }
@@ -533,7 +609,18 @@ void smt_call(smt_frame_t *f, const ir_inst_t *in) {
                 ret.term = smt_declare(e, fn->return_type);
             }
             ret.doubt = specified ? doubt : why;
-            keep_apart(f, in, ret.term, fn->return_type);
+            keep_apart(f, in, fn, ret.term, fn->return_type);
+            if (f == e->top && in->result != IR_VAL_NONE && returns_fresh_lists(e, fn)) {
+                smt_own_t own = {
+                    .kind = SMT_OWN_CALL,
+                    .inst = (uint32_t)(in - f->fn->insts.items),
+                    .term = ret.term,
+                    .type = fn->return_type,
+                };
+                if (!array_push(e->arena, &e->own, own)) {
+                    e->script->oom = true;
+                }
+            }
             const char *lossy =
                 smt_facts(e, &f->st, ret.term, fn->return_type, SMT_FACT_INVARIANTS, f->pc);
             f->st.doubt = either(f->st.doubt, lossy);

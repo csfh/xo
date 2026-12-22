@@ -49,15 +49,27 @@ static void test_writes_reads_and_recursion(void) {
 static void test_types_that_hold_lists_or_floats(void) {
     smt_fixture_t f;
     fixture_compile(&f, "% P {\n  ~ x\n  ~ w\n}\n"
+                        "$ apply = (cb) {\n  ^ cb()\n}\n"
+                        "$ make_one = () {\n  ^ 1\n}\n"
                         "$ p = P { x: [1], w: 1.5 }\n"
-                        "$ n = 1\n");
+                        "$ s = ['a']\n"
+                        "$ n = apply(make_one)\n");
     REQUIRE(f.ok);
     CHECK(!smt_type_has_list(&f.ir, TYPE_I64));
     CHECK(!smt_type_has_float(&f.ir, TYPE_I64));
+    CHECK(!smt_type_has_fn(&f.ir, TYPE_I64));
     CHECK(smt_type_has_float(&f.ir, TYPE_F64));
     type_id_t shape = type_shape(&f.check.types, 0);
+    type_id_t i64_list = type_list(&f.check.types, TYPE_I64);
+    type_id_t str_list = type_list(&f.check.types, TYPE_STR);
     CHECK(smt_type_has_list(&f.ir, shape));
+    CHECK(smt_type_has_list_of(&f.ir, shape, i64_list));
+    CHECK(!smt_type_has_list_of(&f.ir, shape, str_list));
     CHECK(smt_type_has_float(&f.ir, shape));
+    uint32_t apply_id = fixture_fn(&f, "apply");
+    REQUIRE(apply_id != UINT32_MAX);
+    type_id_t cb_ty = f.ir.fns.items[apply_id].slots.items[f.ir.fns.items[apply_id].params[0]].type;
+    CHECK(smt_type_has_fn(&f.ir, cb_ty));
     arena_destroy(f.arena);
 }
 

@@ -178,6 +178,77 @@ bool smt_type_has_list(const ir_module_t *mod, type_id_t type) {
     return false;
 }
 
+static bool has_list_of(const ir_module_t *mod, type_id_t type, type_id_t list_type,
+                        uint32_t depth) {
+    if (type == list_type || depth > 16) {
+        return true;
+    }
+    const type_t *t = type_get(mod->types, type);
+    if (t == nullptr) {
+        return false;
+    }
+    if (t->kind == TYPE_KIND_LIST) {
+        return has_list_of(mod, t->elem_type, list_type, depth + 1);
+    }
+    if (t->kind == TYPE_KIND_SHAPE) {
+        const shape_info_t *shape = &mod->shapes->items[t->shape_id];
+        for (uint32_t f = 0; f < shape->nfields; f++) {
+            if (has_list_of(mod, ir_field_type(mod, t->shape_id, f), list_type, depth + 1)) {
+                return true;
+            }
+        }
+        return false;
+    }
+    uint32_t n = type_sum_variant_count(mod->types, type);
+    for (uint32_t v = 0; v < n; v++) {
+        if (has_list_of(mod, type_sum_variant_type(mod->types, type, v), list_type,
+                        depth + 1)) {
+            return true;
+        }
+    }
+    return false;
+}
+
+bool smt_type_has_list_of(const ir_module_t *mod, type_id_t type, type_id_t list_type) {
+    return has_list_of(mod, type, list_type, 0);
+}
+
+static bool has_fn(const ir_module_t *mod, type_id_t type, uint32_t depth) {
+    if (depth > 16) {
+        return true;
+    }
+    const type_t *t = type_get(mod->types, type);
+    if (t == nullptr) {
+        return false;
+    }
+    if (t->kind == TYPE_KIND_FN || t->kind == TYPE_KIND_CLOSURE) {
+        return true;
+    }
+    if (t->kind == TYPE_KIND_LIST) {
+        return has_fn(mod, t->elem_type, depth + 1);
+    }
+    if (t->kind == TYPE_KIND_SHAPE) {
+        const shape_info_t *shape = &mod->shapes->items[t->shape_id];
+        for (uint32_t f = 0; f < shape->nfields; f++) {
+            if (has_fn(mod, ir_field_type(mod, t->shape_id, f), depth + 1)) {
+                return true;
+            }
+        }
+        return false;
+    }
+    uint32_t n = type_sum_variant_count(mod->types, type);
+    for (uint32_t v = 0; v < n; v++) {
+        if (has_fn(mod, type_sum_variant_type(mod->types, type, v), depth + 1)) {
+            return true;
+        }
+    }
+    return false;
+}
+
+bool smt_type_has_fn(const ir_module_t *mod, type_id_t type) {
+    return has_fn(mod, type, 0);
+}
+
 /* A type nested deeper than this is taken to hold a float. */
 static bool has_float(const ir_module_t *mod, type_id_t type, uint32_t depth) {
     const type_t *t = type_get(mod->types, type);
@@ -371,12 +442,12 @@ static bool shares(const ir_fn_t *fn, const bool *held, const ir_inst_t *in) {
     case IR_SCOPE_ENTER:
     case IR_SCOPE_EXIT:
     case IR_CHECK:
-    /* These move it between variables, which is followed. */
+    /* These move or project it between variables, which is followed. */
     case IR_LOAD_SLOT:
     case IR_STORE_SLOT:
+    case IR_UNION_UNWRAP:
         return false;
     case IR_CAST:
-    case IR_UNION_UNWRAP:
     case IR_UNION_WRAP:
         return HELD(in->op == IR_CAST ? in->unop.operand : in->union_op.operand);
     case IR_LIST_SET:
@@ -390,11 +461,13 @@ static bool shares(const ir_fn_t *fn, const bool *held, const ir_inst_t *in) {
     case IR_STRUCT_INIT:
         return any_held(fn, held, in->struct_init.arg_start, in->struct_init.arg_count);
     case IR_CALL:
-        return any_held(fn, held, in->call.arg_start, in->call.arg_count);
+        return (in->call.env != IR_VAL_NONE && HELD(in->call.env)) ||
+               any_held(fn, held, in->call.arg_start, in->call.arg_count);
     case IR_CLOSURE_NEW:
         return any_held(fn, held, in->closure_new.arg_start, in->closure_new.arg_count);
     case IR_CALL_INDIRECT:
-        return any_held(fn, held, in->call_indirect.arg_start, in->call_indirect.arg_count);
+        return HELD(in->call_indirect.callee) ||
+               any_held(fn, held, in->call_indirect.arg_start, in->call_indirect.arg_count);
     default:
         return true;
     }
@@ -425,15 +498,17 @@ static bool mark_before(arena_t *arena, const ir_fn_t *fn, uint32_t to, bool *be
     return true;
 }
 
-bool smt_is_private(arena_t *arena, const ir_fn_t *fn, uint32_t made, uint32_t call) {
-    bool *held = arena_alloc_zeroed(arena, (size_t)fn->nvalues + 1);
-    bool *slots = arena_alloc_zeroed(arena, fn->slots.len + 1);
+static bool carries_list(const ir_module_t *mod, type_id_t type) {
+    return smt_type_has_list(mod, type) || smt_type_has_fn(mod, type);
+}
+
+static bool private_from_seed(arena_t *arena, const ir_module_t *mod, const ir_fn_t *fn,
+                              bool *held, bool *slots, uint32_t call) {
     bool *before = arena_alloc_zeroed(arena, fn->blocks.len + 1);
-    if (held == nullptr || slots == nullptr || before == nullptr) {
+    if (before == nullptr) {
         return false;
     }
-    /* Every value and variable that may be the list, wherever it is so. */
-    held[fn->insts.items[made].result] = true;
+    /* Every value and variable that may hold the list, wherever it is so. */
     for (bool changed = true; changed;) {
         changed = false;
         for (size_t i = 0; i < fn->insts.len; i++) {
@@ -442,7 +517,19 @@ bool smt_is_private(arena_t *arena, const ir_fn_t *fn, uint32_t made, uint32_t c
                 held[in->slot_op.val] && !slots[in->slot_op.slot]) {
                 changed = slots[in->slot_op.slot] = true;
             } else if (in->op == IR_LOAD_SLOT && slots[in->slot_op.slot] &&
-                       !held[in->result]) {
+                       in->result < fn->nvalues && !held[in->result]) {
+                changed = held[in->result] = true;
+            } else if (in->op == IR_FIELD_GET && in->field_get.base < fn->nvalues &&
+                       held[in->field_get.base] && in->result < fn->nvalues &&
+                       !held[in->result] && carries_list(mod, in->type)) {
+                changed = held[in->result] = true;
+            } else if (in->op == IR_LIST_GET && in->binop.lhs < fn->nvalues &&
+                       held[in->binop.lhs] && in->result < fn->nvalues && !held[in->result] &&
+                       carries_list(mod, in->type)) {
+                changed = held[in->result] = true;
+            } else if (in->op == IR_UNION_UNWRAP && in->union_op.operand < fn->nvalues &&
+                       held[in->union_op.operand] && in->result < fn->nvalues &&
+                       !held[in->result] && carries_list(mod, in->type)) {
                 changed = held[in->result] = true;
             }
         }
@@ -466,4 +553,33 @@ bool smt_is_private(arena_t *arena, const ir_fn_t *fn, uint32_t made, uint32_t c
         }
     }
     return true;
+}
+
+bool smt_is_private(arena_t *arena, const ir_module_t *mod, const ir_fn_t *fn, uint32_t made,
+                    uint32_t call) {
+    bool *held = arena_alloc_zeroed(arena, (size_t)fn->nvalues + 1);
+    bool *slots = arena_alloc_zeroed(arena, fn->slots.len + 1);
+    if (held == nullptr || slots == nullptr || made >= fn->insts.len ||
+        fn->insts.items[made].result >= fn->nvalues) {
+        return false;
+    }
+    held[fn->insts.items[made].result] = true;
+    return private_from_seed(arena, mod, fn, held, slots, call);
+}
+
+bool smt_params_private(arena_t *arena, const ir_module_t *mod, const ir_fn_t *fn,
+                        type_id_t list_type, uint32_t call) {
+    bool *held = arena_alloc_zeroed(arena, (size_t)fn->nvalues + 1);
+    bool *slots = arena_alloc_zeroed(arena, fn->slots.len + 1);
+    if (held == nullptr || slots == nullptr) {
+        return false;
+    }
+    for (uint32_t i = 0; i < fn->nparams; i++) {
+        uint32_t slot = fn->params[i];
+        type_id_t pt = fn->slots.items[slot].type;
+        if (smt_type_has_list_of(mod, pt, list_type) || smt_type_has_fn(mod, pt)) {
+            slots[slot] = true;
+        }
+    }
+    return private_from_seed(arena, mod, fn, held, slots, call);
 }

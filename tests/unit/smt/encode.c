@@ -240,14 +240,8 @@ static void test_checks_inside_invariants(void) {
     arena_destroy(f.arena);
 }
 
-/* Whether the postcondition of `f` is asked again about returned lists. */
-static bool asks_again(const char *f_body) {
-    char src[1024];
-    snprintf(src, sizeof src,
-             "$ mk = ()\n  ^ .len == 1\n{\n  ^ [0]\n}\n"
-             "$ give = (v)\n  ^ . == 0\n{\n  ^ 0\n}\n"
-             "$ f = ()\n  ^ . == 1\n{\n  ~ a = [1]\n%s}\nf()\n",
-             f_body);
+/* Whether the postcondition of `f` in full `src` has an `apart` constraint. */
+static bool has_apart(const char *src) {
     smt_fixture_t f;
     fixture_compile(&f, src);
     smt_script_t *s = fixture_encode(&f, "f");
@@ -260,6 +254,17 @@ static bool asks_again(const char *f_body) {
     }
     arena_destroy(f.arena);
     return again;
+}
+
+/* Whether the postcondition of `f` is asked again about returned lists. */
+static bool asks_again(const char *f_body) {
+    char src[1024];
+    snprintf(src, sizeof src,
+             "$ mk = ()\n  ^ .len == 1\n{\n  ^ [0]\n}\n"
+             "$ give = (v)\n  ^ . == 0\n{\n  ^ 0\n}\n"
+             "$ f = ()\n  ^ . == 1\n{\n  ~ a = [1]\n%s}\nf()\n",
+             f_body);
+    return has_apart(src);
 }
 
 /* Only a list that surely was given to no one before a call is kept apart. */
@@ -275,6 +280,50 @@ static void test_returned_lists_are_kept_apart(void) {
                       "  ^ a[0]\n"));
     CHECK(!asks_again("  * i: 0..1 {\n    $ n = give(a)\n  }\n  ~ b = mk()\n"
                       "  ^ a[0]\n"));
+
+    /* Parameter lists: kept apart unless a parameter that may hold one is shared,
+     * or the callee may reach an outer list through captures or a function value. */
+    CHECK(has_apart("$ mk = ()\n  ^ .len == 1\n{\n  ^ [0]\n}\n"
+                    "$ f = (xs)\n  ? xs.len > 0\n  ^ . == 1\n{\n"
+                    "  ~ b = mk()\n  ^ xs[0]\n}\nf([1])\n"));
+    CHECK(!has_apart("$ mk = ()\n  ^ .len == 1\n{\n  ^ [0]\n}\n"
+                     "$ give = (v)\n  ^ . == 0\n{\n  ^ 0\n}\n"
+                     "$ f = (xs)\n  ? xs.len > 0\n  ^ . == 1\n{\n"
+                     "  $ n = give(xs)\n  ~ b = mk()\n  ^ xs[0]\n}\nf([1])\n"));
+    CHECK(!has_apart("$ same = (v)\n  ^ .len == v.len\n{\n  ^ v\n}\n"
+                     "$ f = (xs, ys)\n  ? xs.len > 0 && ys.len > 0\n  ^ . == 1\n{\n"
+                     "  ~ b = same(ys)\n  ^ xs[0]\n}\nf([1], [1])\n"));
+    CHECK(!has_apart("$ outer = () {\n"
+                     "  ~ shared = [1]\n"
+                     "  $ sneaky = ()\n    ^ .len == 1\n  {\n    ^ shared\n  }\n"
+                     "  $ f = (xs)\n    ? xs.len > 0\n    ^ . == 1\n  {\n"
+                     "    ~ b = sneaky()\n    ^ xs[0]\n  }\n"
+                     "  ^ f(shared)\n}\nouter()\n"));
+
+    /* Lists returned by earlier fresh calls, directly or inside a shape. */
+    CHECK(has_apart("$ mk = ()\n  ^ .len == 1\n{\n  ^ [0]\n}\n"
+                    "$ f = ()\n  ^ . == 1\n{\n"
+                    "  ~ b = mk()\n  ~ c = mk()\n  ^ b[0]\n}\nf()\n"));
+    CHECK(!has_apart("$ mk = ()\n  ^ .len == 1\n{\n  ^ [0]\n}\n"
+                     "$ give = (v)\n  ^ . == 0\n{\n  ^ 0\n}\n"
+                     "$ f = ()\n  ^ . == 1\n{\n"
+                     "  ~ b = mk()\n  $ n = give(b)\n  ~ c = mk()\n  ^ b[0]\n}\nf()\n"));
+    CHECK(!has_apart("$ same = (v)\n  ^ .len == v.len\n{\n  ^ v\n}\n"
+                     "$ give = (v)\n  ^ . == 0\n{\n  ^ 0\n}\n"
+                     "$ f = ()\n  ^ . == 1\n{\n"
+                     "  ~ a = [1]\n  $ n = give(a)\n"
+                     "  ~ b = same(a)\n  ~ c = same(a)\n  ^ b[0]\n}\nf()\n"));
+    CHECK(has_apart("% Box {\n  ~ xs\n}\n"
+                    "$ box = ()\n  ^ .xs.len == 1\n{\n  ^ Box { xs: [0] }\n}\n"
+                    "$ f = ()\n  ^ . == 1\n{\n"
+                    "  $ b1 = box()\n  ~ xs1 = b1.xs\n  $ b2 = box()\n"
+                    "  ^ xs1[0]\n}\nf()\n"));
+    CHECK(!has_apart("% Box {\n  ~ xs\n}\n"
+                     "$ box = ()\n  ^ .xs.len == 1\n{\n  ^ Box { xs: [0] }\n}\n"
+                     "$ give = (v)\n  ^ . == 0\n{\n  ^ 0\n}\n"
+                     "$ f = ()\n  ^ . == 1\n{\n"
+                     "  $ b1 = box()\n  ~ xs1 = b1.xs\n  $ n = give(xs1)\n"
+                     "  $ b2 = box()\n  ^ xs1[0]\n}\nf()\n"));
 }
 
 int main(void) {

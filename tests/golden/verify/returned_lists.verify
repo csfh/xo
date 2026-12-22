@@ -8,12 +8,10 @@ ok      box(): 1 obligation
 unknown given_away_later()
   returned_lists.xo:53: postcondition of 'given_away_later': ^ . == 1, at returned_lists.xo:60: cannot be proven; it depends on a call returning a list it was never given
 ok      total([i64]): 1 obligation
-FAIL    taken_for_a_parameter([i64])
-  returned_lists.xo:65: postcondition of 'taken_for_a_parameter' failed: ^ . == 1, at returned_lists.xo:69
-    counterexample: <values>
-FAIL    taken_for_each_other()
-  returned_lists.xo:73: postcondition of 'taken_for_each_other' failed: ^ . == 1, at returned_lists.xo:79
-    counterexample: <values>
+unknown taken_for_a_parameter([i64])
+  returned_lists.xo:65: postcondition of 'taken_for_a_parameter': ^ . == 1, at returned_lists.xo:69: cannot be proven; it depends on a call returning a list it was never given
+unknown taken_for_each_other()
+  returned_lists.xo:73: postcondition of 'taken_for_each_other': ^ . == 1, at returned_lists.xo:79: cannot be proven; it depends on a call returning a list it was never given
 unknown given_in_a_loop()
   returned_lists.xo:102: postcondition of 'given_in_a_loop': ^ . == 1, at returned_lists.xo:110: cannot be proven; it depends on a value a loop changes, which no invariant describes
 ok      same([i64]): 1 obligation
@@ -23,4 +21,4 @@ FAIL    still_wrong()
 FAIL    really_mine()
   returned_lists.xo:92: postcondition of 'really_mine' failed: ^ . == 1, at returned_lists.xo:98
     counterexample: <values>
-5 ok, 4 failed, 4 unknown
+5 ok, 2 failed, 6 unknown
