@@ -36,8 +36,10 @@ void xo_cli_print_usage(FILE *out) {
     fputs("usage: xo <command> [args]\n"
           "\n"
           "commands:\n"
-          "  run [-p|--profile] [--json] [--no-cache] [--watch] <file>                compile and run a program\n"
-          "  bench [-n <N>|--iters <N>] [--warmup <W>] [--json] [--no-cache] <file> benchmark a program\n"
+          "  run [-p|--profile] [--json] [--no-cache] [--watch] [--mem-limit <limit>] <file>\n"
+          "                                                                         compile and run a program\n"
+          "  bench [-n <N>|--iters <N>] [--warmup <W>] [--json] [--no-cache] [--mem-limit <limit>] <file>\n"
+          "                                                                         benchmark a program\n"
           "  llvm <file>                                                            print verified LLVM IR for a program\n"
           "  build [-o <out>] [-p|--profile] [--json] [--no-cache] <file>           compile a program to a native executable\n"
           "  hash <file>                                                            print per-function BLAKE3 content hashes\n"
@@ -70,6 +72,30 @@ bool xo_cli_parse_u64_arg(const char *s, bool allow_zero, uint64_t *out) {
         return false;
     }
     *out = (uint64_t)v;
+    return true;
+}
+
+bool xo_cli_resolve_mem_limit(const char *command, const char *flag_spec, size_t *out_bytes) {
+    char err[128] = {0};
+    if (flag_spec != nullptr) {
+        if (!xo_rt_parse_mem_limit(flag_spec, xo_rt_detect_avail_mem(), out_bytes, err,
+                                   sizeof err)) {
+            fprintf(stderr, "xo %s: invalid '--mem-limit' value '%s': %s\n\n", command, flag_spec,
+                    err);
+            xo_cli_print_usage(stderr);
+            return false;
+        }
+        return true;
+    }
+    const char *env = getenv("XO_MEM_LIMIT");
+    if (env != nullptr && env[0] != '\0') {
+        if (!xo_rt_parse_mem_limit(env, xo_rt_detect_avail_mem(), out_bytes, err, sizeof err)) {
+            fprintf(stderr, "xo %s: invalid XO_MEM_LIMIT '%s': %s\n", command, env, err);
+            return false;
+        }
+        return true;
+    }
+    *out_bytes = xo_rt_default_run_mem_limit();
     return true;
 }
 

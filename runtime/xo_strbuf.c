@@ -25,12 +25,26 @@ static void xo_strbuf_reserve(xo_strbuf_t *sb, size_t extra) {
         }
         new_cap *= 2;
     }
+    size_t old_cap = sb->cap;
+    xo_rt_mem_resize(old_cap, new_cap);
     char *grown = realloc(sb->data, new_cap);
     if (grown == nullptr) {
+        xo_rt_mem_resize(new_cap, old_cap);
         xo_rt_fatal("out of memory growing string buffer");
     }
     sb->data = grown;
     sb->cap = new_cap;
+}
+
+static void strbuf_release_buf(xo_strbuf_t *sb) {
+    size_t old_cap = sb->cap;
+    free(sb->data);
+    sb->data = nullptr;
+    sb->len = 0;
+    sb->cap = 0;
+    if (old_cap > 0) {
+        xo_rt_mem_release(old_cap);
+    }
 }
 
 void xo_strbuf_init(xo_strbuf_t *sb) {
@@ -123,19 +137,14 @@ char *xo_strbuf_finish_region(xo_strbuf_t *sb, xo_region_t *r, int64_t *out_len)
         xo_rt_fatal("invalid arguments to xo_strbuf_finish_region");
     }
     if (sb->len == 0) {
-        free(sb->data);
-        sb->data = nullptr;
-        sb->cap = 0;
+        strbuf_release_buf(sb);
         *out_len = 0;
         return nullptr;
     }
     size_t len = sb->len;
     char *out = xo_region_alloc(r, len, 1);
     memcpy(out, sb->data, len);
-    free(sb->data);
-    sb->data = nullptr;
-    sb->len = 0;
-    sb->cap = 0;
+    strbuf_release_buf(sb);
     *out_len = (int64_t)len;
     return out;
 }
@@ -145,19 +154,14 @@ char *xo_strbuf_finish_rc(xo_strbuf_t *sb, int64_t *out_len) {
         xo_rt_fatal("invalid arguments to xo_strbuf_finish_rc");
     }
     if (sb->len == 0) {
-        free(sb->data);
-        sb->data = nullptr;
-        sb->cap = 0;
+        strbuf_release_buf(sb);
         *out_len = 0;
         return nullptr;
     }
     size_t len = sb->len;
     char *out = xo_rc_alloc(len, 1, nullptr);
     memcpy(out, sb->data, len);
-    free(sb->data);
-    sb->data = nullptr;
-    sb->len = 0;
-    sb->cap = 0;
+    strbuf_release_buf(sb);
     *out_len = (int64_t)len;
     return out;
 }
@@ -166,8 +170,5 @@ void xo_strbuf_destroy(xo_strbuf_t *sb) {
     if (sb == nullptr) {
         return;
     }
-    free(sb->data);
-    sb->data = nullptr;
-    sb->len = 0;
-    sb->cap = 0;
+    strbuf_release_buf(sb);
 }

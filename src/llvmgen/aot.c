@@ -153,6 +153,9 @@ static bool emit_c_main(arena_t *arena, llvmgen_result_t *res) {
     LLVMBuilderRef builder = LLVMCreateBuilderInContext(ctx);
     LLVMBasicBlockRef entry = LLVMAppendBasicBlockInContext(ctx, main_fn, "entry");
     LLVMPositionBuilderAtEnd(builder, entry);
+    LLVMTypeRef init_ty = nullptr;
+    LLVMValueRef init_fn = lg_get_rt_helper(res->mod, ctx, "xo_rt_aot_init", nullptr, 0, &init_ty);
+    LLVMBuildCall2(builder, init_ty, init_fn, nullptr, 0, "");
 
     type_id_t ty = res->main_return_type;
     bool is_unit = ty == TYPE_UNIT;

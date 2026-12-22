@@ -254,6 +254,9 @@ bool llvmgen_emit_glue_object(arena_t *arena, const ir_module_t *mod_ir,
         LLVMBuilderRef b = LLVMCreateBuilderInContext(ctx);
         LLVMBasicBlockRef entry = LLVMAppendBasicBlockInContext(ctx, c_main, "entry");
         LLVMPositionBuilderAtEnd(b, entry);
+        LLVMTypeRef init_ty = nullptr;
+        LLVMValueRef init_fn = lg_get_rt_helper(mod, ctx, "xo_rt_aot_init", nullptr, 0, &init_ty);
+        LLVMBuildCall2(b, init_ty, init_fn, nullptr, 0, "");
         bool is_unit = main_ret == TYPE_UNIT;
         LLVMValueRef val = LLVMBuildCall2(b, xo_main_ty, xo_main, nullptr, 0,
                                           is_unit ? "" : "res");
@@ -358,6 +361,12 @@ bool lg_emit_main_value_printer(arena_t *arena, llvmgen_result_t *res,
     LLVMBuilderRef builder = LLVMCreateBuilderInContext(res->ctx);
     LLVMBasicBlockRef entry = LLVMAppendBasicBlockInContext(res->ctx, wrap, "entry");
     LLVMPositionBuilderAtEnd(builder, entry);
+    if (returns_i32) {
+        LLVMTypeRef init_ty = nullptr;
+        LLVMValueRef init_fn = lg_get_rt_helper(res->mod, res->ctx, "xo_rt_aot_init", nullptr, 0,
+                                                &init_ty);
+        LLVMBuildCall2(builder, init_ty, init_fn, nullptr, 0, "");
+    }
 
     LLVMValueRef val = LLVMBuildCall2(builder, LLVMGlobalGetValueType(xo_main), xo_main, nullptr,
                                       0, "res");

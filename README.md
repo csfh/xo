@@ -36,8 +36,8 @@ node id), typed CFG IR (`xo ir`), and LLVM code generator/ORC LLJIT runner
 ## Usage
 
 ```sh
-xo run [-p|--profile] [--json] [--no-cache] <file>                        # compile and run a program via ORC LLJIT
-xo bench [-n <N>|--iters <N>] [--warmup <W>] [--json] [--no-cache] <file> # benchmark a program via ORC LLJIT
+xo run [-p|--profile] [--json] [--no-cache] [--watch] [--mem-limit <limit>] <file>
+xo bench [-n <N>|--iters <N>] [--warmup <W>] [--json] [--no-cache] [--mem-limit <limit>] <file>
 xo llvm <file>                                               # print verified LLVM IR for a program
 xo build [-o <out>] [-p|--profile] [--json] [--no-cache] <file> # compile a program to a native executable
 xo hash <file>                                               # print per-function BLAKE3 content hashes
@@ -118,6 +118,16 @@ the verified LLVM IR module before optimization. `xo build` emits a C `main()`
 wrapper calling `xo.0` and returning the same inferred exit code, optimizes with
 `default<O2>`, emits a PIC native object file, and links it with `CC` (default
 `cc`) and `build/runtime/xo_rt.o` into `./<stem>` (or `-o <out>`).
+
+`xo run`, `xo run --watch`, and `xo bench` track live and peak heap bytes across
+regions, RC objects, list buffers, and scratch string builders, defaulting to a
+memory cap of 50% of available Linux/cgroup v2 RAM (floored at 256 MiB when at
+least 256 MiB is available). Pass `--mem-limit <limit>` or set `XO_MEM_LIMIT`
+(`512M`, `2G`, `50%`, or `0` / `off` / `unlimited` to disable; `--mem-limit`
+overrides `XO_MEM_LIMIT`). Executables produced by `xo build` run uncapped by
+default and honor `XO_MEM_LIMIT` when set. Non-ASan builds also install a
+`sigaltstack` guard that reports `xo runtime: stack overflow` and exits `1` on
+runaway recursion.
 All three print diagnostics with notes exactly as `xo check` does and exit 1
 on any error. Integer division and remainder trap on zero (and signed
 `INT_MIN / -1`, `INT_MIN % -1`); shift counts are masked to `bit_width - 1`;
@@ -423,10 +433,10 @@ src/syntax/    `lexer/{lexer,scan}`, `parser/{parser,nodes,expr,stmt}`, and `ast
 src/types/     `types/{types,literal,string}`, `scope/{table,expr,const,stmt,scope,interp,reach,shapes}`, `check/{sym,expr,expr_list,stmt,specialize,diag,interp,print,shapes,methods,check}` (umbrella headers stay at `src/types/{types,scope,check}.h`)
 src/ir/        `ir/{types,inst,module}.h` (re-exported by `ir.h`), `lower/`, `region/`, `rc/`, `borrow`, `presize`, `inline/`, `bounds/`, `hash/`, `verify/`, and `print`
 src/llvmgen/   `emit/{types,inst,inst_heap,fn,object}`, `ops`, `print/{fmt,compound}`, `inline_list`, `inline_rc`, `jit/{jit,exec}`, `hotswap/{slots,reload,hotswap}`, and `aot`
-runtime/       standalone C23 runtime (`xo_print`, `xo_alloc`, `xo_list`, `xo_strbuf`, `xo_rt_hotswap`, public `xo_rt.h`)
-tests/unit/    unit tests mirroring every `.c` file under `src/` (`tests/unit/<dir>/<name>.c`)
+runtime/       standalone C23 runtime (`xo_print`, `xo_alloc`, `xo_list`, `xo_strbuf`, `xo_mem`, `xo_rt_hotswap`, public `xo_rt.h`)
+tests/unit/    unit tests mirroring every `.c` file under `src/` and `runtime/` (`tests/unit/<dir>/<name>.c`)
 tests/golden/  golden test suites and fixtures (`lex`, `parse`, `check`, `ir`, `emit`, `run`, `verify`, `*.sh`)
-tests/         shared harness (`test.h`, `run_suites.sh`) and CLI/cache/watch/verify integration tests (`{cli,cache,watch,verify}.sh`); the verify ones that need a solver are skipped without `z3`
+tests/         shared harness (`test.h`, `run_suites.sh`) and CLI/cache/watch/mem_limit/verify integration tests (`{cli,cache,watch,mem_limit,verify}.sh`); the verify ones that need a solver are skipped without `z3`
 NORTHSTAR.md   design direction and language grammar
 ```
 

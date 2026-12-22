@@ -7,12 +7,94 @@
 #include <stdlib.h>
 #include <string.h>
 
-static void *xo_aligned_malloc(size_t bytes, size_t align) {
+typedef struct xo_list_buf_hdr_t {
+    size_t alloc_size;
+    void *raw_alloc;
+} xo_list_buf_hdr_t;
+
+static constexpr size_t LIST_HDR_SPAN =
+    ((sizeof(xo_list_buf_hdr_t) + alignof(max_align_t) - 1) / alignof(max_align_t)) *
+    alignof(max_align_t);
+
+static void *list_buf_alloc(size_t bytes, size_t align) {
     if (align <= alignof(max_align_t)) {
-        return malloc(bytes);
+        if (bytes > SIZE_MAX - LIST_HDR_SPAN) {
+            xo_rt_fatal("allocation size overflow");
+        }
+        size_t total = LIST_HDR_SPAN + bytes;
+        xo_rt_mem_reserve(total);
+        void *raw = malloc(total);
+        if (raw == nullptr) {
+            xo_rt_mem_release(total);
+            xo_rt_fatal("out of memory allocating list buffer");
+        }
+        uint8_t *payload = (uint8_t *)raw + LIST_HDR_SPAN;
+        xo_list_buf_hdr_t *hdr = ((xo_list_buf_hdr_t *)payload) - 1;
+        hdr->alloc_size = total;
+        hdr->raw_alloc = raw;
+        return payload;
     }
-    size_t rounded = xo_align_up(bytes, align);
-    return aligned_alloc(align, rounded);
+
+    size_t hdr_size = sizeof(xo_list_buf_hdr_t);
+    if (bytes > SIZE_MAX - hdr_size || (align - 1) > SIZE_MAX - hdr_size - bytes) {
+        xo_rt_fatal("allocation size overflow");
+    }
+    size_t total = hdr_size + (align - 1) + bytes;
+    xo_rt_mem_reserve(total);
+    void *raw = malloc(total);
+    if (raw == nullptr) {
+        xo_rt_mem_release(total);
+        xo_rt_fatal("out of memory allocating list buffer");
+    }
+    uintptr_t payload = xo_align_up((uintptr_t)raw + hdr_size, align);
+    xo_list_buf_hdr_t *hdr = ((xo_list_buf_hdr_t *)payload) - 1;
+    hdr->alloc_size = total;
+    hdr->raw_alloc = raw;
+    return (void *)payload;
+}
+
+static void list_buf_free(void *data) {
+    if (data == nullptr) {
+        return;
+    }
+    xo_list_buf_hdr_t *hdr = ((xo_list_buf_hdr_t *)data) - 1;
+    size_t alloc_size = hdr->alloc_size;
+    void *raw = hdr->raw_alloc;
+    free(raw);
+    xo_rt_mem_release(alloc_size);
+}
+
+static void *list_buf_realloc(void *old_data, size_t old_copy_bytes, size_t new_bytes,
+                              size_t align) {
+    if (old_data == nullptr) {
+        return list_buf_alloc(new_bytes, align);
+    }
+    if (align > alignof(max_align_t)) {
+        void *new_data = list_buf_alloc(new_bytes, align);
+        if (old_copy_bytes > 0) {
+            memcpy(new_data, old_data, old_copy_bytes);
+        }
+        list_buf_free(old_data);
+        return new_data;
+    }
+    if (new_bytes > SIZE_MAX - LIST_HDR_SPAN) {
+        xo_rt_fatal("allocation size overflow");
+    }
+    size_t new_total = LIST_HDR_SPAN + new_bytes;
+    xo_list_buf_hdr_t *old_hdr = ((xo_list_buf_hdr_t *)old_data) - 1;
+    size_t old_total = old_hdr->alloc_size;
+    void *old_raw = old_hdr->raw_alloc;
+    xo_rt_mem_resize(old_total, new_total);
+    void *new_raw = realloc(old_raw, new_total);
+    if (new_raw == nullptr) {
+        xo_rt_mem_resize(new_total, old_total);
+        xo_rt_fatal("out of memory growing list buffer");
+    }
+    uint8_t *new_data = (uint8_t *)new_raw + LIST_HDR_SPAN;
+    xo_list_buf_hdr_t *new_hdr = ((xo_list_buf_hdr_t *)new_data) - 1;
+    new_hdr->alloc_size = new_total;
+    new_hdr->raw_alloc = new_raw;
+    return new_data;
 }
 
 xo_list_t *xo_list_new_region(xo_region_t *r, int64_t cap, uint64_t elem_size,
@@ -49,11 +131,7 @@ xo_list_t *xo_list_new_rc(int64_t cap, uint64_t elem_size, uint64_t elem_align,
     if (cap > 0 && elem_size > 0) {
         size_t a = xo_normalize_align(elem_align);
         size_t bytes = xo_mul_size((size_t)cap, (size_t)elem_size);
-        void *data = xo_aligned_malloc(bytes, a);
-        if (data == nullptr) {
-            xo_rt_fatal("out of memory allocating list buffer");
-        }
-        list->data = data;
+        list->data = list_buf_alloc(bytes, a);
         list->cap = cap;
     }
     return list;
@@ -89,20 +167,7 @@ void xo_list_reserve(xo_list_t *list, int64_t need, uint64_t elem_size, uint64_t
     }
 
     size_t a = xo_normalize_align(elem_align);
-    void *new_data = nullptr;
-    if (a > alignof(max_align_t)) {
-        new_data = xo_aligned_malloc(new_bytes, a);
-        if (new_data != nullptr && old_bytes > 0 && list->data != nullptr) {
-            memcpy(new_data, list->data, old_bytes);
-        }
-        free(list->data);
-    } else {
-        new_data = realloc(list->data, new_bytes);
-    }
-    if (new_data == nullptr) {
-        xo_rt_fatal("out of memory growing list buffer");
-    }
-    list->data = new_data;
+    list->data = list_buf_realloc(list->data, old_bytes, new_bytes, a);
     list->cap = new_cap;
 }
 
@@ -111,11 +176,10 @@ void xo_list_drop_plain(void *payload) {
         return;
     }
     xo_list_t *list = payload;
-    free(list->data);
+    list_buf_free(list->data);
     list->data = nullptr;
 }
 
 void xo_list_free_data(void *data) {
-    free(data);
+    list_buf_free(data);
 }
-

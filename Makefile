@@ -170,6 +170,7 @@ test: $(TEST_BINS) $(BUILD)/debug/xo $(BUILD)/xo $(RT_OBJ)
 		'./tests/cli.sh $(BUILD)/debug/xo' \
 		'./tests/cache.sh $(BUILD)/debug/xo' \
 		'./tests/watch.sh $(BUILD)/debug/xo' \
+		'./tests/mem_limit.sh $(BUILD)/debug/xo $(BUILD)/xo' \
 		'./tests/verify.sh $(BUILD)/debug/xo' \
 		'./tests/verify.sh $(BUILD)/xo' \
 		'./tests/golden/lex.sh $(BUILD)/debug/xo' \

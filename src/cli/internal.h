@@ -34,6 +34,7 @@ typedef struct fn_obj_bundle_t {
 
 void xo_cli_print_usage(FILE *out);
 bool xo_cli_parse_u64_arg(const char *s, bool allow_zero, uint64_t *out);
+bool xo_cli_resolve_mem_limit(const char *command, const char *flag_spec, size_t *out_bytes);
 const char *xo_cli_default_output_name(arena_t *arena, const char *src_path);
 int xo_cli_link_executable(arena_t *arena, const char *const *obj_paths, size_t n_objs,
                            const char *rt_obj, const char *out_path);

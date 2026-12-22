@@ -94,6 +94,7 @@ bool lg_create_jit_with_rt(arena_t *arena, LLVMOrcLLJITRef *jit_out,
         {"xo_sleep_ms", (void (*)(void))(uintptr_t)&xo_sleep_ms},
         {"xo_now_ms", (void (*)(void))(uintptr_t)&xo_now_ms},
         {"xo_rt_contract_fail", (void (*)(void))(uintptr_t)&xo_rt_contract_fail},
+        {"xo_rt_aot_init", (void (*)(void))(uintptr_t)&xo_rt_aot_init},
         {"xo_set_err_exit", (void (*)(void))(uintptr_t)&xo_set_err_exit},
         {"xo_take_err_exit", (void (*)(void))(uintptr_t)&xo_take_err_exit},
     };
@@ -167,6 +168,8 @@ static bool run_jit_loaded(arena_t *arena, LLVMOrcLLJITRef jit, const char *main
     if (!do_bench) {
         if (do_profile) {
             xo_rt_stats_reset(true);
+        } else {
+            xo_rt_mem_reset();
         }
         uint64_t t_exec0 = prof != nullptr ? xo_now_ns() : 0;
         int exit_code = 0;
@@ -196,6 +199,7 @@ static bool run_jit_loaded(arena_t *arena, LLVMOrcLLJITRef jit, const char *main
         }
     } else {
         /* First run: show program output normally unless --json wants pure stdout. */
+        xo_rt_mem_reset();
         int saved_first = opts->mute_program_out ? lg_jit_mute_stdout_begin() : -1;
         if (main_uses_wrapper) {
             void (*fn)(void) = (void (*)(void))(uintptr_t)addr;

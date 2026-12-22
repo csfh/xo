@@ -97,6 +97,7 @@ bool xo_cli_run_jit_with_fallback(arena_t *arena, const ir_module_t *ir,
 
 int xo_cli_cmd_llvm(const char *command, bool run, int argc, char **argv) {
     const char *src_path = nullptr;
+    const char *mem_limit_spec = nullptr;
     bool profile = false;
     bool json = false;
     bool use_cache = true;
@@ -111,6 +112,15 @@ int xo_cli_cmd_llvm(const char *command, bool run, int argc, char **argv) {
                 use_cache = false;
             } else if (strcmp(argv[i], "--watch") == 0) {
                 watch = true;
+            } else if (strcmp(argv[i], "--mem-limit") == 0) {
+                if (i + 1 >= argc) {
+                    fprintf(stderr, "xo run: '--mem-limit' requires a memory limit value\n\n");
+                    xo_cli_print_usage(stderr);
+                    return 2;
+                }
+                mem_limit_spec = argv[++i];
+            } else if (strncmp(argv[i], "--mem-limit=", 12) == 0) {
+                mem_limit_spec = argv[i] + 12;
             } else if (argv[i][0] == '-' && argv[i][1] != '\0') {
                 fprintf(stderr, "xo run: unknown option '%s'\n\n", argv[i]);
                 xo_cli_print_usage(stderr);
@@ -138,6 +148,13 @@ int xo_cli_cmd_llvm(const char *command, bool run, int argc, char **argv) {
             xo_cli_print_usage(stderr);
             return 2;
         }
+        size_t mem_limit = 0;
+        if (!xo_cli_resolve_mem_limit("run", mem_limit_spec, &mem_limit)) {
+            return 2;
+        }
+        xo_rt_install_stack_guard();
+        xo_rt_mem_reset();
+        xo_rt_mem_set_limit(mem_limit);
         if (watch) {
             return xo_cli_cmd_run_watch(src_path, use_cache);
         }
@@ -215,6 +232,7 @@ int xo_cli_cmd_llvm(const char *command, bool run, int argc, char **argv) {
  */
 int xo_cli_cmd_bench(int argc, char **argv) {
     const char *src_path = nullptr;
+    const char *mem_limit_spec = nullptr;
     uint64_t iters = 0;
     uint64_t warmup = 0;
     bool json = false;
@@ -226,6 +244,15 @@ int xo_cli_cmd_bench(int argc, char **argv) {
             json = true;
         } else if (strcmp(arg, "--no-cache") == 0) {
             use_cache = false;
+        } else if (strcmp(arg, "--mem-limit") == 0) {
+            if (i + 1 >= argc) {
+                fprintf(stderr, "xo bench: '--mem-limit' requires a memory limit value\n\n");
+                xo_cli_print_usage(stderr);
+                return 2;
+            }
+            mem_limit_spec = argv[++i];
+        } else if (strncmp(arg, "--mem-limit=", 12) == 0) {
+            mem_limit_spec = arg + 12;
         } else if (strcmp(arg, "-n") == 0 || strcmp(arg, "--iters") == 0) {
             if (i + 1 >= argc || !xo_cli_parse_u64_arg(argv[++i], false, &iters)) {
                 fprintf(stderr, "xo bench: '%s' requires a positive integer count\n\n", arg);
@@ -273,6 +300,14 @@ int xo_cli_cmd_bench(int argc, char **argv) {
         xo_cli_print_usage(stderr);
         return 2;
     }
+
+    size_t mem_limit = 0;
+    if (!xo_cli_resolve_mem_limit("bench", mem_limit_spec, &mem_limit)) {
+        return 2;
+    }
+    xo_rt_install_stack_guard();
+    xo_rt_mem_reset();
+    xo_rt_mem_set_limit(mem_limit);
 
     arena_t *arena = arena_create(64 * 1024);
     if (arena == NULL) {

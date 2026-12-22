@@ -140,10 +140,11 @@ typedef struct xo_rc_header_t {
     size_t count;
     void (*drop_fn)(void *payload);
     void *raw_alloc;
+    size_t alloc_size;
 } xo_rc_header_t;
 
 static_assert(offsetof(xo_rc_header_t, count) == 0 &&
-                  sizeof(xo_rc_header_t) == 3 * sizeof(void *),
+                  sizeof(xo_rc_header_t) == 4 * sizeof(void *),
               "xo_rc_header_t ABI layout changed; update llvmgen inline_rc");
 void *xo_rc_alloc(uint64_t size, uint64_t align, void (*drop_fn)(void *payload));
 void xo_rc_retain(void *payload);
@@ -230,6 +231,7 @@ typedef struct xo_rt_stats_t {
     uint64_t rc_retains;
     uint64_t rc_releases;
     uint64_t rc_frees;
+    uint64_t peak_bytes;
 } xo_rt_stats_t;
 
 /* Exported so inline LLVM IR RC fast paths can keep stats exact when enabled. */
@@ -237,6 +239,25 @@ extern uint8_t xo_rt_stats_enabled;
 
 void xo_rt_stats_reset(bool enable);
 xo_rt_stats_t xo_rt_stats_get(void);
+
+/*
+ * Live-byte heap accounting, memory-limit enforcement, and stack-overflow guard.
+ * `limit == 0` disables enforcement while keeping live/peak tracking active.
+ * `xo_rt_mem_reset()` zeroes live and peak counters while preserving `limit`.
+ */
+void xo_rt_mem_set_limit(size_t bytes);
+size_t xo_rt_mem_limit(void);
+size_t xo_rt_mem_live(void);
+size_t xo_rt_mem_peak(void);
+void xo_rt_mem_reset(void);
+
+bool xo_rt_parse_mem_limit(const char *spec, uint64_t avail_bytes, size_t *out_bytes,
+                           char *err_buf, size_t err_cap);
+uint64_t xo_rt_detect_avail_mem(void);
+size_t xo_rt_default_run_mem_limit(void);
+
+void xo_rt_install_stack_guard(void);
+void xo_rt_aot_init(void);
 
 /*
  * Thread-safe, address-stable indirect function-pointer dispatch table for

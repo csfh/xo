@@ -336,6 +336,7 @@ int xo_cli_cmd_run_watch(const char *src_path, bool use_cache) {
     int exit_code = 0;
     char run_err[512] = {0};
     bool ok = true;
+    xo_rt_mem_reset();
     if (sigsetjmp(watch_stop_jmp, 0) == 0) {
         xo_rt_set_stop_hook(watch_stop_unwind);
         ok = xo_hotswap_run_main(hs, &exit_code, run_err, sizeof run_err);

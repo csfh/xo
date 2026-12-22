@@ -1,8 +1,8 @@
 /*
  * main.c - Command-line driver for the `xo` executable.
  *
- *   xo run [-p|--profile] [--json] [--no-cache] <file>
- *   xo bench [-n <N>|--iters <N>] [--warmup <W>] [--json] [--no-cache] <file>
+ *   xo run [-p|--profile] [--json] [--no-cache] [--watch] [--mem-limit <limit>] <file>
+ *   xo bench [-n <N>|--iters <N>] [--warmup <W>] [--json] [--no-cache] [--mem-limit <limit>] <file>
  *   xo llvm <file>             print verified LLVM IR for a program
  *   xo build [-o <out>] [-p|--profile] [--json] [--no-cache] <file>
  *   xo hash <file>             print per-function BLAKE3 content hashes

@@ -4,6 +4,7 @@
 
 #include "xo_internal.h"
 
+#include <stdatomic.h>
 #include <stdlib.h>
 
 /* First default region chunk size (including chunk header): 4 KiB. */
@@ -13,7 +14,95 @@ static constexpr size_t XO_REGION_MAX_CHUNK = 1024 * 1024;
 
 struct xo_region_chunk_t {
     xo_region_chunk_t *next;
+    size_t alloc_size;
 };
+
+static _Atomic(size_t) rt_mem_live = 0;
+static _Atomic(size_t) rt_mem_peak = 0;
+static _Atomic(size_t) rt_mem_limit = 0;
+
+[[noreturn]]
+void xo_rt_mem_exceeded(size_t used, size_t requested, size_t limit) {
+    fflush(stdout);
+    fprintf(stderr,
+            "xo runtime: memory limit exceeded (used %zu B, requested %zu B, limit %zu B)\n",
+            used, requested, limit);
+    fflush(stderr);
+    _Exit(1);
+}
+
+void xo_rt_mem_reserve(size_t bytes) {
+    if (bytes == 0) {
+        return;
+    }
+    size_t limit = atomic_load_explicit(&rt_mem_limit, memory_order_relaxed);
+    size_t cur = atomic_load_explicit(&rt_mem_live, memory_order_relaxed);
+    size_t next = 0;
+    for (;;) {
+        if (limit > 0 && (bytes > limit || cur > limit - bytes)) {
+            xo_rt_mem_exceeded(cur, bytes, limit);
+        }
+        if (bytes > SIZE_MAX - cur) {
+            xo_rt_fatal("allocation size overflow");
+        }
+        next = cur + bytes;
+        if (atomic_compare_exchange_weak_explicit(&rt_mem_live, &cur, next,
+                                                  memory_order_relaxed,
+                                                  memory_order_relaxed)) {
+            break;
+        }
+    }
+    size_t peak = atomic_load_explicit(&rt_mem_peak, memory_order_relaxed);
+    while (next > peak &&
+           !atomic_compare_exchange_weak_explicit(&rt_mem_peak, &peak, next,
+                                                  memory_order_relaxed,
+                                                  memory_order_relaxed)) {
+    }
+}
+
+void xo_rt_mem_release(size_t bytes) {
+    if (bytes == 0) {
+        return;
+    }
+    size_t cur = atomic_load_explicit(&rt_mem_live, memory_order_relaxed);
+    for (;;) {
+        size_t next = bytes <= cur ? cur - bytes : 0;
+        if (atomic_compare_exchange_weak_explicit(&rt_mem_live, &cur, next,
+                                                  memory_order_relaxed,
+                                                  memory_order_relaxed)) {
+            return;
+        }
+    }
+}
+
+void xo_rt_mem_resize(size_t old_bytes, size_t new_bytes) {
+    if (new_bytes > old_bytes) {
+        xo_rt_mem_reserve(new_bytes - old_bytes);
+    } else if (old_bytes > new_bytes) {
+        xo_rt_mem_release(old_bytes - new_bytes);
+    }
+}
+
+void xo_rt_mem_set_limit(size_t bytes) {
+    atomic_store_explicit(&rt_mem_limit, bytes, memory_order_relaxed);
+}
+
+size_t xo_rt_mem_limit(void) {
+    return atomic_load_explicit(&rt_mem_limit, memory_order_relaxed);
+}
+
+size_t xo_rt_mem_live(void) {
+    return atomic_load_explicit(&rt_mem_live, memory_order_relaxed);
+}
+
+size_t xo_rt_mem_peak(void) {
+    return atomic_load_explicit(&rt_mem_peak, memory_order_relaxed);
+}
+
+void xo_rt_mem_reset(void) {
+    atomic_store_explicit(&rt_mem_live, 0, memory_order_relaxed);
+    atomic_store_explicit(&rt_mem_peak, 0, memory_order_relaxed);
+}
 
 [[noreturn]]
 void xo_rt_fatal(const char *msg) {
@@ -78,10 +167,15 @@ static xo_rt_stats_t xo_rt_stats = {0};
 void xo_rt_stats_reset(bool enable) {
     xo_rt_stats = (xo_rt_stats_t){0};
     xo_rt_stats_enabled = enable ? 1u : 0u;
+    if (enable) {
+        xo_rt_mem_reset();
+    }
 }
 
 xo_rt_stats_t xo_rt_stats_get(void) {
-    return xo_rt_stats;
+    xo_rt_stats_t st = xo_rt_stats;
+    st.peak_bytes = (uint64_t)xo_rt_mem_peak();
+    return st;
 }
 
 void xo_region_init(xo_region_t *r) {
@@ -140,10 +234,13 @@ void *xo_region_alloc(xo_region_t *r, uint64_t size, uint64_t align) {
             xo_rt_fatal("region allocation size overflow");
         }
         size_t total = hdr_size + (a - 1) + sz;
+        xo_rt_mem_reserve(total);
         xo_region_chunk_t *chunk = malloc(total);
         if (chunk == nullptr) {
+            xo_rt_mem_release(total);
             xo_rt_fatal("out of memory in region allocation");
         }
+        chunk->alloc_size = total;
         if (xo_rt_stats_enabled) {
             xo_rt_stats.region_chunks++;
         }
@@ -163,10 +260,13 @@ void *xo_region_alloc(xo_region_t *r, uint64_t size, uint64_t align) {
         return (void *)aligned;
     }
 
+    xo_rt_mem_reserve(next_sz);
     xo_region_chunk_t *chunk = malloc(next_sz);
     if (chunk == nullptr) {
+        xo_rt_mem_release(next_sz);
         xo_rt_fatal("out of memory in region allocation");
     }
+    chunk->alloc_size = next_sz;
     if (xo_rt_stats_enabled) {
         xo_rt_stats.region_chunks++;
     }
@@ -189,7 +289,9 @@ void xo_region_destroy(xo_region_t *r) {
     xo_region_chunk_t *chunk = r->head;
     while (chunk != nullptr) {
         xo_region_chunk_t *next = chunk->next;
+        size_t alloc_size = chunk->alloc_size;
         free(chunk);
+        xo_rt_mem_release(alloc_size);
         chunk = next;
     }
     r->head = nullptr;
@@ -211,8 +313,10 @@ void *xo_rc_alloc(uint64_t size, uint64_t align, void (*drop_fn)(void *payload))
         xo_rt_fatal("refcount allocation size overflow");
     }
     size_t total = hdr_size + (eff_align - 1) + sz;
+    xo_rt_mem_reserve(total);
     void *raw = malloc(total);
     if (raw == nullptr) {
+        xo_rt_mem_release(total);
         xo_rt_fatal("out of memory in refcount allocation");
     }
     if (xo_rt_stats_enabled) {
@@ -225,6 +329,7 @@ void *xo_rc_alloc(uint64_t size, uint64_t align, void (*drop_fn)(void *payload))
     hdr->count = 1;
     hdr->drop_fn = drop_fn;
     hdr->raw_alloc = raw;
+    hdr->alloc_size = total;
     return (void *)payload;
 }
 
@@ -263,10 +368,12 @@ void xo_rc_release(void *payload) {
         }
         void (*drop_fn)(void *) = hdr->drop_fn;
         void *raw = hdr->raw_alloc;
+        size_t alloc_size = hdr->alloc_size;
         if (drop_fn != nullptr) {
             drop_fn(payload);
         }
         free(raw);
+        xo_rt_mem_release(alloc_size);
     }
 }
 

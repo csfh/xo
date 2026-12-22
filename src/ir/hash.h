@@ -34,7 +34,7 @@
 static constexpr uint32_t XO_IR_CACHE_SCHEMA = 11;
 
 /* Version of the per-function PIC object emission ABI/convention. */
-static constexpr uint32_t XO_FN_OBJ_VERSION = 1;
+static constexpr uint32_t XO_FN_OBJ_VERSION = 2;
 
 /*
  * Environment salt mixed into every per-function hash.

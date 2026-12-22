@@ -53,9 +53,10 @@ static void print_json_alloc(FILE *out, const xo_rt_stats_t *st) {
             ",\"region_bytes\":%" PRIu64 ",\"region_chunks\":%" PRIu64
             ",\"rc_allocs\":%" PRIu64 ",\"rc_bytes\":%" PRIu64
             ",\"rc_retains\":%" PRIu64 ",\"rc_releases\":%" PRIu64
-            ",\"rc_frees\":%" PRIu64 "}",
+            ",\"rc_frees\":%" PRIu64 ",\"peak_bytes\":%" PRIu64 "}",
             st->region_inits, st->region_allocs, st->region_bytes, st->region_chunks,
-            st->rc_allocs, st->rc_bytes, st->rc_retains, st->rc_releases, st->rc_frees);
+            st->rc_allocs, st->rc_bytes, st->rc_retains, st->rc_releases, st->rc_frees,
+            st->peak_bytes);
 }
 
 static void print_alloc_lines(FILE *out, const char *header, const xo_rt_stats_t *st) {
@@ -72,6 +73,7 @@ static void print_alloc_lines(FILE *out, const char *header, const xo_rt_stats_t
             st->rc_retains, st->rc_retains == 1 ? "retain" : "retains",
             st->rc_releases, st->rc_releases == 1 ? "release" : "releases",
             st->rc_frees, st->rc_frees == 1 ? "free" : "frees");
+    fprintf(out, "    peak     %" PRIu64 " B\n", st->peak_bytes);
 }
 
 void print_profile_report(FILE *out, const char *path, const xo_profile_t *p,
