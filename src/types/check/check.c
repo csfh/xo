@@ -148,8 +148,7 @@ static void resolve_unknown_returns(checker_t *k) {
             type_id_t before = inst->return_type;
             size_t count = c->instances.len;
             ck_run_passes(k, inst);
-            if ((before == TYPE_UNKNOWN && inst->return_type != TYPE_UNKNOWN) ||
-                c->instances.len != count || k->field_progress) {
+            if (before != inst->return_type || c->instances.len != count || k->field_progress) {
                 progress = true;
             }
         }

@@ -153,9 +153,23 @@ static void effect_add_exit_type(checker_t *k, effect_ctx_t *eff, node_id_t at_i
         ck_saw_unknown(k);
         return;
     }
+    ty = ck_unwrap_pending(k, ty);
+    if (ty == TYPE_ERROR) {
+        eff->saw_error = true;
+        return;
+    }
+    effect_exit_array_t *list = is_err ? &eff->err_exits : &eff->ok_exits;
+    type_id_t hint = TYPE_NONE;
+    for (size_t i = 0; i < list->len; i++) {
+        type_id_t uw = ck_unwrap_pending(k, list->items[i].type);
+        if (type_is_closure(&k->c->types, uw)) {
+            hint = uw;
+            break;
+        }
+    }
     if (type_fn_node(&k->c->types, ty) != NODE_NONE &&
         ck_fn_has_captures(k, type_fn_node(&k->c->types, ty))) {
-        ty = ck_wrap_escaping_closure(k, expr_id != NODE_NONE ? expr_id : at_id, ty, TYPE_NONE);
+        ty = ck_wrap_escaping_closure(k, expr_id != NODE_NONE ? expr_id : at_id, ty, hint);
         if (ty == TYPE_ERROR) {
             eff->saw_error = true;
             return;
@@ -166,25 +180,88 @@ static void effect_add_exit_type(checker_t *k, effect_ctx_t *eff, node_id_t at_i
             return;
         }
     }
-    type_id_array_t *list = is_err ? &eff->err_types : &eff->ok_types;
+    if (ck_type_has_pending(&k->c->types, ty)) {
+        ck_saw_unknown(k);
+    }
     for (size_t i = 0; i < list->len; i++) {
-        if (list->items[i] == ty) {
+        type_id_t existing = ck_unwrap_pending(k, list->items[i].type);
+        if (existing == ty) {
+            list->items[i].type = existing;
+            if (type_is_closure(&k->c->types, existing) && expr_id != NODE_NONE) {
+                type_id_t raw = check_type_of(k->c, k->inst->id, expr_id);
+                if (type_fn_node(&k->c->types, raw) != NODE_NONE) {
+                    ck_record_coerced_target(k, expr_id, raw, existing);
+                }
+            }
+            return;
+        }
+        if (ck_is_callable_type(&k->c->types, existing) &&
+            ck_is_callable_type(&k->c->types, ty)) {
+            type_id_t unified = ck_unify_callable(k, at_id, existing, ty);
+            if (unified == TYPE_ERROR) {
+                eff->saw_error = true;
+                return;
+            }
+            if (unified == TYPE_UNKNOWN) {
+                eff->saw_unknown = true;
+                ck_saw_unknown(k);
+                return;
+            }
+            if (type_is_closure(&k->c->types, unified)) {
+                if (list->items[i].expr != NODE_NONE) {
+                    type_id_t raw = check_type_of(k->c, k->inst->id, list->items[i].expr);
+                    if (type_fn_node(&k->c->types, raw) != NODE_NONE) {
+                        ck_record_coerced_target(k, list->items[i].expr, raw, unified);
+                    }
+                }
+                if (expr_id != NODE_NONE) {
+                    type_id_t raw = check_type_of(k->c, k->inst->id, expr_id);
+                    if (type_fn_node(&k->c->types, raw) != NODE_NONE) {
+                        ck_record_coerced_target(k, expr_id, raw, unified);
+                    }
+                }
+            } else if (ck_type_has_pending(&k->c->types, unified)) {
+                ck_saw_unknown(k);
+            }
+            list->items[i].type = unified;
             return;
         }
     }
-    if (!array_push(k->c->arena, list, ty)) {
+    effect_exit_t entry = {.type = ty, .expr = expr_id};
+    if (!array_push(k->c->arena, list, entry)) {
         ck_set_oom(k);
     }
 }
 
-static type_id_t effect_join_types(checker_t *k, const type_id_array_t *list) {
+static type_id_t effect_join_types(checker_t *k, const effect_exit_array_t *list,
+                                   bool *saw_pending) {
     if (list->len == 0) {
         return TYPE_NONE;
     }
     if (list->len == 1) {
-        return list->items[0];
+        return ck_unwrap_pending(k, list->items[0].type);
     }
-    type_id_t u = type_union(&k->c->types, list->items, (uint32_t)list->len);
+    type_id_t stack_buf[16];
+    type_id_t *types = list->len <= 16
+                           ? stack_buf
+                           : arena_alloc(k->c->arena, list->len * sizeof(type_id_t));
+    if (types == nullptr) {
+        ck_set_oom(k);
+        return TYPE_ERROR;
+    }
+    for (size_t i = 0; i < list->len; i++) {
+        type_id_t ty = ck_unwrap_pending(k, list->items[i].type);
+        if (ty == TYPE_ERROR) {
+            return TYPE_ERROR;
+        }
+        if (type_is_fn_pending(&k->c->types, ty)) {
+            *saw_pending = true;
+            ck_saw_unknown(k);
+            return TYPE_UNKNOWN;
+        }
+        types[i] = ty;
+    }
+    type_id_t u = type_union(&k->c->types, types, (uint32_t)list->len);
     if (u == TYPE_NONE) {
         ck_set_oom(k);
         return TYPE_ERROR;
@@ -341,7 +418,8 @@ static void fold_return_slot(checker_t *k, node_id_t id, node_id_t expr, type_id
     /* A capturing closure escaping via `^` or `!` must be erased to TYPE_KIND_CLOSURE. */
     if (!ck_is_main(inst) && type_fn_node(&k->c->types, type) != NODE_NONE &&
         ck_fn_has_captures(k, type_fn_node(&k->c->types, type))) {
-        type_id_t hint = type_is_closure(&k->c->types, *slot) ? *slot : TYPE_NONE;
+        type_id_t slot_uw = ck_unwrap_pending(k, *slot);
+        type_id_t hint = type_is_closure(&k->c->types, slot_uw) ? slot_uw : TYPE_NONE;
         type = ck_wrap_escaping_closure(k, expr != NODE_NONE ? expr : id, type, hint);
         if (type == TYPE_ERROR) {
             inst->returned_error = true;
@@ -354,10 +432,8 @@ static void fold_return_slot(checker_t *k, node_id_t id, node_id_t expr, type_id
         }
     }
     if (*slot == TYPE_UNKNOWN) {
-        *slot = type;
-        if (type_is_fn_pending(&k->c->types, type) ||
-            (type_is_list(&k->c->types, type) &&
-             type_is_fn_pending(&k->c->types, type_list_elem(&k->c->types, type)))) {
+        *slot = ck_unwrap_pending(k, type);
+        if (ck_type_has_pending(&k->c->types, *slot)) {
             ck_saw_unknown(k);
         }
     } else if (*slot != TYPE_ERROR && *slot != type) {
@@ -365,6 +441,9 @@ static void fold_return_slot(checker_t *k, node_id_t id, node_id_t expr, type_id
         type_id_t uw_ty = ck_unwrap_pending(k, type);
         if (uw_ret == uw_ty) {
             *slot = uw_ret;
+            if (ck_type_has_pending(&k->c->types, uw_ret)) {
+                ck_saw_unknown(k);
+            }
             if (type_is_closure(&k->c->types, uw_ret) && expr != NODE_NONE) {
                 type_id_t raw = check_type_of(k->c, inst->id, expr);
                 if (type_fn_node(&k->c->types, raw) != NODE_NONE) {
@@ -796,16 +875,20 @@ static void check_stmt(checker_t *k, node_id_t id) {
             bound_ty = TYPE_UNKNOWN;
             ck_saw_unknown(k);
         } else {
-            type_id_t ok_ty = effect_join_types(k, &done.ok_types);
-            type_id_t err_ty = effect_join_types(k, &done.err_types);
+            bool saw_pending = false;
+            type_id_t ok_ty = effect_join_types(k, &done.ok_exits, &saw_pending);
+            type_id_t err_ty = effect_join_types(k, &done.err_exits, &saw_pending);
             if (ok_ty == TYPE_ERROR || err_ty == TYPE_ERROR) {
                 bound_ty = TYPE_ERROR;
+            } else if (saw_pending) {
+                bound_ty = TYPE_UNKNOWN;
+                ck_saw_unknown(k);
             } else if (err_ty == TYPE_NONE) {
                 bound_ty = ok_ty == TYPE_NONE ? TYPE_UNIT : ok_ty;
             } else if (ok_ty == TYPE_NONE) {
                 bound_ty = err_ty;
-            } else if (done.ok_types.len == 1 && done.err_types.len == 1 &&
-                       done.ok_types.items[0] == done.err_types.items[0]) {
+            } else if (done.ok_exits.len == 1 && done.err_exits.len == 1 &&
+                       ok_ty == err_ty) {
                 bound_ty = ok_ty;
             } else {
                 bound_ty = type_result(&k->c->types, ok_ty, err_ty);
@@ -815,6 +898,9 @@ static void check_stmt(checker_t *k, node_id_t id) {
                 } else {
                     wraps_result = true;
                 }
+            }
+            if (ck_type_has_pending(&k->c->types, bound_ty)) {
+                ck_saw_unknown(k);
             }
         }
         if (bound_ty == TYPE_UNIT) {

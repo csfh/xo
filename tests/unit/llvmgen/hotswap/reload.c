@@ -45,8 +45,64 @@ static void run_case(void) {
     arena_destroy(arena);
 }
 
+static void test_effects_reload(void) {
+    const char *v1 =
+        "$ div = (a, b) {\n"
+        "  ? b == 0 {\n"
+        "    ! 'zero'\n"
+        "  }\n"
+        "  ^ a / b\n"
+        "}\n"
+        "$ run = (n) {\n"
+        "  & out = {\n"
+        "    $ q = div(10, n)\n"
+        "    ^ q + 1\n"
+        "  }\n"
+        "  | out {\n"
+        "    $ v {\n"
+        "      ^ v\n"
+        "    }\n"
+        "    ! e {\n"
+        "      ^ -1\n"
+        "    }\n"
+        "  }\n"
+        "}\n"
+        "^ run(2) + run(0)\n";
+    const char *v2 =
+        "$ div = (a, b) {\n"
+        "  ? b == 0 {\n"
+        "    ! 'zero'\n"
+        "  }\n"
+        "  ^ a / b\n"
+        "}\n"
+        "$ run = (n) {\n"
+        "  & out = {\n"
+        "    $ q = div(10, n)\n"
+        "    ^ q + 2\n"
+        "  }\n"
+        "  | out {\n"
+        "    $ v {\n"
+        "      ^ v\n"
+        "    }\n"
+        "    ! e {\n"
+        "      ^ -2\n"
+        "    }\n"
+        "  }\n"
+        "}\n"
+        "^ run(2) + run(0)\n";
+    xo_hotswap_stats_t st = {0};
+    char err[256] = {0};
+    xo_hotswap_t *hs = xo_hotswap_create("eff.xo", str_from_cstr(v1), false, &st, err, sizeof err);
+    REQUIRE(hs != nullptr);
+    CHECK(xo_hotswap_reload(hs, str_from_cstr(v2), &st));
+    CHECK(st.gen == 1 && st.swapped == 1);
+    xo_hotswap_destroy(hs);
+    xo_fn_table_reset();
+}
+
 int main(void) {
     /* hotswap generation reload swaps modified fn */
     RUN(run_case);
+    RUN(test_effects_reload);
     return test_failures != 0;
 }

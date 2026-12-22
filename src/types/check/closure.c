@@ -47,29 +47,94 @@ bool ck_is_callable_type(const type_table_t *types, type_id_t ty) {
            t->kind == TYPE_KIND_FN_PENDING;
 }
 
+static uint32_t group_root(const checker_t *k, uint32_t gid) {
+    while (gid < k->fn_groups.len && k->fn_groups.items[gid].merged_into != UINT32_MAX) {
+        gid = k->fn_groups.items[gid].merged_into;
+    }
+    return gid;
+}
+
+static bool type_has_pending_rec(const type_table_t *types, type_id_t ty, uint32_t depth) {
+    if (depth > 32) {
+        return false;
+    }
+    const type_t *t = type_get(types, ty);
+    if (t == nullptr) {
+        return false;
+    }
+    switch (t->kind) {
+    case TYPE_KIND_FN_PENDING:
+        return true;
+    case TYPE_KIND_LIST:
+        return type_has_pending_rec(types, t->elem_type, depth + 1);
+    case TYPE_KIND_RESULT: {
+        const result_sig_t *rs = type_result_sig(types, ty);
+        return rs != nullptr && (type_has_pending_rec(types, rs->ok, depth + 1) ||
+                                 type_has_pending_rec(types, rs->err, depth + 1));
+    }
+    case TYPE_KIND_UNION: {
+        const union_sig_t *us = type_union_sig(types, ty);
+        if (us == nullptr) {
+            return false;
+        }
+        for (uint32_t i = 0; i < us->nvariants; i++) {
+            if (type_has_pending_rec(types, us->variants[i], depth + 1)) {
+                return true;
+            }
+        }
+        return false;
+    }
+    case TYPE_KIND_CLOSURE: {
+        const closure_sig_t *cs = type_closure_sig(types, ty);
+        if (cs == nullptr) {
+            return false;
+        }
+        for (uint32_t i = 0; i < cs->nparams; i++) {
+            if (type_has_pending_rec(types, cs->params[i], depth + 1)) {
+                return true;
+            }
+        }
+        return type_has_pending_rec(types, cs->ret, depth + 1);
+    }
+    default:
+        return false;
+    }
+}
+
+bool ck_type_has_pending(const type_table_t *types, type_id_t ty) {
+    return type_has_pending_rec(types, ty, 0);
+}
+
 /*
- * Unwraps a resolved `TYPE_KIND_FN_PENDING` (or `[T]` containing one) to its
- * concrete `TYPE_KIND_CLOSURE`. Unresolved pending types are returned as-is.
+ * Unwraps a resolved `TYPE_KIND_FN_PENDING` (or compound type containing one)
+ * to its concrete `TYPE_KIND_CLOSURE`. Unresolved pending types are returned as-is.
+ * While type-checking (`!finalizing`), groups with `has_error` stay pending so
+ * re-checks do not emit secondary signature diagnostics after the first mismatch.
  */
-type_id_t ck_unwrap_pending(checker_t *k, type_id_t ty) {
+static type_id_t unwrap_pending_rec(checker_t *k, type_id_t ty, bool finalizing, uint32_t depth) {
+    if (depth > 32) {
+        return ty;
+    }
     const type_t *t = type_get(&k->c->types, ty);
     if (t == nullptr) {
         return ty;
     }
     if (t->kind == TYPE_KIND_FN_PENDING) {
-        if (t->pending_id < k->fn_groups.len) {
-            const fn_group_t *g = &k->fn_groups.items[t->pending_id];
-            if (g->resolved_closure != TYPE_NONE) {
+        uint32_t gid = group_root(k, t->pending_id);
+        if (gid < k->fn_groups.len) {
+            const fn_group_t *g = &k->fn_groups.items[gid];
+            if (g->resolved_closure != TYPE_NONE && (finalizing || !g->has_error)) {
                 return g->resolved_closure;
             }
             if (g->has_error) {
-                return TYPE_ERROR;
+                return g->resolved_closure != TYPE_NONE ? g->self_type : TYPE_ERROR;
             }
+            return g->self_type;
         }
         return ty;
     }
     if (t->kind == TYPE_KIND_LIST) {
-        type_id_t inner = ck_unwrap_pending(k, t->elem_type);
+        type_id_t inner = unwrap_pending_rec(k, t->elem_type, finalizing, depth + 1);
         if (inner == TYPE_ERROR) {
             return TYPE_ERROR;
         }
@@ -81,8 +146,115 @@ type_id_t ck_unwrap_pending(checker_t *k, type_id_t ty) {
             }
             return list_ty;
         }
+        return ty;
+    }
+    if (t->kind == TYPE_KIND_RESULT) {
+        const result_sig_t *rs = type_result_sig(&k->c->types, ty);
+        if (rs == nullptr) {
+            return ty;
+        }
+        type_id_t ok_ty = rs->ok;
+        type_id_t err_ty = rs->err;
+        type_id_t new_ok = unwrap_pending_rec(k, ok_ty, finalizing, depth + 1);
+        type_id_t new_err = unwrap_pending_rec(k, err_ty, finalizing, depth + 1);
+        if (new_ok == TYPE_ERROR || new_err == TYPE_ERROR) {
+            return TYPE_ERROR;
+        }
+        if (new_ok != ok_ty || new_err != err_ty) {
+            type_id_t res_ty = type_result(&k->c->types, new_ok, new_err);
+            if (res_ty == TYPE_NONE) {
+                ck_set_oom(k);
+                return TYPE_ERROR;
+            }
+            return res_ty;
+        }
+        return ty;
+    }
+    if (t->kind == TYPE_KIND_UNION) {
+        const union_sig_t *us = type_union_sig(&k->c->types, ty);
+        if (us == nullptr || us->nvariants == 0) {
+            return ty;
+        }
+        uint32_t nv = us->nvariants;
+        type_id_t stack_buf[16];
+        type_id_t *vars = nv <= 16 ? stack_buf : arena_alloc(k->c->arena, nv * sizeof(type_id_t));
+        if (vars == nullptr) {
+            ck_set_oom(k);
+            return TYPE_ERROR;
+        }
+        bool changed = false;
+        bool still_pending = false;
+        for (uint32_t i = 0; i < nv; i++) {
+            type_id_t orig = type_union_sig(&k->c->types, ty)->variants[i];
+            type_id_t uw = unwrap_pending_rec(k, orig, finalizing, depth + 1);
+            if (uw == TYPE_ERROR) {
+                return TYPE_ERROR;
+            }
+            if (type_is_fn_pending(&k->c->types, uw)) {
+                still_pending = true;
+            }
+            if (uw != orig) {
+                changed = true;
+            }
+            vars[i] = uw;
+        }
+        if (changed && !still_pending) {
+            type_id_t uni_ty = type_union(&k->c->types, vars, nv);
+            if (uni_ty == TYPE_NONE) {
+                ck_set_oom(k);
+                return TYPE_ERROR;
+            }
+            return uni_ty;
+        }
+        return ty;
+    }
+    if (t->kind == TYPE_KIND_CLOSURE) {
+        const closure_sig_t *cs = type_closure_sig(&k->c->types, ty);
+        if (cs == nullptr) {
+            return ty;
+        }
+        uint32_t np = cs->nparams;
+        type_id_t stack_buf[16];
+        type_id_t *params = np <= 16 ? stack_buf : arena_alloc(k->c->arena, np * sizeof(type_id_t));
+        if (np > 0 && params == nullptr) {
+            ck_set_oom(k);
+            return TYPE_ERROR;
+        }
+        bool changed = false;
+        for (uint32_t i = 0; i < np; i++) {
+            type_id_t orig = type_closure_sig(&k->c->types, ty)->params[i];
+            type_id_t uw = unwrap_pending_rec(k, orig, finalizing, depth + 1);
+            if (uw == TYPE_ERROR) {
+                return TYPE_ERROR;
+            }
+            if (uw != orig) {
+                changed = true;
+            }
+            params[i] = uw;
+        }
+        type_id_t orig_ret = type_closure_sig(&k->c->types, ty)->ret;
+        type_id_t new_ret = unwrap_pending_rec(k, orig_ret, finalizing, depth + 1);
+        if (new_ret == TYPE_ERROR) {
+            return TYPE_ERROR;
+        }
+        if (new_ret != orig_ret) {
+            changed = true;
+        }
+        if (changed) {
+            type_id_t cl_ty = type_closure(&k->c->types, np > 0 ? params : nullptr, np, new_ret);
+            if (cl_ty == TYPE_NONE) {
+                ck_set_oom(k);
+                return TYPE_ERROR;
+            }
+            return cl_ty;
+        }
+        return ty;
     }
     return ty;
+}
+
+type_id_t ck_unwrap_pending(checker_t *k, type_id_t ty) {
+    return unwrap_pending_rec(k, ty, false, 0);
 }
 
 /*
@@ -263,6 +435,7 @@ static fn_group_t *new_fn_group(checker_t *k, node_id_t at, uint32_t nparams) {
         .self_type = self_ty,
         .nparams = nparams,
         .resolved_closure = TYPE_NONE,
+        .merged_into = UINT32_MAX,
         .first_at = at,
     };
     if (!array_push(k->c->arena, &k->fn_groups, g)) {
@@ -511,7 +684,7 @@ type_id_t ck_unify_callable(checker_t *k, node_id_t at, type_id_t a, type_id_t b
             return ck_coerce_fn_to_closure(k, at, other, cl);
         }
         if (type_is_fn_pending(&k->c->types, other)) {
-            uint32_t gid = type_fn_pending_id(&k->c->types, other);
+            uint32_t gid = group_root(k, type_fn_pending_id(&k->c->types, other));
             if (gid >= k->fn_groups.len) {
                 return TYPE_ERROR;
             }
@@ -548,13 +721,14 @@ type_id_t ck_unify_callable(checker_t *k, node_id_t at, type_id_t a, type_id_t b
     }
     uint32_t gid = UINT32_MAX;
     if (a_pd) {
-        gid = type_fn_pending_id(&k->c->types, a);
+        gid = group_root(k, type_fn_pending_id(&k->c->types, a));
     } else if (b_pd) {
-        gid = type_fn_pending_id(&k->c->types, b);
+        gid = group_root(k, type_fn_pending_id(&k->c->types, b));
     } else {
         /* Reuse an existing group created at this same site across fixpoint passes. */
         for (uint32_t i = 0; i < k->fn_groups.len; i++) {
-            if (k->fn_groups.items[i].first_at == at &&
+            if (k->fn_groups.items[i].merged_into == UINT32_MAX &&
+                k->fn_groups.items[i].first_at == at &&
                 k->fn_groups.items[i].nparams == np_a) {
                 gid = i;
                 break;
@@ -588,7 +762,7 @@ type_id_t ck_unify_callable(checker_t *k, node_id_t at, type_id_t a, type_id_t b
                 return TYPE_ERROR;
             }
         } else {
-            uint32_t ogid = type_fn_pending_id(&k->c->types, ty);
+            uint32_t ogid = group_root(k, type_fn_pending_id(&k->c->types, ty));
             if (ogid == gid || ogid >= k->fn_groups.len) {
                 continue;
             }
@@ -608,6 +782,7 @@ type_id_t ck_unify_callable(checker_t *k, node_id_t at, type_id_t a, type_id_t b
                 }
             }
             k->fn_groups.items[ogid].resolved_closure = TYPE_NONE;
+            k->fn_groups.items[ogid].merged_into = gid;
         }
     }
     return resolve_group(k, at, &k->fn_groups.items[gid]);
@@ -639,12 +814,29 @@ type_id_t ck_wrap_escaping_closure(checker_t *k, node_id_t expr, type_id_t ty,
         }
         return TYPE_ERROR;
     }
-    /* Reuse an existing singleton group matching (fn_node, caps) across passes. */
+    /* Reuse an existing group matching (fn_node, caps) at this site or as a singleton. */
     for (uint32_t gid = 0; gid < k->fn_groups.len; gid++) {
         fn_group_t *g = &k->fn_groups.items[gid];
-        if (g->members.len == 1 && g->members.items[0].fn_node == fn_node &&
-            g->members.items[0].ncaps == ncaps &&
-            (ncaps == 0 || same_types(g->members.items[0].cap_types, caps, ncaps))) {
+        bool match = false;
+        if (g->first_at == expr) {
+            uint32_t root = group_root(k, gid);
+            fn_group_t *rg = &k->fn_groups.items[root];
+            for (size_t m = 0; m < rg->members.len; m++) {
+                if (rg->members.items[m].fn_node == fn_node &&
+                    rg->members.items[m].ncaps == ncaps &&
+                    (ncaps == 0 || same_types(rg->members.items[m].cap_types, caps, ncaps))) {
+                    g = rg;
+                    match = true;
+                    break;
+                }
+            }
+        } else if (g->merged_into == UINT32_MAX && g->members.len == 1 &&
+                   g->members.items[0].fn_node == fn_node &&
+                   g->members.items[0].ncaps == ncaps &&
+                   (ncaps == 0 || same_types(g->members.items[0].cap_types, caps, ncaps))) {
+            match = true;
+        }
+        if (match) {
             type_id_t r = resolve_group(k, expr, g);
             if (type_is_closure(&k->c->types, r)) {
                 ck_record_coerced_target(k, expr, ty, r);
@@ -669,7 +861,7 @@ type_id_t ck_wrap_escaping_closure(checker_t *k, node_id_t expr, type_id_t ty,
 
 type_id_t ck_call_pending_group(checker_t *k, node_id_t at, type_id_t callee,
                                 const type_id_t *args, uint32_t nargs) {
-    uint32_t gid = type_fn_pending_id(&k->c->types, callee);
+    uint32_t gid = group_root(k, type_fn_pending_id(&k->c->types, callee));
     if (gid >= k->fn_groups.len) {
         return TYPE_ERROR;
     }
@@ -721,6 +913,9 @@ void ck_finalize_fn_groups(checker_t *k) {
     }
     for (uint32_t gid = 0; gid < k->fn_groups.len && !c->oom; gid++) {
         fn_group_t *g = &k->fn_groups.items[gid];
+        if (g->merged_into != UINT32_MAX) {
+            continue;
+        }
         if (g->resolved_closure == TYPE_NONE && !g->has_error) {
             (void)resolve_group(k, g->first_at, g);
             g = &k->fn_groups.items[gid];
@@ -733,12 +928,58 @@ void ck_finalize_fn_groups(checker_t *k) {
     }
     for (size_t i = 0; i < c->instances.len && !c->oom; i++) {
         fn_instance_t *inst = c->instances.items[i];
-        inst->return_type = ck_unwrap_pending(k, inst->return_type);
+        inst->return_type = unwrap_pending_rec(k, inst->return_type, true, 0);
+        inst->ok_type = unwrap_pending_rec(k, inst->ok_type, true, 0);
+        inst->err_type = unwrap_pending_rec(k, inst->err_type, true, 0);
+        if (inst->key.nargs > 0 && inst->key.args != nullptr) {
+            bool changed = false;
+            for (uint32_t a = 0; a < inst->key.nargs; a++) {
+                type_id_t uw = unwrap_pending_rec(k, inst->key.args[a], true, 0);
+                if (uw != TYPE_ERROR && uw != inst->key.args[a]) {
+                    changed = true;
+                    break;
+                }
+            }
+            if (changed) {
+                type_id_t *copy = ck_alloc_u32(c->arena, inst->key.nargs);
+                if (copy == nullptr) {
+                    ck_set_oom(k);
+                    return;
+                }
+                for (uint32_t a = 0; a < inst->key.nargs; a++) {
+                    type_id_t uw = unwrap_pending_rec(k, inst->key.args[a], true, 0);
+                    copy[a] = uw != TYPE_ERROR ? uw : inst->key.args[a];
+                }
+                inst->key.args = copy;
+            }
+        }
+        if (inst->key.ncaps > 0 && inst->key.cap_types != nullptr) {
+            bool changed = false;
+            for (uint32_t a = 0; a < inst->key.ncaps; a++) {
+                type_id_t uw = unwrap_pending_rec(k, inst->key.cap_types[a], true, 0);
+                if (uw != TYPE_ERROR && uw != inst->key.cap_types[a]) {
+                    changed = true;
+                    break;
+                }
+            }
+            if (changed) {
+                type_id_t *copy = ck_alloc_u32(c->arena, inst->key.ncaps);
+                if (copy == nullptr) {
+                    ck_set_oom(k);
+                    return;
+                }
+                for (uint32_t a = 0; a < inst->key.ncaps; a++) {
+                    type_id_t uw = unwrap_pending_rec(k, inst->key.cap_types[a], true, 0);
+                    copy[a] = uw != TYPE_ERROR ? uw : inst->key.cap_types[a];
+                }
+                inst->key.cap_types = copy;
+            }
+        }
         for (uint32_t j = 0; j < inst->count; j++) {
-            inst->types[j] = ck_unwrap_pending(k, inst->types[j]);
+            inst->types[j] = unwrap_pending_rec(k, inst->types[j], true, 0);
         }
         for (uint32_t j = 0; j < inst->nslots; j++) {
-            inst->slot_types[j] = ck_unwrap_pending(k, inst->slot_types[j]);
+            inst->slot_types[j] = unwrap_pending_rec(k, inst->slot_types[j], true, 0);
         }
         if (inst->interp_types != nullptr) {
             for (uint32_t j = 0; j < inst->count; j++) {
@@ -748,9 +989,9 @@ void ck_finalize_fn_groups(checker_t *k) {
                 }
                 for (uint32_t h = 0; h < ii->nholes; h++) {
                     interp_hole_types_t *ht = &ii->holes[h];
-                    ht->expr_type = ck_unwrap_pending(k, ht->expr_type);
+                    ht->expr_type = unwrap_pending_rec(k, ht->expr_type, true, 0);
                     for (uint32_t t = 0; t < ht->count; t++) {
-                        ht->types[t] = ck_unwrap_pending(k, ht->types[t]);
+                        ht->types[t] = unwrap_pending_rec(k, ht->types[t], true, 0);
                     }
                 }
             }
@@ -760,7 +1001,8 @@ void ck_finalize_fn_groups(checker_t *k) {
         for (size_t s = 0; s < c->names.shapes.len && !c->oom; s++) {
             const shape_info_t *shape = &c->names.shapes.items[s];
             for (uint32_t f = 0; f < shape->nfields; f++) {
-                c->shape_field_types[s][f] = ck_unwrap_pending(k, c->shape_field_types[s][f]);
+                c->shape_field_types[s][f] =
+                    unwrap_pending_rec(k, c->shape_field_types[s][f], true, 0);
             }
         }
     }

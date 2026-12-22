@@ -1,0 +1,209 @@
+; Runtime + RC regression test for returning `result` carrying capturing
+; closures from bound `&` effect blocks and ordinary result-returning functions.
+
+/ std/io
+
+$ div = (a, b) {
+  ? b == 0 {
+    ! 'zero'
+  }
+  ^ a / b
+}
+
+$ make_eff = (n) {
+  & out = {
+    $ q = div(10, n)
+    $ tag = "q={q}"
+    $ f = (x) {
+      ^ "{tag}:{x + q}"
+    }
+    ^ f
+  }
+  ^ out
+}
+
+$ make_ord = (n) {
+  ? n < 0 {
+    ! 'neg'
+  }
+  $ tag = "n={n}"
+  $ f = (x) {
+    ^ "{tag}:{x}"
+  }
+  ^ f
+}
+
+$ forward_res = (n) {
+  $ r = make_ord(n)
+  ^ r
+}
+
+$ call_res = (r) {
+  | r {
+    $ f {
+      ^ f(7)
+    }
+    ! e {
+      ^ "err:{e}"
+    }
+  }
+}
+
+$ make_ord_two = (n) {
+  ? n < 0 {
+    ! 'neg'
+  }
+  ? n == 0 {
+    $ g = (x) {
+      ^ x * 2
+    }
+    ^ g
+  }
+  $ f = (x) {
+    ^ x + n
+  }
+  ^ f
+}
+
+$ make_eff_two = (n) {
+  & out = {
+    $ q = div(10, n)
+    ? q == 1 {
+      $ g = (x) {
+        ^ x * 2
+      }
+      ^ g
+    }
+    $ f = (x) {
+      ^ x + q
+    }
+    ^ f
+  }
+  ^ out
+}
+
+$ unwrap_clo_eff = (n) {
+  & {
+    $ g = make_ord(n)
+    io.print(g(9))
+  }
+  $ h = (x) {
+    ^ x + n
+  }
+  ^ h
+}
+
+$ make_err_clo = (n) {
+  $ tag = "e={n}"
+  $ f = (x) {
+    ^ "{tag}:{x}"
+  }
+  ? n < 0 {
+    ! f
+  }
+  ^ n
+}
+
+$ fwd_err_clo = (n) {
+  ^ make_err_clo(n)
+}
+
+| make_eff(2) {
+  $ f {
+    io.print(f(3))
+  }
+  ! e {
+    io.print(e)
+  }
+}
+| make_eff(0) {
+  $ f {
+    io.print(f(3))
+  }
+  ! e {
+    io.print(e)
+  }
+}
+| forward_res(5) {
+  $ f {
+    io.print(f(1))
+  }
+  ! e {
+    io.print(e)
+  }
+}
+| forward_res(-1) {
+  $ f {
+    io.print(f(1))
+  }
+  ! e {
+    io.print(e)
+  }
+}
+io.print(call_res(make_ord(4)))
+io.print(call_res(make_ord(-2)))
+io.print(call_res(make_eff(5)))
+| make_ord_two(5) {
+  $ f {
+    io.print(f(3))
+  }
+  ! e {
+    io.print(e)
+  }
+}
+| make_ord_two(0) {
+  $ f {
+    io.print(f(3))
+  }
+  ! e {
+    io.print(e)
+  }
+}
+| make_eff_two(10) {
+  $ f {
+    io.print(f(3))
+  }
+  ! e {
+    io.print(e)
+  }
+}
+| make_eff_two(2) {
+  $ f {
+    io.print(f(3))
+  }
+  ! e {
+    io.print(e)
+  }
+}
+| unwrap_clo_eff(3) {
+  $ f {
+    io.print(f(4))
+  }
+  ! e {
+    io.print(e)
+  }
+}
+| unwrap_clo_eff(-3) {
+  $ f {
+    io.print(f(4))
+  }
+  ! e {
+    io.print(e)
+  }
+}
+| fwd_err_clo(-5) {
+  $ v {
+    io.print(v)
+  }
+  ! f {
+    io.print(f(2))
+  }
+}
+| fwd_err_clo(5) {
+  $ v {
+    io.print(v)
+  }
+  ! f {
+    io.print(f(2))
+  }
+}

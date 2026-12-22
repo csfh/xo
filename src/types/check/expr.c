@@ -257,8 +257,11 @@ static type_id_t check_call_at(checker_t *k, node_id_t id, const ast_node_t *nod
     bool any_unknown = false;
     for (uint32_t i = 0; i < args.len; i++) {
         /* A call in the argument may grow the stack, so index it afresh. */
-        type_id_t type = ck_check_expr(k, args.items[i]);
+        type_id_t type = ck_unwrap_pending(k, ck_check_expr(k, args.items[i]));
         k->arg_types.items[base + i] = type;
+        if (ck_type_has_pending(&k->c->types, type)) {
+            ck_saw_unknown(k);
+        }
         any_error = any_error || type == TYPE_ERROR;
         any_unknown = any_unknown || type == TYPE_UNKNOWN;
     }
@@ -379,10 +382,11 @@ static type_id_t check_call_at(checker_t *k, node_id_t id, const ast_node_t *nod
     if (id >= inst->lo && id - inst->lo < inst->count) {
         inst->targets[id - inst->lo] = callee_inst->id;
     }
-    if (callee_inst->return_type == TYPE_UNKNOWN) {
+    type_id_t ret = ck_unwrap_pending(k, callee_inst->return_type);
+    if (ret == TYPE_UNKNOWN || ck_type_has_pending(&k->c->types, ret)) {
         ck_saw_unknown(k);
     }
-    return callee_inst->return_type;
+    return ret;
 }
 
 /*

@@ -1,0 +1,227 @@
+instance 0 <main>() -> unit
+  #2 bind_item: fn#4 $ sym 0 div slot 0:0
+  #4 function: fn#4
+  #20 bind_item: fn#22 $ sym 1 make_eff slot 0:1
+  #22 function: fn#22
+  #50 bind_item: fn#52 $ sym 2 make_ord slot 0:2
+  #52 function: fn#52
+  #75 bind_item: fn#77 $ sym 3 forward_res slot 0:3
+  #77 function: fn#77
+  #89 bind_item: fn#91 $ sym 4 call_res slot 0:4
+  #91 function: fn#91
+  #110 bind_item: fn#112 $ sym 5 make_ord_two slot 0:5
+  #112 function: fn#112
+  #152 bind_item: fn#154 $ sym 6 make_eff_two slot 0:6
+  #154 function: fn#154
+  #199 bind_item: fn#201 $ sym 7 unwrap_clo_eff slot 0:7
+  #201 function: fn#201
+  #233 bind_item: i64 $ sym 45 a slot 0:8
+  #235 ident: fn#91 sym 4 call_res
+  #236 call: i64 -> instance 20
+  #237 ident: fn#22 sym 1 make_eff
+  #238 call: result(fn(i64) -> i64, str) -> instance 1
+  #239 number: i64
+  #241 bind_item: i64 $ sym 46 b slot 0:9
+  #243 ident: fn#91 sym 4 call_res
+  #244 call: i64 -> instance 20
+  #245 ident: fn#77 sym 3 forward_res
+  #246 call: result(fn(i64) -> i64, str) -> instance 5
+  #247 number: i64
+  #249 bind_item: i64 $ sym 47 c slot 0:10
+  #251 ident: fn#91 sym 4 call_res
+  #252 call: i64 -> instance 20
+  #253 ident: fn#112 sym 5 make_ord_two
+  #254 call: result(fn(i64) -> i64, str) -> instance 9
+  #255 number: i64
+  #257 bind_item: i64 $ sym 48 d slot 0:11
+  #259 ident: fn#91 sym 4 call_res
+  #260 call: i64 -> instance 20
+  #261 ident: fn#154 sym 6 make_eff_two
+  #262 call: result(fn(i64) -> i64, str) -> instance 13
+  #263 number: i64
+  #265 bind_item: i64 $ sym 49 e slot 0:12
+  #267 ident: fn#91 sym 4 call_res
+  #268 call: i64 -> instance 20
+  #269 ident: fn#201 sym 7 unwrap_clo_eff
+  #270 call: result(fn(i64) -> i64, str) -> instance 17
+  #271 number: i64
+instance 1 make_eff(i64) -> result(fn(i64) -> i64, str)
+  #23 ident: i64 param sym 10 n slot 3:0
+  #25 effect: result(fn(i64) -> i64, str) $ sym 15 out slot 3:3
+  #29 bind_item: i64 $ sym 12 q slot 4:2
+  #31 ident: fn#4 sym 0 div
+  #32 call: result(i64, str) -> instance 2
+  #33 number: i64
+  #34 ident: i64 sym 10 n
+  #36 bind_item: fn#38 $ sym 11 f slot 4:1
+  #38 function: fn#38
+  #46 ident: fn(i64) -> i64 sym 11 f
+  #48 ident: result(fn(i64) -> i64, str) sym 15 out
+instance 2 div(i64, i64) -> result(i64, str)
+  #5 ident: i64 param sym 8 a slot 1:0
+  #6 ident: i64 param sym 9 b slot 1:1
+  #9 ident: i64 sym 9 b
+  #10 number: i64
+  #11 binary: bool
+  #14 string: str
+  #16 ident: i64 sym 8 a
+  #17 ident: i64 sym 9 b
+  #18 binary: i64
+instance 3 call_res(result(fn(i64) -> i64, str)) -> i64
+  #92 ident: result(fn(i64) -> i64, str) param sym 22 r slot 10:0
+  #95 ident: result(fn(i64) -> i64, str) sym 22 r
+  #97 ident: fn(i64) -> i64 param sym 23 f slot 11:1
+  #100 ident: fn(i64) -> i64 sym 23 f
+  #101 call: i64
+  #102 number: i64
+  #104 ident: str param sym 24 e slot 12:2
+  #107 number: i64
+  #108 unary: i64
+instance 4 f(i64) -> i64
+  #39 ident: i64 param sym 13 x slot 5:0
+  #42 ident: i64 sym 13 x
+  #43 ident: i64 sym 14 q
+  #44 binary: i64
+instance 5 forward_res(i64) -> result(fn(i64) -> i64, str)
+  #78 ident: i64 param sym 20 n slot 9:0
+  #81 bind_item: result(fn(i64) -> i64, str) $ sym 21 r slot 9:1
+  #83 ident: fn#52 sym 2 make_ord
+  #84 call: result(fn(i64) -> i64, str) -> instance 6
+  #85 ident: i64 sym 20 n
+  #87 ident: result(fn(i64) -> i64, str) sym 21 r
+instance 6 make_ord(i64) -> result(fn(i64) -> i64, str)
+  #53 ident: i64 param sym 16 n slot 6:0
+  #56 ident: i64 sym 16 n
+  #57 number: i64
+  #58 binary: bool
+  #61 string: str
+  #63 bind_item: fn#65 $ sym 17 f slot 6:1
+  #65 function: fn#65
+  #73 ident: fn(i64) -> i64 sym 17 f
+instance 7 call_res(result(fn(i64) -> i64, str)) -> i64
+  #92 ident: result(fn(i64) -> i64, str) param sym 22 r slot 10:0
+  #95 ident: result(fn(i64) -> i64, str) sym 22 r
+  #97 ident: fn(i64) -> i64 param sym 23 f slot 11:1
+  #100 ident: fn(i64) -> i64 sym 23 f
+  #101 call: i64
+  #102 number: i64
+  #104 ident: str param sym 24 e slot 12:2
+  #107 number: i64
+  #108 unary: i64
+instance 8 f(i64) -> i64
+  #66 ident: i64 param sym 18 x slot 8:0
+  #69 ident: i64 sym 18 x
+  #70 ident: i64 sym 19 n
+  #71 binary: i64
+instance 9 make_ord_two(i64) -> result(fn(i64) -> i64, str)
+  #113 ident: i64 param sym 25 n slot 13:0
+  #116 ident: i64 sym 25 n
+  #117 number: i64
+  #118 binary: bool
+  #121 string: str
+  #123 ident: i64 sym 25 n
+  #124 number: i64
+  #125 binary: bool
+  #128 bind_item: fn#130 $ sym 27 g slot 15:2
+  #130 function: fn#130
+  #138 ident: fn(i64) -> i64 sym 27 g
+  #140 bind_item: fn#142 $ sym 26 f slot 13:1
+  #142 function: fn#142
+  #150 ident: fn(i64) -> i64 sym 26 f
+instance 10 call_res(result(fn(i64) -> i64, str)) -> i64
+  #92 ident: result(fn(i64) -> i64, str) param sym 22 r slot 10:0
+  #95 ident: result(fn(i64) -> i64, str) sym 22 r
+  #97 ident: fn(i64) -> i64 param sym 23 f slot 11:1
+  #100 ident: fn(i64) -> i64 sym 23 f
+  #101 call: i64
+  #102 number: i64
+  #104 ident: str param sym 24 e slot 12:2
+  #107 number: i64
+  #108 unary: i64
+instance 11 f(i64) -> i64
+  #143 ident: i64 param sym 29 x slot 17:0
+  #146 ident: i64 sym 29 x
+  #147 ident: i64 sym 30 n
+  #148 binary: i64
+instance 12 g(i64) -> i64
+  #131 ident: i64 param sym 28 x slot 16:0
+  #134 ident: i64 sym 28 x
+  #135 number: i64
+  #136 binary: i64
+instance 13 make_eff_two(i64) -> result(fn(i64) -> i64, str)
+  #155 ident: i64 param sym 31 n slot 18:0
+  #157 effect: result(fn(i64) -> i64, str) $ sym 38 out slot 18:4
+  #161 bind_item: i64 $ sym 33 q slot 19:2
+  #163 ident: fn#4 sym 0 div
+  #164 call: result(i64, str) -> instance 2
+  #165 number: i64
+  #166 ident: i64 sym 31 n
+  #168 ident: i64 sym 33 q
+  #169 number: i64
+  #170 binary: bool
+  #173 bind_item: fn#175 $ sym 34 g slot 20:3
+  #175 function: fn#175
+  #183 ident: fn(i64) -> i64 sym 34 g
+  #185 bind_item: fn#187 $ sym 32 f slot 19:1
+  #187 function: fn#187
+  #195 ident: fn(i64) -> i64 sym 32 f
+  #197 ident: result(fn(i64) -> i64, str) sym 38 out
+instance 14 call_res(result(fn(i64) -> i64, str)) -> i64
+  #92 ident: result(fn(i64) -> i64, str) param sym 22 r slot 10:0
+  #95 ident: result(fn(i64) -> i64, str) sym 22 r
+  #97 ident: fn(i64) -> i64 param sym 23 f slot 11:1
+  #100 ident: fn(i64) -> i64 sym 23 f
+  #101 call: i64
+  #102 number: i64
+  #104 ident: str param sym 24 e slot 12:2
+  #107 number: i64
+  #108 unary: i64
+instance 15 f(i64) -> i64
+  #188 ident: i64 param sym 36 x slot 22:0
+  #191 ident: i64 sym 36 x
+  #192 ident: i64 sym 37 q
+  #193 binary: i64
+instance 16 g(i64) -> i64
+  #176 ident: i64 param sym 35 x slot 21:0
+  #179 ident: i64 sym 35 x
+  #180 number: i64
+  #181 binary: i64
+instance 17 unwrap_clo_eff(i64) -> result(fn(i64) -> i64, str)
+  #202 ident: i64 param sym 39 n slot 23:0
+  #207 bind_item: fn(i64) -> i64 $ sym 41 g slot 24:2
+  #209 ident: fn#52 sym 2 make_ord
+  #210 call: result(fn(i64) -> i64, str) -> instance 6
+  #211 ident: i64 sym 39 n
+  #213 bind_item: i64 $ sym 42 v slot 24:3
+  #215 ident: fn(i64) -> i64 sym 41 g
+  #216 call: i64
+  #217 number: i64
+  #219 ident: i64 sym 42 v
+  #221 bind_item: fn#223 $ sym 40 h slot 23:1
+  #223 function: fn#223
+  #231 ident: fn(i64) -> i64 sym 40 h
+instance 18 call_res(result(fn(i64) -> i64, str)) -> i64
+  #92 ident: result(fn(i64) -> i64, str) param sym 22 r slot 10:0
+  #95 ident: result(fn(i64) -> i64, str) sym 22 r
+  #97 ident: fn(i64) -> i64 param sym 23 f slot 11:1
+  #100 ident: fn(i64) -> i64 sym 23 f
+  #101 call: i64
+  #102 number: i64
+  #104 ident: str param sym 24 e slot 12:2
+  #107 number: i64
+  #108 unary: i64
+instance 19 h(i64) -> i64
+  #224 ident: i64 param sym 43 x slot 25:0
+  #227 ident: i64 sym 43 x
+  #228 ident: i64 sym 44 n
+  #229 binary: i64
+instance 20 call_res(result(fn(i64) -> i64, str)) -> i64
+  #92 ident: result(fn(i64) -> i64, str) param sym 22 r slot 10:0
+  #95 ident: result(fn(i64) -> i64, str) sym 22 r
+  #97 ident: fn(i64) -> i64 param sym 23 f slot 11:1
+  #100 ident: fn(i64) -> i64 sym 23 f
+  #101 call: i64
+  #102 number: i64
+  #104 ident: str param sym 24 e slot 12:2
+  #107 number: i64
+  #108 unary: i64

@@ -168,6 +168,151 @@ else
     fail "watch_busy_loop_sigterm_exits: rc=$brc err=$(cat "$tmp_err")"
 fi
 
+# Hot-swap a function using `&` effect blocks (bound result + unbound propagation)
+# under `xo run --watch` with ASan+LSan, verifying both ok/err paths, preserved
+# loop counter, selective swap of only the edited function, and leak-free exit.
+eff_prog="$tmp_dir/effects_live.xo"
+cat <<'EOF' >"$eff_prog"
+/ std/io
+/ std/time
+
+$ div = (a, b) {
+  ? b == 0 {
+    ! 'div by zero'
+  }
+  ^ a / b
+}
+
+$ checked_div = (a, b) {
+  ~ res = 0
+  & {
+    $ q = div(a, b)
+    ~ res = q + 1
+  }
+  ^ res
+}
+
+$ step = (i) {
+  & out = {
+    $ v = checked_div(12, i % 2)
+    ^ v
+  }
+  | out {
+    $ v {
+      ^ "eff-v1 ok={v} i={i}"
+    }
+    ! e {
+      ^ "eff-v1 err={e} i={i}"
+    }
+  }
+}
+
+~ i = 0
+* {
+  io.print(step(i))
+  ~ i = i + 1
+  time.sleep_ms(25)
+}
+EOF
+
+rm -f "$tmp_out" "$tmp_err"
+XO_CACHE_DIR="$tmp_cache" "$BIN" run --watch "$eff_prog" >"$tmp_out" 2>"$tmp_err" &
+epid=$!
+
+waited=0
+while [ "$waited" -lt 100 ]; do
+    if grep -q '^eff-v1 ok=' "$tmp_out" 2>/dev/null &&
+       grep -q '^eff-v1 err=div by zero' "$tmp_out" 2>/dev/null; then
+        break
+    fi
+    sleep 0.05
+    waited=$((waited + 1))
+done
+if grep -q '^eff-v1 ok=' "$tmp_out" && grep -q '^eff-v1 err=div by zero' "$tmp_out"; then
+    pass watch_effects_starts_v1
+else
+    fail "watch_effects_starts_v1: out=$(cat "$tmp_out") err=$(cat "$tmp_err")"
+fi
+
+# Atomically replace step() with v2 while leaving div() and checked_div() unchanged.
+cat <<'EOF' >"$tmp_dir/effects_live.xo.new"
+/ std/io
+/ std/time
+
+$ div = (a, b) {
+  ? b == 0 {
+    ! 'div by zero'
+  }
+  ^ a / b
+}
+
+$ checked_div = (a, b) {
+  ~ res = 0
+  & {
+    $ q = div(a, b)
+    ~ res = q + 1
+  }
+  ^ res
+}
+
+$ step = (i) {
+  & out = {
+    $ v = checked_div(12, i % 2)
+    ^ v * 10
+  }
+  | out {
+    $ v {
+      ^ "eff-v2 ok={v} i={i}"
+    }
+    ! e {
+      ^ "eff-v2 err={e} i={i}"
+    }
+  }
+}
+
+~ i = 0
+* {
+  io.print(step(i))
+  ~ i = i + 1
+  time.sleep_ms(25)
+}
+EOF
+mv "$tmp_dir/effects_live.xo.new" "$eff_prog"
+
+waited=0
+while [ "$waited" -lt 100 ]; do
+    if grep -q '^eff-v2 ok=' "$tmp_out" 2>/dev/null &&
+       grep -q '^eff-v2 err=div by zero' "$tmp_out" 2>/dev/null; then
+        break
+    fi
+    sleep 0.05
+    waited=$((waited + 1))
+done
+if grep -q '^eff-v2 ok=130 ' "$tmp_out" &&
+   grep -q '^eff-v2 err=div by zero' "$tmp_out" &&
+   grep -q '\[watch\] gen 1: swapped 1 (step)' "$tmp_err"; then
+    pass watch_effects_swaps_step_only
+else
+    fail "watch_effects_swaps_step_only: out=$(cat "$tmp_out") err=$(cat "$tmp_err")"
+fi
+
+last_ev1=$(grep '^eff-v1 ' "$tmp_out" | tail -n 1 | sed 's/.* i=//')
+first_ev2=$(grep '^eff-v2 ' "$tmp_out" | head -n 1 | sed 's/.* i=//')
+if [ -n "$last_ev1" ] && [ -n "$first_ev2" ] && [ "$first_ev2" -gt "$last_ev1" ]; then
+    pass watch_effects_preserves_counter
+else
+    fail "watch_effects_preserves_counter: last_ev1=${last_ev1:-none} first_ev2=${first_ev2:-none}"
+fi
+
+kill -TERM "$epid" 2>/dev/null
+wait "$epid"
+erc=$?
+if [ "$erc" -eq 0 ] && ! grep -q 'LeakSanitizer\|ERROR: AddressSanitizer' "$tmp_err"; then
+    pass watch_effects_clean_sigterm_exit
+else
+    fail "watch_effects_clean_sigterm_exit: rc=$erc err=$(cat "$tmp_err")"
+fi
+
 if [ "$failures" -ne 0 ]; then
     printf '%d watch test(s) failed\n' "$failures" >&2
     exit 1

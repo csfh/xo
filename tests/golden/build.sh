@@ -140,6 +140,7 @@ for name in \
     closures \
     closures_dynamic \
     closures_rc \
+    closure_result \
     results \
     unions \
     sums_rc \
@@ -257,6 +258,7 @@ for name in \
     effects \
     effects_rc \
     effects_top_err \
+    closure_result \
     top_err; do
     src="tests/golden/run/${name}.xo"
     expected="tests/golden/run/${name}.stdout"

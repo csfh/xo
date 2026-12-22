@@ -34,6 +34,7 @@ typedef struct fn_group_t {
     bool arity_mismatch;
     type_id_t *args;
     type_id_t resolved_closure;
+    uint32_t merged_into;
     node_id_t first_at;
     array_t(fn_group_member_t) members;
 } fn_group_t;
@@ -48,14 +49,20 @@ typedef struct narrow_entry_t {
 
 typedef array_t(narrow_entry_t) narrow_array_t;
 
-typedef array_t(type_id_t) type_id_array_t;
+/* One recorded success or failure exit of an active bound `&` effect block. */
+typedef struct effect_exit_t {
+    type_id_t type;
+    node_id_t expr;
+} effect_exit_t;
+
+typedef array_t(effect_exit_t) effect_exit_array_t;
 
 /* Active `&` effect block state during statement checking. */
 typedef struct effect_ctx_t {
     node_id_t node;
     bool bound;
-    type_id_array_t ok_types;
-    type_id_array_t err_types;
+    effect_exit_array_t ok_exits;
+    effect_exit_array_t err_exits;
     bool saw_unknown;
     bool saw_error;
 } effect_ctx_t;
@@ -213,6 +220,7 @@ bool ck_lookup_fn_caps(checker_t *k, node_id_t fn_node,
                        const type_id_t **out_caps, uint32_t *out_ncaps,
                        bool *out_unknown);
 bool ck_fn_has_captures(const checker_t *k, node_id_t fn_node);
+bool ck_type_has_pending(const type_table_t *types, type_id_t ty);
 type_id_t ck_unwrap_pending(checker_t *k, type_id_t ty);
 type_id_t ck_coerce_fn_to_closure(checker_t *k, node_id_t at, type_id_t fn_ty,
                                   type_id_t target_closure);

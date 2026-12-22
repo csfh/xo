@@ -1,0 +1,98 @@
+; Returning `result` carrying a capturing closure from both bound `&` effect
+; blocks and ordinary result-returning functions, forwarding across functions,
+; passing into helpers, multi-callable exits, and unwrapping inside `&`.
+
+$ div = (a, b) {
+  ? b == 0 {
+    ! 'zero'
+  }
+  ^ a / b
+}
+
+$ make_eff = (n) {
+  & out = {
+    $ q = div(10, n)
+    $ f = (x) {
+      ^ x + q
+    }
+    ^ f
+  }
+  ^ out
+}
+
+$ make_ord = (n) {
+  ? n < 0 {
+    ! 'neg'
+  }
+  $ f = (x) {
+    ^ x + n
+  }
+  ^ f
+}
+
+$ forward_res = (n) {
+  $ r = make_ord(n)
+  ^ r
+}
+
+$ call_res = (r) {
+  | r {
+    $ f {
+      ^ f(7)
+    }
+    ! e {
+      ^ -1
+    }
+  }
+}
+
+$ make_ord_two = (n) {
+  ? n < 0 {
+    ! 'neg'
+  }
+  ? n == 0 {
+    $ g = (x) {
+      ^ x * 2
+    }
+    ^ g
+  }
+  $ f = (x) {
+    ^ x + n
+  }
+  ^ f
+}
+
+$ make_eff_two = (n) {
+  & out = {
+    $ q = div(10, n)
+    ? q == 1 {
+      $ g = (x) {
+        ^ x * 2
+      }
+      ^ g
+    }
+    $ f = (x) {
+      ^ x + q
+    }
+    ^ f
+  }
+  ^ out
+}
+
+$ unwrap_clo_eff = (n) {
+  & {
+    $ g = make_ord(n)
+    $ v = g(9)
+    ^ v
+  }
+  $ h = (x) {
+    ^ x + n
+  }
+  ^ h
+}
+
+$ a = call_res(make_eff(2))
+$ b = call_res(forward_res(5))
+$ c = call_res(make_ord_two(0))
+$ d = call_res(make_eff_two(2))
+$ e = call_res(unwrap_clo_eff(3))

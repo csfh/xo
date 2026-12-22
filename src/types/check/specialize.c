@@ -67,23 +67,34 @@ static void check_pass(checker_t *k, fn_instance_t *inst) {
     } else {
         uint32_t param_base = 0;
         if (info->is_method && inst->key.nargs > 0) {
+            type_id_t rty = ck_unwrap_pending(k, inst->key.args[0]);
+            if (ck_type_has_pending(&k->c->types, rty)) {
+                ck_saw_unknown(k);
+            }
             if (info->recv_sym != SYMBOL_NONE) {
                 const symbol_t *rsym = &names->symbols.items[info->recv_sym];
-                inst->slot_types[rsym->slot.index] = inst->key.args[0];
+                inst->slot_types[rsym->slot.index] = rty;
             }
             param_base = 1;
         }
         node_list_t params = ast_kids(k->c->ast, info->node);
         for (uint32_t i = 0; i < params.len && param_base + i < inst->key.nargs; i++) {
+            type_id_t pty = ck_unwrap_pending(k, inst->key.args[param_base + i]);
+            if (ck_type_has_pending(&k->c->types, pty)) {
+                ck_saw_unknown(k);
+            }
             symbol_id_t symbol = names->symbol_of[params.items[i]];
             if (symbol != SYMBOL_NONE && names->symbols.items[symbol].decl == params.items[i]) {
-                inst->slot_types[names->symbols.items[symbol].slot.index] =
-                    inst->key.args[param_base + i];
+                inst->slot_types[names->symbols.items[symbol].slot.index] = pty;
             }
-            ck_set_type(k, params.items[i], inst->key.args[param_base + i]);
+            ck_set_type(k, params.items[i], pty);
         }
         for (uint32_t i = 0; i < info->captures.len && i < inst->key.ncaps; i++) {
-            inst->slot_types[info->captures.items[i].slot_index] = inst->key.cap_types[i];
+            type_id_t cty = ck_unwrap_pending(k, inst->key.cap_types[i]);
+            if (ck_type_has_pending(&k->c->types, cty)) {
+                ck_saw_unknown(k);
+            }
+            inst->slot_types[info->captures.items[i].slot_index] = cty;
         }
         if (ck_is_invariant(k, info->node)) {
             ck_check_shape_invariant(k, info->node);
@@ -112,12 +123,21 @@ static void check_pass(checker_t *k, fn_instance_t *inst) {
         if (inst->ok_type == TYPE_ERROR || inst->err_type == TYPE_ERROR || inst->returned_error) {
             ck_fail_return(k, inst);
         } else if (inst->ok_type != TYPE_UNKNOWN && inst->err_type != TYPE_UNKNOWN) {
-            type_id_t rty = type_result(&k->c->types, inst->ok_type, inst->err_type);
-            if (rty == TYPE_NONE) {
-                ck_set_oom(k);
+            inst->ok_type = ck_unwrap_pending(k, inst->ok_type);
+            inst->err_type = ck_unwrap_pending(k, inst->err_type);
+            if (inst->ok_type == TYPE_ERROR || inst->err_type == TYPE_ERROR) {
                 ck_fail_return(k, inst);
             } else {
-                inst->return_type = rty;
+                type_id_t rty = type_result(&k->c->types, inst->ok_type, inst->err_type);
+                if (rty == TYPE_NONE) {
+                    ck_set_oom(k);
+                    ck_fail_return(k, inst);
+                } else {
+                    inst->return_type = rty;
+                    if (ck_type_has_pending(&k->c->types, rty)) {
+                        ck_saw_unknown(k);
+                    }
+                }
             }
         } else {
             ck_saw_unknown(k);
@@ -137,9 +157,14 @@ static void check_pass(checker_t *k, fn_instance_t *inst) {
         } else if (inst->returned_error) {
             ck_fail_return(k, inst);
         } else if (info->is_method && inst->key.nargs > 0) {
-            inst->return_type = inst->key.args[0];
+            inst->return_type = ck_unwrap_pending(k, inst->key.args[0]);
         } else {
             inst->return_type = TYPE_UNIT;
+        }
+    } else if (inst->return_type != TYPE_UNKNOWN && inst->return_type != TYPE_ERROR) {
+        inst->return_type = ck_unwrap_pending(k, inst->return_type);
+        if (ck_type_has_pending(&k->c->types, inst->return_type)) {
+            ck_saw_unknown(k);
         }
     }
     /*
