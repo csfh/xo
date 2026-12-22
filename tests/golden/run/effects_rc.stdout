@@ -1,5 +1,9 @@
-packet{ tag: "pkt:local:3", items: ["a:3", "b:3"] }
-"bad:local:-1:-1"
+ok(packet{ tag: "pkt:local:3", items: ["a:3", "b:3"] })
+err("bad:local:-1:-1")
+matched_ok:pkt:local:3
+matched_err:bad:local:-1:-1
+pkt:clo:4:7
+clo_err:bad:clo:-4:-4
 pkt:inner:2
 ok(["outer:2", "tail:2"])
 err("bad:inner:-2:-2")

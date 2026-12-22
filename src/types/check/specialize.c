@@ -45,6 +45,7 @@ static void check_pass(checker_t *k, fn_instance_t *inst) {
 
     ck_fill_u32(inst->types, inst->count, TYPE_NONE);
     ck_fill_u32(inst->targets, inst->count, INSTANCE_NONE);
+    memset(inst->node_flags, 0, inst->count);
     ck_fill_u32(inst->slot_types, inst->nslots, TYPE_NONE);
     inst->diags.len = 0;
     inst->saw_unknown = false;
@@ -256,15 +257,18 @@ fn_instance_t *ck_new_instance(checker_t *k, node_id_t fn, const type_id_t *args
     };
     inst->types = ck_alloc_u32(c->arena, inst->count);
     inst->targets = ck_alloc_u32(c->arena, inst->count);
+    inst->node_flags = arena_alloc_zeroed(c->arena, inst->count);
     inst->slot_types = ck_alloc_u32(c->arena, inst->nslots);
-    if (inst->types == nullptr || inst->targets == nullptr || inst->slot_types == nullptr ||
-        !array_push(c->arena, &c->instances, inst) || !map_put(&c->index, key, inst)) {
+    if (inst->types == nullptr || inst->targets == nullptr || inst->node_flags == nullptr ||
+        inst->slot_types == nullptr || !array_push(c->arena, &c->instances, inst) ||
+        !map_put(&c->index, key, inst)) {
         ck_set_oom(k);
         return nullptr;
     }
     /* Filled again by every check_pass(); filled here so they are never unset. */
     ck_fill_u32(inst->types, inst->count, TYPE_NONE);
     ck_fill_u32(inst->targets, inst->count, INSTANCE_NONE);
+    memset(inst->node_flags, 0, inst->count);
     ck_fill_u32(inst->slot_types, inst->nslots, TYPE_NONE);
     return inst;
 }
@@ -399,11 +403,12 @@ bool ck_ensure_scratch(checker_t *k) {
     *scratch = *k->main;
     scratch->types = ck_alloc_u32(c->arena, scratch->count);
     scratch->targets = ck_alloc_u32(c->arena, scratch->count);
+    scratch->node_flags = arena_alloc_zeroed(c->arena, scratch->count);
     scratch->slot_types = ck_alloc_u32(c->arena, scratch->nslots);
     scratch->diags = (diag_array_t){0};
     scratch->kept = (diag_array_t){0};
     if (scratch->types == nullptr || scratch->targets == nullptr ||
-        scratch->slot_types == nullptr) {
+        scratch->node_flags == nullptr || scratch->slot_types == nullptr) {
         ck_set_oom(k);
         return false;
     }

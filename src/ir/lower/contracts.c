@@ -286,7 +286,8 @@ void lw_lower_entry_contracts(lower_t *l) {
     if (l->is_main || fn == nullptr || fn->kind != AST_FUNCTION || fn->b == NODE_NONE) {
         return;
     }
-    const result_sig_t *rs = type_is_result(&l->check->types, l->inst->return_type)
+    const result_sig_t *rs = (l->inst->has_err_return &&
+                              type_is_result(&l->check->types, l->inst->return_type))
                                  ? type_result_sig(&l->check->types, l->inst->return_type)
                                  : nullptr;
     type_id_t ok = rs != nullptr ? rs->ok : l->inst->return_type;

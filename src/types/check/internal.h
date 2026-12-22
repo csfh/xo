@@ -48,11 +48,14 @@ typedef struct narrow_entry_t {
 
 typedef array_t(narrow_entry_t) narrow_array_t;
 
+typedef array_t(type_id_t) type_id_array_t;
+
 /* Active `&` effect block state during statement checking. */
 typedef struct effect_ctx_t {
     node_id_t node;
     bool bound;
-    array_t(type_id_t) exit_types;
+    type_id_array_t ok_types;
+    type_id_array_t err_types;
     bool saw_unknown;
     bool saw_error;
 } effect_ctx_t;

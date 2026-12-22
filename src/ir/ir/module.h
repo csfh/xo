@@ -97,6 +97,9 @@ typedef struct ir_fn_t {
     /* Return type (`TYPE_UNIT` when void). */
     type_id_t return_type;
 
+    /* True when this function can exit via `!` (so `^`/`!` wrap into `result`). */
+    bool has_err_return;
+
     /* True for methods declared inside `%` / `@` shape blocks. */
     bool is_method;
 

@@ -263,8 +263,10 @@ The rules it enforces:
   bindings, `~` assignments, expression statements, and `^` operands, stopping
   at the first error. Inside an effect block, `^` and `!` end the block rather
   than the enclosing function (falling off the end succeeds with unit). A bound
-  block binds `name` immutably after the block to the success type or the union
-  of its success and error types. An unbound block propagates failure to the
+  block binds `name` immutably after the block: to the success type if it cannot
+  fail, to `T` if every success and error exit has the same single type `T`, or
+  to `result(Ok, Err)` otherwise (with union `Ok` or `Err` when multiple success
+  or error types occur). An unbound block propagates failure to the
   nearest enclosing effect block, as a `!` of the enclosing function, or to
   stderr with exit status 1 at the top level. `+` spawn and `-` join are not
   supported yet.

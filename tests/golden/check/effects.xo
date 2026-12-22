@@ -1,6 +1,6 @@
-; `&` effect blocks: success/failure typing, same-type and union bindings,
-; unbound propagation, nested bound/unbound blocks, non-unwrapped matches and
-; values, method calls, and closures inside effect blocks.
+; `&` effect blocks: success/failure typing, same-type and result bindings,
+; multi-ok and multi-err unions, unbound propagation, nested bound/unbound
+; blocks, non-unwrapped matches and values, method calls, and closures.
 
 % ok_box {
   ~ v = 0
@@ -43,6 +43,13 @@ $ box_op = (n) {
   ^ ok_box{ v: n }
 }
 
+$ code_op = (n) {
+  ? n < 0 {
+    ! <i32> 1
+  }
+  ^ n
+}
+
 ; Success-only typing
 & ok_only = {
   $ a = 1
@@ -60,21 +67,45 @@ $ box_op = (n) {
   ^ "q={q}"
 }
 
-; Union binding: success i64 + error str -> union(i64, str)
+; Same-type binding with `!`: success i64 + error i64 -> i64
+& same_int = {
+  ? 1 == 2 {
+    ! 0
+  }
+  ^ 42
+}
+
+; Result binding: success i64 + error str -> result(i64, str)
 & union_ty = {
   $ q = div(10, 2)
   ^ q
 }
 
-; Union of shapes from bound effect block
+; Result of shapes from bound effect block -> result(ok_box, err_box)
 & shape_uni = {
   $ b = box_op(5)
   ^ b
 }
 
-; Fallthrough succeeds with unit -> union(unit, str)
+; Fallthrough succeeds with unit -> result(unit, str)
 & fall_uni = {
   validate(5)
+}
+
+; Two different error types -> Err is their union: result(i64, union(i32, str))
+& multi_err = {
+  $ a = div(10, 2)
+  $ b = code_op(a)
+  ^ b
+}
+
+; Two different success types -> Ok is their union: result(union(i64, bool), str)
+& multi_ok = {
+  $ q = div(10, 2)
+  ? q == 0 {
+    ^ q == 0
+  }
+  ^ q
 }
 
 ; Unwrap on `~` binding, `~` reassignment, expr stmt, `^`, and method call

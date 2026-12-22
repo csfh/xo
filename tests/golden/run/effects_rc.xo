@@ -45,8 +45,49 @@ $ prop_rc = (n) {
 }
 
 ; Escaping through bound name on both success and failure exits
-io.print(build_escaped(3))
-io.print(build_escaped(-1))
+$ esc_ok = build_escaped(3)
+$ esc_err = build_escaped(-1)
+io.print(esc_ok)
+io.print(esc_err)
+| esc_ok {
+  $ p {
+    io.print("matched_ok:{p.tag}")
+  }
+  ! e {
+    io.print("matched_err:{e}")
+  }
+}
+| esc_err {
+  $ p {
+    io.print("matched_ok:{p.tag}")
+  }
+  ! e {
+    io.print("matched_err:{e}")
+  }
+}
+
+; Closure capturing RC string escaping through bound result on success and failure
+$ make_adder = (n) {
+  & out = {
+    $ prefix = "clo:{n}"
+    $ p = make_packet(prefix, n)
+    $ tag = p.tag
+    $ fn = (x) {
+      ^ "{tag}:{x}"
+    }
+    ^ fn
+  }
+  | out {
+    $ f {
+      ^ f(7)
+    }
+    ! e {
+      ^ "clo_err:{e}"
+    }
+  }
+}
+io.print(make_adder(4))
+io.print(make_adder(-4))
 
 ; Unbound propagation releasing outer + inner RC locals on error
 io.print(prop_rc(2))

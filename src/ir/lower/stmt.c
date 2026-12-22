@@ -239,6 +239,29 @@ static void lower_main_err_exit(lower_t *l, ir_val_t val, type_id_t val_ty) {
                                .ret_val = IR_VAL_NONE, .err_exit = true});
 }
 
+/* Wraps an effect exit value into its bound result or plain/union target type. */
+static ir_val_t lw_wrap_effect_value(lower_t *l, const effect_lower_ctx_t *eff,
+                                     ir_val_t val, type_id_t val_ty, bool is_err) {
+    if (!eff->wraps_result) {
+        return lw_maybe_wrap_sum(l, val, val_ty, eff->bound_ty);
+    }
+    const result_sig_t *rs = type_result_sig(&l->check->types, eff->bound_ty);
+    if (rs == nullptr) {
+        lw_fail(l, "bound effect block expected result type %" PRIu32, eff->bound_ty);
+        return IR_VAL_NONE;
+    }
+    type_id_t arm_ty = is_err ? rs->err : rs->ok;
+    ir_val_t payload = val;
+    if (arm_ty == TYPE_UNIT) {
+        ir_inst_t u = {.op = IR_CONST_UNIT, .tok_op = TOK_EOF, .type = TYPE_UNIT,
+                       .aux_type = TYPE_NONE};
+        payload = lw_emit_inst(l, u, true);
+    } else {
+        payload = lw_maybe_wrap_sum(l, val, val_ty, arm_ty);
+    }
+    return lw_emit_union_wrap(l, payload, arm_ty, eff->bound_ty, is_err ? 1 : 0);
+}
+
 /* Emits the failure exit from inside an `&` effect block. */
 static void lower_effect_err_exit(lower_t *l, ir_val_t err_val, type_id_t err_ty) {
     for (size_t i = l->effects.len; i > 0; i--) {
@@ -246,8 +269,8 @@ static void lower_effect_err_exit(lower_t *l, ir_val_t err_val, type_id_t err_ty
         if (!eff->bound) {
             continue;
         }
-        ir_val_t stored = lw_maybe_wrap_sum(l, err_val, err_ty, eff->bound_ty);
         if (eff->bound_ty != TYPE_UNIT) {
+            ir_val_t stored = lw_wrap_effect_value(l, eff, err_val, err_ty, true);
             lw_emit_store_slot(l, eff->bound_slot, stored);
         }
         lw_emit_unwind_scopes(l, eff->scope_depth);
@@ -355,11 +378,9 @@ static void lower_return(lower_t *l, const ast_node_t *node) {
         }
         /* Re-fetch after potential array growth during lowering. */
         eff = &l->effects.items[l->effects.len - 1];
-        if (eff->bound) {
-            val = lw_maybe_wrap_sum(l, val, val_ty, eff->bound_ty);
-            if (eff->bound_ty != TYPE_UNIT) {
-                lw_emit_store_slot(l, eff->bound_slot, val);
-            }
+        if (eff->bound && eff->bound_ty != TYPE_UNIT) {
+            ir_val_t stored = lw_wrap_effect_value(l, eff, val, val_ty, false);
+            lw_emit_store_slot(l, eff->bound_slot, stored);
         }
         lw_emit_unwind_scopes(l, eff->scope_depth);
         lw_emit_br(l, eff->end_bb);
@@ -367,7 +388,7 @@ static void lower_return(lower_t *l, const ast_node_t *node) {
         return;
     }
     type_id_t ret_ty = l->inst->return_type;
-    if (!l->is_main && type_is_result(&l->check->types, ret_ty)) {
+    if (!l->is_main && l->inst->has_err_return && type_is_result(&l->check->types, ret_ty)) {
         const result_sig_t *rs = type_result_sig(&l->check->types, ret_ty);
         ir_val_t payload = IR_VAL_NONE;
         type_id_t pty = rs->ok;
@@ -461,8 +482,10 @@ static void lower_effect(lower_t *l, node_id_t id, const ast_node_t *node) {
 
     ir_block_id_t end_bb = lw_new_block(l, "effect.end");
     uint32_t outer_depth = (uint32_t)l->scope_stack.len;
+    bool wraps_result = is_bound && check_effect_wraps_result(l->check, l->inst->id, id);
     effect_lower_ctx_t ctx = {
         .bound = is_bound,
+        .wraps_result = wraps_result,
         .bound_ty = bound_ty,
         .bound_slot = bound_slot,
         .end_bb = end_bb,
@@ -496,7 +519,8 @@ static void lower_effect(lower_t *l, node_id_t id, const ast_node_t *node) {
 
     if (!l->oom && l->error == nullptr && !lw_cur_terminated(l)) {
         if (is_bound && bound_ty != TYPE_UNIT) {
-            ir_val_t unit_wrapped = lw_maybe_wrap_sum(l, IR_VAL_NONE, TYPE_UNIT, bound_ty);
+            const effect_lower_ctx_t *eff = &l->effects.items[l->effects.len - 1];
+            ir_val_t unit_wrapped = lw_wrap_effect_value(l, eff, IR_VAL_NONE, TYPE_UNIT, false);
             lw_emit_store_slot(l, bound_slot, unit_wrapped);
         }
         if (pushed) {

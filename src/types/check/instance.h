@@ -23,6 +23,9 @@ constexpr instance_id_t INSTANCE_NONE = UINT32_MAX;
 /* Most notes under one diagnostic. See "Notes" above. */
 constexpr uint32_t CHECK_MAX_NOTES = 8;
 
+/* Per-node checker flags stored in `fn_instance_t.node_flags`. */
+constexpr uint8_t CHECK_F_EFFECT_RESULT = 1u << 0; /* bound AST_EFFECT wraps exits in result(Ok, Err) */
+
 /*
  * Abstract identity of a function. Today it wraps the AST_FUNCTION node id
  * (0 for `<main>`); it can become a content hash later without changing
@@ -139,6 +142,9 @@ typedef struct fn_instance_t {
 
     /* Per covered node: for AST_CALL, the instance called; else INSTANCE_NONE. */
     instance_id_t *targets;
+
+    /* Per covered node: CHECK_F_* flags. */
+    uint8_t *node_flags;
 
     /* Per covered node: for interpolated AST_STRING, per-hole types/targets; else NULL. */
     interp_instance_t **interp_types;

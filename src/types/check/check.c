@@ -397,6 +397,15 @@ instance_id_t check_call_target(const check_t *check, instance_id_t id, node_id_
     return inst->targets[node - inst->lo];
 }
 
+bool check_effect_wraps_result(const check_t *check, instance_id_t id, node_id_t node) {
+    const fn_instance_t *inst = check_instance(check, id);
+    if (inst == nullptr || inst->node_flags == nullptr || node < inst->lo ||
+        node - inst->lo >= inst->count) {
+        return false;
+    }
+    return (inst->node_flags[node - inst->lo] & CHECK_F_EFFECT_RESULT) != 0;
+}
+
 type_id_t check_field_type(const check_t *check, shape_id_t sid, uint32_t field_index) {
     if (check == nullptr || check->oom || check->shape_field_types == nullptr ||
         sid == SHAPE_NONE || (size_t)sid >= check->names.shapes.len) {

@@ -152,6 +152,7 @@ static void lower_fn(lower_t *l, const fn_instance_t *inst, ir_fn_t *fn) {
     fn->node = l->is_main ? NODE_NONE : info->node;
     fn->name = make_fn_name(info, inst->id);
     fn->return_type = inst->return_type;
+    fn->has_err_return = inst->has_err_return;
     fn->is_method = info->is_method;
     fn->shape = info->shape;
     fn->falls_off = info->falls_off;
@@ -280,7 +281,8 @@ static void lower_fn(lower_t *l, const fn_instance_t *inst, ir_fn_t *fn) {
                 lw_emit_scope_exit(l, body_scope);
             }
             lw_emit_ret(l, IR_VAL_NONE);
-        } else if (!l->is_main && type_is_result(&l->check->types, inst->return_type) &&
+        } else if (!l->is_main && inst->has_err_return &&
+                   type_is_result(&l->check->types, inst->return_type) &&
                    type_result_sig(&l->check->types, inst->return_type)->ok == TYPE_UNIT) {
             (void)lw_lower_postconditions(l, IR_VAL_NONE, TYPE_UNIT, false);
             ir_inst_t u = {.op = IR_CONST_UNIT, .tok_op = TOK_EOF, .type = TYPE_UNIT,

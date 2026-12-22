@@ -13,7 +13,7 @@ $ require_pos = (n)
 
 $ check_pos = (n)
   ^ . == n && . > 0
-  ! . == 'non-positive'
+  ! n <= 0 && . == 'non-positive'
 {
   ? n <= 0 {
     ! 'non-positive'
@@ -61,6 +61,28 @@ $ bad_err_post = (n)
   ^ out
 }
 
+; Bound effect block produces result(i64, str); postcondition depends on matching `$` and `!`.
+$ match_bound = (n)
+  ? n <= 100
+  ^ (n > 0 && . == n + 10) || (n <= 0 && . == -1)
+{
+  & res = {
+    $ v = check_pos(n)
+    ^ v + 10
+  }
+  | res {
+    $ v {
+      ^ v
+    }
+    ! e {
+      ? e == 'non-positive' {
+        ^ -1
+      }
+      ^ -2
+    }
+  }
+}
+
 ; Unmodeled construct inside the effect block must report `unknown`, not `ok`.
 $ unknown_eff = ()
   ^ . > 0
@@ -78,4 +100,5 @@ $ unknown_eff = ()
 io.print(double_pos(5))
 io.print(inc_pos(5))
 io.print(bad_err_post(5))
+io.print(match_bound(5))
 io.print(unknown_eff())

@@ -45,6 +45,13 @@ $ parse_box = (n) {
   ^ ok_val{ n: n }
 }
 
+$ code_op = (n) {
+  ? n < 0 {
+    ! <i32> 404
+  }
+  ^ n
+}
+
 ; 1. Success path & same-type binding
 & s_ok = {
   $ a = div(20, 4)
@@ -65,7 +72,7 @@ io.print(s_ok)
 io.print(s_err)
 io.print(touched)
 
-; 3. Bound union payload (success and failure)
+; 3. Bound result payload (success and failure), printed and matched with `$` / `!`
 & u_ok = {
   $ a = div(12, 3)
   ^ a
@@ -76,8 +83,24 @@ io.print(touched)
 }
 io.print(u_ok)
 io.print(u_err)
+| u_ok {
+  $ v {
+    io.print("u_ok:{v}")
+  }
+  ! e {
+    io.print("u_ok_err:{e}")
+  }
+}
+| u_err {
+  $ v {
+    io.print("u_err_ok:{v}")
+  }
+  ! e {
+    io.print("u_err:{e}")
+  }
+}
 
-; 4. Bound union of shapes matched with `%`
+; 4. Bound result of shapes matched with `$` / `!`
 & sh1 = {
   $ v = parse_box(7)
   ^ v
@@ -87,21 +110,91 @@ io.print(u_err)
   ^ v
 }
 | sh1 {
-  % ok_val {
-    io.print("ok:{.n}")
+  $ v {
+    io.print("ok:{v.n}")
   }
-  % err_val {
-    io.print("err:{.msg}")
+  ! e {
+    io.print("err:{e.msg}")
   }
 }
 | sh2 {
-  % ok_val {
-    io.print("ok:{.n}")
+  $ v {
+    io.print("ok:{v.n}")
   }
-  % err_val {
-    io.print("err:{.msg}")
+  ! e {
+    io.print("err:{e.msg}")
   }
 }
+
+; 4b. Bound fallthrough result(unit, str), multi-err, and multi-ok
+& fall_ok = {
+  validate(5)
+}
+& fall_err = {
+  validate(-1)
+}
+io.print(fall_ok)
+io.print(fall_err)
+| fall_ok {
+  $ u {
+    io.print('fall_ok')
+  }
+  ! e {
+    io.print("fall_ok_err:{e}")
+  }
+}
+| fall_err {
+  $ u {
+    io.print('fall_err_ok')
+  }
+  ! e {
+    io.print("fall_err:{e}")
+  }
+}
+
+& me_ok = {
+  $ a = div(10, 2)
+  $ b = code_op(a)
+  ^ b
+}
+& me_err1 = {
+  $ a = div(10, 0)
+  $ b = code_op(a)
+  ^ b
+}
+& me_err2 = {
+  $ a = div(-10, 2)
+  $ b = code_op(a)
+  ^ b
+}
+io.print(me_ok)
+io.print(me_err1)
+io.print(me_err2)
+
+& mo_int = {
+  $ q = div(10, 2)
+  ? q == 0 {
+    ^ q == 0
+  }
+  ^ q
+}
+& mo_bool = {
+  $ q = div(0, 2)
+  ? q == 0 {
+    ^ q == 0
+  }
+  ^ q
+}
+& mo_err = {
+  $ q = div(10, 0)
+  ? q == 0 {
+    ^ q == 0
+  }
+  ^ q
+}
+io.print(mo_int)
+io.print(mo_bool)
+io.print(mo_err)
 
 ; 5. Auto-unwrap on `~` assignment, field/list assign, expr stmt, `^`, method call
 & multi = {

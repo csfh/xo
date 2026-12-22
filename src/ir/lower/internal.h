@@ -25,6 +25,7 @@ typedef array_t(loop_ctx_t) loop_stack_t;
 /* Active enclosing `&` effect block lowering target. */
 typedef struct effect_lower_ctx_t {
     bool bound;
+    bool wraps_result;
     type_id_t bound_ty;
     ir_slot_id_t bound_slot;
     ir_block_id_t end_bb;

@@ -143,7 +143,7 @@ static effect_ctx_t *find_bound_effect(checker_t *k) {
 }
 
 static void effect_add_exit_type(checker_t *k, effect_ctx_t *eff, node_id_t at_id,
-                                 node_id_t expr_id, type_id_t ty) {
+                                 node_id_t expr_id, type_id_t ty, bool is_err) {
     if (ty == TYPE_ERROR) {
         eff->saw_error = true;
         return;
@@ -166,20 +166,36 @@ static void effect_add_exit_type(checker_t *k, effect_ctx_t *eff, node_id_t at_i
             return;
         }
     }
-    for (size_t i = 0; i < eff->exit_types.len; i++) {
-        if (eff->exit_types.items[i] == ty) {
+    type_id_array_t *list = is_err ? &eff->err_types : &eff->ok_types;
+    for (size_t i = 0; i < list->len; i++) {
+        if (list->items[i] == ty) {
             return;
         }
     }
-    if (!array_push(k->c->arena, &eff->exit_types, ty)) {
+    if (!array_push(k->c->arena, list, ty)) {
         ck_set_oom(k);
     }
+}
+
+static type_id_t effect_join_types(checker_t *k, const type_id_array_t *list) {
+    if (list->len == 0) {
+        return TYPE_NONE;
+    }
+    if (list->len == 1) {
+        return list->items[0];
+    }
+    type_id_t u = type_union(&k->c->types, list->items, (uint32_t)list->len);
+    if (u == TYPE_NONE) {
+        ck_set_oom(k);
+        return TYPE_ERROR;
+    }
+    return u;
 }
 
 static void record_effect_err(checker_t *k, node_id_t at_id, node_id_t expr_id, type_id_t err_ty) {
     effect_ctx_t *bound = find_bound_effect(k);
     if (bound != nullptr) {
-        effect_add_exit_type(k, bound, at_id, expr_id, err_ty);
+        effect_add_exit_type(k, bound, at_id, expr_id, err_ty, true);
         return;
     }
     if (ck_is_main(k->inst)) {
@@ -710,7 +726,7 @@ static void check_stmt(checker_t *k, node_id_t id) {
             type_id_t val_ty =
                 node->a == NODE_NONE ? TYPE_UNIT : ck_check_effect_rhs(k, node->a, TYPE_NONE);
             if (eff->bound) {
-                effect_add_exit_type(k, eff, id, node->a, val_ty);
+                effect_add_exit_type(k, eff, id, node->a, val_ty, false);
             }
             break;
         }
@@ -738,7 +754,7 @@ static void check_stmt(checker_t *k, node_id_t id) {
             effect_ctx_t *bound = find_bound_effect(k);
             if (bound != nullptr) {
                 type_id_t ety = ck_check_expr(k, node->a);
-                effect_add_exit_type(k, bound, id, node->a, ety);
+                effect_add_exit_type(k, bound, id, node->a, ety, true);
                 break;
             }
             if (!ck_is_main(k->inst) && !k->inst->has_err_return) {
@@ -770,28 +786,44 @@ static void check_stmt(checker_t *k, node_id_t id) {
             break;
         }
         if ((k->c->names.flags[id] & RESOLVE_F_FALLS_OFF) != 0) {
-            effect_add_exit_type(k, &done, id, NODE_NONE, TYPE_UNIT);
+            effect_add_exit_type(k, &done, id, NODE_NONE, TYPE_UNIT, false);
         }
         type_id_t bound_ty = TYPE_ERROR;
+        bool wraps_result = false;
         if (done.saw_error) {
             bound_ty = TYPE_ERROR;
         } else if (done.saw_unknown) {
             bound_ty = TYPE_UNKNOWN;
             ck_saw_unknown(k);
-        } else if (done.exit_types.len == 0) {
-            bound_ty = TYPE_UNIT;
         } else {
-            bound_ty = type_union(&k->c->types, done.exit_types.items,
-                                  (uint32_t)done.exit_types.len);
-            if (bound_ty == TYPE_NONE) {
-                ck_set_oom(k);
+            type_id_t ok_ty = effect_join_types(k, &done.ok_types);
+            type_id_t err_ty = effect_join_types(k, &done.err_types);
+            if (ok_ty == TYPE_ERROR || err_ty == TYPE_ERROR) {
                 bound_ty = TYPE_ERROR;
+            } else if (err_ty == TYPE_NONE) {
+                bound_ty = ok_ty == TYPE_NONE ? TYPE_UNIT : ok_ty;
+            } else if (ok_ty == TYPE_NONE) {
+                bound_ty = err_ty;
+            } else if (done.ok_types.len == 1 && done.err_types.len == 1 &&
+                       done.ok_types.items[0] == done.err_types.items[0]) {
+                bound_ty = ok_ty;
+            } else {
+                bound_ty = type_result(&k->c->types, ok_ty, err_ty);
+                if (bound_ty == TYPE_NONE) {
+                    ck_set_oom(k);
+                    bound_ty = TYPE_ERROR;
+                } else {
+                    wraps_result = true;
+                }
             }
         }
         if (bound_ty == TYPE_UNIT) {
             str_t name = ast_node_text(k->c->ast, node->a);
             REPORT(k, id, "cannot bind a value of type unit to '%.*s'", STR_ARG(name));
             bound_ty = TYPE_ERROR;
+        }
+        if (wraps_result && id >= k->inst->lo && id - k->inst->lo < k->inst->count) {
+            k->inst->node_flags[id - k->inst->lo] |= CHECK_F_EFFECT_RESULT;
         }
         symbol_id_t sym_id = k->c->names.symbol_of[id];
         if (sym_id != SYMBOL_NONE) {

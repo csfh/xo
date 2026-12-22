@@ -381,7 +381,7 @@ static void assume_posts(smt_frame_t *f, const ir_fn_t *fn, const smt_sym_t *arg
     for (uint32_t i = 0; i < nargs; i++) {
         plain[i].term = args[i].term;
     }
-    bool result = type_is_result(mod->types, fn->return_type);
+    bool result = fn->has_err_return && type_is_result(mod->types, fn->return_type);
     for (uint32_t side = 0; side < 2; side++) {
         const ir_clause_list_t *posts = side == 0 ? &fn->ok_posts : &fn->err_posts;
         if (posts->len == 0 || (side == 1 && !result)) {
