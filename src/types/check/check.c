@@ -177,8 +177,7 @@ static void resolve_unknown_returns(checker_t *k) {
                 continue;
             }
             has_unknown = true;
-            const fn_info_t *finfo = ck_inst_info(k, inst);
-            if (finfo->has_err_return && !ck_is_main(inst)) {
+            if (inst->has_err_return && !ck_is_main(inst)) {
                 if (inst->ok_type == TYPE_UNKNOWN && inst->returned_literal) {
                     inst->ok_type = TYPE_I64;
                     inst->saw_unknown = true;
@@ -382,6 +381,7 @@ symbol_id_t check_symbol_of(const check_t *check, instance_id_t id, node_id_t no
     }
     const ast_node_t *n = ast_get(check->ast, node);
     if (n == nullptr || (n->kind != AST_IDENT && n->kind != AST_BIND_ITEM &&
+                         n->kind != AST_EFFECT &&
                          !(n->kind == AST_FIELD &&
                            (check->names.flags[node] & RESOLVE_F_MOD_REF) != 0))) {
         return SYMBOL_NONE;

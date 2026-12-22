@@ -166,6 +166,20 @@ char *xo_strbuf_finish_rc(xo_strbuf_t *sb, int64_t *out_len) {
     return out;
 }
 
+void xo_strbuf_eprint_destroy(xo_strbuf_t *sb) {
+    if (sb == nullptr) {
+        return;
+    }
+    fflush(stdout);
+    fputs("xo runtime: unhandled error: ", stderr);
+    if (sb->data != nullptr && sb->len > 0) {
+        (void)fwrite(sb->data, 1, sb->len, stderr);
+    }
+    fputc('\n', stderr);
+    fflush(stderr);
+    strbuf_release_buf(sb);
+}
+
 void xo_strbuf_destroy(xo_strbuf_t *sb) {
     if (sb == nullptr) {
         return;

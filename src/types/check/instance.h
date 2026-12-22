@@ -121,7 +121,10 @@ typedef struct fn_instance_t {
      */
     type_id_t return_type;
 
-    /* Inferred ok and err payload types when fn_info_t.has_err_return is true. */
+    /* True when this specialization can return an error (via `!` or unbound `&`). */
+    bool has_err_return;
+
+    /* Inferred ok and err payload types when `has_err_return` is true. */
     type_id_t ok_type;
     type_id_t err_type;
 

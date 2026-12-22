@@ -125,6 +125,7 @@ typedef enum : uint8_t {
 /* Instruction flags stored in `ir_inst_t.flags`. */
 enum : uint8_t {
     IR_F_UNCHECKED = 1u << 0, /* IR_LIST_{GET,SET}: index proven in bounds */
+    IR_F_STDERR = 1u << 1,    /* IR_PRINT: report unhandled error payload to stderr */
 };
 
 #endif

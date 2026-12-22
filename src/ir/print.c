@@ -374,7 +374,8 @@ bool ir_print(const ir_module_t *mod, FILE *out) {
                             in->union_op.variant_idx, in->union_op.operand);
                     break;
                 case IR_PRINT:
-                    fprintf(out, "print %s %%%" PRIu32,
+                    fprintf(out, "%s %s %%%" PRIu32,
+                            (in->flags & IR_F_STDERR) != 0 ? "eprint" : "print",
                             type_name(mod->types, in->aux_type, a, sizeof a), in->unop.operand);
                     break;
                 case IR_SLEEP_MS:

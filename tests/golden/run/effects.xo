@@ -1,0 +1,220 @@
+; Runtime semantics of `&` effect blocks: success path, first-error short
+; circuit, bound failure payloads, unbound propagation in functions, nested
+; bound/unbound blocks, loops, method calls, `|` match non-unwrap, and closures.
+
+/ std/io
+
+% ok_val {
+  ~ n = 0
+}
+
+% err_val {
+  ~ msg = ''
+}
+
+% box {
+  ~ x = 0
+}
+
+@ box {
+  $ checked_add = (d) {
+    ? d < 0 {
+      ! 'neg delta'
+    }
+    ^ .x + d
+  }
+}
+
+$ div = (a, b) {
+  ? b == 0 {
+    ! 'div by zero'
+  }
+  ^ a / b
+}
+
+$ validate = (n) {
+  ? n < 0 {
+    ! 'negative'
+  }
+}
+
+$ parse_box = (n) {
+  ? n < 0 {
+    ! err_val{ msg: 'bad' }
+  }
+  ^ ok_val{ n: n }
+}
+
+; 1. Success path & same-type binding
+& s_ok = {
+  $ a = div(20, 4)
+  $ b = div(a, 1)
+  ^ "val={b}"
+}
+io.print(s_ok)
+
+; 2. First-error short circuit: later statements do not run
+~ touched = 0
+& s_err = {
+  ~ touched = touched + 1
+  $ a = div(10, 0)
+  ~ touched = touched + 100
+  io.print('must not run')
+  ^ "val={a}"
+}
+io.print(s_err)
+io.print(touched)
+
+; 3. Bound union payload (success and failure)
+& u_ok = {
+  $ a = div(12, 3)
+  ^ a
+}
+& u_err = {
+  $ a = div(12, 0)
+  ^ a
+}
+io.print(u_ok)
+io.print(u_err)
+
+; 4. Bound union of shapes matched with `%`
+& sh1 = {
+  $ v = parse_box(7)
+  ^ v
+}
+& sh2 = {
+  $ v = parse_box(-3)
+  ^ v
+}
+| sh1 {
+  % ok_val {
+    io.print("ok:{.n}")
+  }
+  % err_val {
+    io.print("err:{.msg}")
+  }
+}
+| sh2 {
+  % ok_val {
+    io.print("ok:{.n}")
+  }
+  % err_val {
+    io.print("err:{.msg}")
+  }
+}
+
+; 5. Auto-unwrap on `~` assignment, field/list assign, expr stmt, `^`, method call
+& multi = {
+  ~ acc = div(30, 3)
+  ~ acc = div(acc, 2)
+  validate(acc)
+  ~ b = box{ x: 1 }
+  ~ b.x = div(acc, 1)
+  ~ xs = [0]
+  ~ xs[0] = b.checked_add(4)
+  ~ xs[] = b.checked_add(5)
+  ^ div(xs[0] + xs[1], 1)
+}
+io.print(multi)
+
+; 6. Unbound propagation inside a function
+$ pipeline = (a, b, c) {
+  & {
+    $ x = div(a, b)
+    validate(x)
+    $ y = div(x, c)
+    io.print("step={y}")
+  }
+  ^ a + b + c
+}
+io.print(pipeline(20, 2, 5))
+io.print(pipeline(20, 0, 5))
+io.print(pipeline(20, -2, 5))
+
+; 7. Nested bound and unbound blocks
+& outer_bound = {
+  & inner_bound = {
+    $ z = div(1, 0)
+    ^ z
+  }
+  io.print("inner={inner_bound}")
+  ^ 77
+}
+io.print(outer_bound)
+
+~ after_inner = 0
+& outer_catches = {
+  & {
+    $ z = div(1, 0)
+    ^ z
+  }
+  ~ after_inner = 1
+  ^ 88
+}
+io.print(outer_catches)
+io.print(after_inner)
+
+$ outer_unbound_inner_bound = (n) {
+  & {
+    & inner = {
+      $ z = div(10, n)
+      ^ z
+    }
+    io.print("caught={inner}")
+  }
+  ^ 55
+}
+io.print(outer_unbound_inner_bound(0))
+
+; 8. `|` match inside effect block does NOT unwrap
+& matched = {
+  | div(10, 0) {
+    $ v {
+      ^ v
+    }
+    ! e {
+      io.print("matched:{e}")
+      ^ 42
+    }
+  }
+}
+io.print(matched)
+
+; 9. Loops (`<`, `>`, `^`, `!`) inside effect blocks
+& loop_res = {
+  ~ sum = 0
+  * i: 0..10 {
+    ? i == 2 {
+      >
+    }
+    ? i == 5 {
+      <
+    }
+    ~ sum = sum + i
+  }
+  ^ sum
+}
+io.print(loop_res)
+
+& loop_early = {
+  * i: 0..5 {
+    ? i == 3 {
+      ! 'hit 3'
+    }
+  }
+  ^ 'done'
+}
+io.print(loop_early)
+
+; 10. `^` inside a closure inside the block returns from the closure
+& closure_res = {
+  $ mul = (k) {
+    $ f = (x) {
+      ^ x * k
+    }
+    ^ f(6)
+  }
+  $ a = div(14, 2)
+  ^ mul(a)
+}
+io.print(closure_res)

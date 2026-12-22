@@ -95,8 +95,6 @@ const char *resolve_unsupported(const ast_t *ast, node_id_t id) {
         return "spawn is not supported yet in check v0";
     case AST_JOIN:
         return "join is not supported yet in check v0";
-    case AST_EFFECT:
-        return "effects are not supported yet in check v0";
     case AST_CLOSURE:
         return "closures are not supported yet in check v0";
     case AST_BINARY:
@@ -343,8 +341,32 @@ static bool index_later(resolver_t *r, scope_t *scope) {
     /* Backwards, so each binding is put in front of the later ones. */
     for (uint32_t i = stmts.len; i-- > 0;) {
         const ast_node_t *stmt = ast_get(r->ast, stmts.items[i]);
-        if (stmt == nullptr || (stmt->kind != AST_DOLLAR_BIND && stmt->kind != AST_TILDE_BIND &&
-                                stmt->kind != AST_HASH_BIND)) {
+        if (stmt == nullptr) {
+            continue;
+        }
+        if (stmt->kind == AST_EFFECT) {
+            str_t name = stmt->a != NODE_NONE ? sc_ident_name(r->ast, stmt->a) : (str_t){0};
+            if (name.ptr == nullptr) {
+                continue;
+            }
+            later_name_t *entry = map_get(&scope->later, name);
+            if (entry == nullptr) {
+                entry = arena_new(r->arena, later_name_t);
+                if (entry == nullptr || !map_put(&scope->later, name, entry)) {
+                    return false;
+                }
+            }
+            later_bind_t *bind = arena_new(r->arena, later_bind_t);
+            if (bind == nullptr) {
+                return false;
+            }
+            *bind = (later_bind_t){
+                .next = entry->first, .item = stmt->a, .stmt = stmts.items[i], .index = i};
+            entry->first = entry->at = bind;
+            continue;
+        }
+        if (stmt->kind != AST_DOLLAR_BIND && stmt->kind != AST_TILDE_BIND &&
+            stmt->kind != AST_HASH_BIND) {
             continue;
         }
         node_list_t items = ast_kids(r->ast, stmts.items[i]);
@@ -402,9 +424,11 @@ static later_t declared_later(resolver_t *r, str_t name) {
         }
         /* The rules of sc_lookup(), for a binding not declared yet. */
         const ast_node_t *stmt = ast_get(r->ast, entry->at->stmt);
-        const ast_node_t *init = ast_get(r->ast, ast_get(r->ast, entry->at->item)->b);
-        bool function =
-            stmt->kind != AST_TILDE_BIND && init != nullptr && init->kind == AST_FUNCTION;
+        const ast_node_t *init = stmt->kind == AST_EFFECT
+                                     ? nullptr
+                                     : ast_get(r->ast, ast_get(r->ast, entry->at->item)->b);
+        bool function = stmt->kind != AST_TILDE_BIND && stmt->kind != AST_EFFECT &&
+                        init != nullptr && init->kind == AST_FUNCTION;
         bool usable = scope->fn == r->fn->fn || stmt->kind == AST_HASH_BIND || function;
         return usable ? LATER_USABLE : LATER_CAPTURE;
     }

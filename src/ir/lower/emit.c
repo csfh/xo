@@ -281,12 +281,17 @@ ir_val_t lw_maybe_wrap_sum(lower_t *l, ir_val_t val, type_id_t src_ty, type_id_t
     if (src_ty == target_ty || !type_is_union(&l->check->types, target_ty)) {
         return val;
     }
-    if (type_is_shape(&l->check->types, src_ty)) {
+    if (!type_is_union(&l->check->types, src_ty)) {
         uint32_t vidx = type_union_variant_index(&l->check->types, target_ty, src_ty);
         if (vidx == UINT32_MAX) {
-            lw_fail(l, "shape type %" PRIu32 " is not a variant of target union %" PRIu32,
+            lw_fail(l, "type %" PRIu32 " is not a variant of target union %" PRIu32,
                     src_ty, target_ty);
             return IR_VAL_NONE;
+        }
+        if (src_ty == TYPE_UNIT && val == IR_VAL_NONE) {
+            ir_inst_t u = {.op = IR_CONST_UNIT, .tok_op = TOK_EOF, .type = TYPE_UNIT,
+                           .aux_type = TYPE_NONE};
+            val = lw_emit_inst(l, u, true);
         }
         return lw_emit_union_wrap(l, val, src_ty, target_ty, vidx);
     }

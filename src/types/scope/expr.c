@@ -103,7 +103,7 @@ void sc_resolve_function_or_method(resolver_t *r, node_id_t id, str_t name,
         } else {
             ctx.cut = true;
         }
-        if (node->b != NODE_NONE && !ctx.error_return && !ctx.cut) {
+        if (node->b != NODE_NONE && !ctx.error_return && !ctx.has_unbound_effect && !ctx.cut) {
             sc_report_err_clauses(r, node->b);
         }
         sc_pop_scope(r, scope);
@@ -128,6 +128,7 @@ void sc_resolve_function_or_method(resolver_t *r, node_id_t id, str_t name,
     done->recv_sym = recv_sym;
     done->falls_off = falls_off;
     done->has_err_return = ctx.error_return;
+    done->has_unbound_effect = ctx.has_unbound_effect;
     done->has_val_return = ctx.value_return;
     done->return_unsupported = sc_fn_return_unsupported(&ctx, falls_off, option);
     sc_leave(r);

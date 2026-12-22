@@ -248,7 +248,7 @@ type_id_t type_union(type_table_t *table, const type_id_t *variants, uint32_t nv
     if (table == nullptr || table->arena == nullptr || nvariants == 0) {
         return TYPE_NONE;
     }
-    /* First count flattened shape entries. */
+    /* First count flattened variant entries. */
     size_t flat_cap = 0;
     for (uint32_t i = 0; i < nvariants; i++) {
         type_id_t v = variants[i];
@@ -258,7 +258,8 @@ type_id_t type_union(type_table_t *table, const type_id_t *variants, uint32_t nv
                 return TYPE_NONE;
             }
             flat_cap += us->nvariants;
-        } else if (type_is_shape(table, v)) {
+        } else if (v != TYPE_NONE && !type_is_sentinel(v) && !type_is_fn_pending(table, v) &&
+                   type_get(table, v) != nullptr) {
             flat_cap += 1;
         } else {
             return TYPE_NONE;

@@ -1,0 +1,89 @@
+instance 0 <main>() -> <error>
+  #2 bind_item: fn#4 $ sym 0 fail_str slot 0:0
+  #4 function: fn#4
+  #17 bind_item: fn#19 $ sym 1 fail_int slot 0:1
+  #19 function: fn#19
+  #32 bind_item: fn#34 $ sym 2 mismatch_explicit slot 0:2
+  #34 function: fn#34
+  #57 bind_item: fn#59 $ sym 3 mismatch_two slot 0:3
+  #59 function: fn#59
+  #80 effect: <error> $ sym 14 unit_bound slot 0:7
+  #84 bind_item: i64 $ sym 13 x slot 10:6
+  #86 number: i64
+  #87 effect: i64 $ sym 15 immut slot 0:8
+  #91 number: i64
+  #93 bind_item: <error>
+  #95 number: i64
+  #96 effect: <error> $ sym 16 self_ref slot 0:9
+  #100 ident: <error>
+  #104 bind_item: i64 $ sym 17 hidden slot 13:10
+  #106 number: i64
+  #108 bind_item: <error> $ sym 18 leak slot 0:11
+  #110 ident: <error>
+  #112 bind_item: fn#114 $ sym 4 uses_eff slot 0:4
+  #114 function: fn#114
+  #125 bind_item: fn#127 $ sym 5 bad_contract slot 0:5
+  #127 function: fn#127
+  #147 bind_item: result(i64, str) $ sym 22 r1 slot 0:12
+  #149 ident: fn#34 sym 2 mismatch_explicit
+  #150 call: result(i64, str) -> instance 1
+  #151 number: i64
+  #153 bind_item: result(i64, str) $ sym 23 r2 slot 0:13
+  #155 ident: fn#59 sym 3 mismatch_two
+  #156 call: result(i64, str) -> instance 3
+  #157 number: i64
+  #159 bind_item: i64 $ sym 24 r3 slot 0:14
+  #161 ident: fn#127 sym 5 bad_contract
+  #162 call: i64 -> instance 5
+  #163 number: i64
+instance 1 mismatch_explicit(i64) -> result(i64, str)
+  #35 ident: i64 param sym 8 n slot 5:0
+  #38 ident: i64 sym 8 n
+  #39 number: i64
+  #40 binary: bool
+  #43 number: i64
+  #47 bind_item: i64 $ sym 9 v slot 7:1
+  #49 ident: fn#4 sym 0 fail_str
+  #50 call: result(i64, str) -> instance 2
+  #51 ident: i64 sym 8 n
+  #53 ident: i64 sym 9 v
+  #55 ident: i64 sym 8 n
+instance 2 fail_str(i64) -> result(i64, str)
+  #5 ident: i64 param sym 6 n slot 1:0
+  #8 ident: i64 sym 6 n
+  #9 number: i64
+  #10 binary: bool
+  #13 string: str
+  #15 ident: i64 sym 6 n
+instance 3 mismatch_two(i64) -> result(i64, str)
+  #60 ident: i64 param sym 10 n slot 8:0
+  #65 bind_item: i64 $ sym 11 a slot 9:1
+  #67 ident: fn#4 sym 0 fail_str
+  #68 call: result(i64, str) -> instance 2
+  #69 ident: i64 sym 10 n
+  #71 bind_item: i64 $ sym 12 b slot 9:2
+  #73 ident: fn#19 sym 1 fail_int
+  #74 call: result(i64, i64) -> instance 4
+  #75 ident: i64 sym 11 a
+  #77 ident: i64 sym 12 b
+  #79 ident: i64 sym 10 n
+instance 4 fail_int(i64) -> result(i64, i64)
+  #20 ident: i64 param sym 7 n slot 3:0
+  #23 ident: i64 sym 7 n
+  #24 number: i64
+  #25 binary: bool
+  #28 number: i64
+  #30 ident: i64 sym 7 n
+instance 5 bad_contract(i64) -> i64
+  #128 ident: i64 param sym 21 n slot 16:0
+  #131 ident: fn#114 sym 4 uses_eff
+  #132 call: i64 -> instance 6
+  #133 ident: i64 sym 21 n
+  #134 number: i64
+  #135 binary: bool
+  #138 ident: i64 sym 21 n
+instance 6 uses_eff(i64) -> i64
+  #115 ident: i64 param sym 19 n slot 14:0
+  #117 effect: i64 $ sym 20 r slot 14:1
+  #121 ident: i64 sym 19 n
+  #123 ident: i64 sym 20 r

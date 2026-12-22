@@ -1,0 +1,11 @@
+packet{ tag: "pkt:local:3", items: ["a:3", "b:3"] }
+"bad:local:-1:-1"
+pkt:inner:2
+ok(["outer:2", "tail:2"])
+err("bad:inner:-2:-2")
+err:tmp:0:-2
+err:tmp:1:-1
+ok:tmp:2:0
+ok:tmp:3:1
+ok:tmp:4:2
+err:lvl2:2:-9

@@ -1,0 +1,23 @@
+val=5
+div by zero
+1
+4
+"div by zero"
+ok:7
+err:bad
+19
+step=2
+ok(27)
+err("div by zero")
+err("negative")
+inner="div by zero"
+77
+"div by zero"
+0
+caught="div by zero"
+55
+matched:div by zero
+42
+8
+hit 3
+42

@@ -140,6 +140,7 @@ void lw_lower_field_assign(lower_t *l, const ast_node_t *node) {
 
     ir_slot_id_t root_slot = 0;
     shape_id_t sid = SHAPE_NONE;
+    type_id_t field_ty = TYPE_NONE;
     array_t(uint32_t) path = {0};
 
     if (cur->kind == AST_RECEIVER) {
@@ -160,7 +161,8 @@ void lw_lower_field_assign(lower_t *l, const ast_node_t *node) {
             l->oom = true;
             return;
         }
-        sid = type_shape_id(&l->check->types, check_field_type(l->check, sid, mem->field_index));
+        field_ty = check_field_type(l->check, sid, mem->field_index);
+        sid = type_shape_id(&l->check->types, field_ty);
     } else if (cur->kind == AST_IDENT) {
         symbol_id_t sym_id = check_symbol_of(l->check, l->inst->id, cur_id);
         if (sym_id == SYMBOL_NONE) {
@@ -188,12 +190,17 @@ void lw_lower_field_assign(lower_t *l, const ast_node_t *node) {
             l->oom = true;
             return;
         }
-        sid = type_shape_id(&l->check->types, check_field_type(l->check, sid, mem->field_index));
+        field_ty = check_field_type(l->check, sid, mem->field_index);
+        sid = type_shape_id(&l->check->types, field_ty);
     }
 
-    ir_val_t val = lw_lower_expr(l, node->b);
+    type_id_t val_ty = TYPE_NONE;
+    ir_val_t val = lw_lower_effect_rhs(l, node->b, &val_ty, true);
     if (l->oom || l->error != nullptr) {
         return;
+    }
+    if (field_ty != TYPE_NONE) {
+        val = lw_maybe_wrap_sum(l, val, val_ty, field_ty);
     }
 
     uint32_t path_start = (uint32_t)l->fn->field_paths.len;

@@ -3,8 +3,8 @@
 xo is a small programming language with a compiler written in C23 that uses
 LLVM as its backend. The grammar has significant newlines and statements that
 start with a sigil: `$`, `#`, and `~` bindings/assignments, `?` conditionals,
-`*` loops, `|` matches, and `+` / `-` to spawn and join tasks. The full grammar
-is in [`NORTHSTAR.md`](NORTHSTAR.md#grammar).
+`*` loops, `|` matches, `&` effect blocks, and `+` / `-` to spawn and join
+tasks. The full grammar is in [`NORTHSTAR.md`](NORTHSTAR.md#grammar).
 
 The compiler is written in clean-room C23 with arena allocation and LLVM-C as
 the backend. The base library, lexer, parser, checker (`xo check`: name
@@ -145,9 +145,10 @@ literal and interpolated strings (`str`), lists (`[T]`, indexing, `[]` append,
 `.len`, structural equality), inclusive integer ranges (`a..b` as `for-in`
 iterables), `for-in` loops, builtin `print(x)`, named shapes (`%`, `@`,
 `name{ ... }`, field access/assignment, methods, `.`), bindings, conditionals,
-loops, value matches, and direct/method calls, with no implicit conversions.
+loops, value/result/union matches, `&` effect blocks (`& { ... }` and
+`& name = { ... }`), and direct/method calls, with no implicit conversions.
 Other constructs (byte strings, locators, anonymous objects, indexing `str`,
-tasks, imports, `!` error returns, option-shaped functions, and so on) are
+`+` spawn and `-` join tasks, option-shaped functions, and so on) are
 reported as not supported yet.
 
 The rules it enforces:
@@ -257,6 +258,16 @@ The rules it enforces:
   `std/str`) are versioned with the compiler and embedded via C23 `#embed`
   (override with `XO_STD_DIR`). `/ runtime` is restricted to embedded `std/`
   sources. There is no free `print`; import `/ std/io` and call `io.print(x)`.
+- `&` effect blocks (`& { ... }` and `& name = { ... }`) create a nested scope
+  that auto-unwraps calls and method calls of type `result(Ok, Err)` in `$`
+  bindings, `~` assignments, expression statements, and `^` operands, stopping
+  at the first error. Inside an effect block, `^` and `!` end the block rather
+  than the enclosing function (falling off the end succeeds with unit). A bound
+  block binds `name` immutably after the block to the success type or the union
+  of its success and error types. An unbound block propagates failure to the
+  nearest enclosing effect block, as a `!` of the enclosing function, or to
+  stderr with exit status 1 at the top level. `+` spawn and `-` join are not
+  supported yet.
 - Code that can never run is an error: anything after a `^`, a `!`, a `<`
   or a `>` in the same block, after an if / else chain or a match none of
   whose branches reaches its end, or after a `*` loop with no condition

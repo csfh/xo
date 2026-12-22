@@ -143,6 +143,8 @@ for name in \
     results \
     unions \
     sums_rc \
+    effects \
+    effects_rc \
     contracts; do
     build_and_compare "$name" "tests/golden/run/${name}.xo" "tests/golden/run/${name}.stdout"
 done
@@ -271,7 +273,10 @@ for name in \
     contract_loop \
     contract_loop_entry \
     contract_method \
-    contract_leak; do
+    contract_leak \
+    effects \
+    effects_rc \
+    effects_top_err; do
     src="tests/golden/run/${name}.xo"
     expected="tests/golden/run/${name}.stdout"
     expected_err="tests/golden/run/${name}.stderr"

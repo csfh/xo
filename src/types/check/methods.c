@@ -347,7 +347,7 @@ void ck_check_field_assign(checker_t *k, const ast_node_t *node) {
     }
 
     if (last_is_index) {
-        type_id_t val_ty = ck_check_assigned(k, node->b, cur_ty);
+        type_id_t val_ty = ck_check_effect_assigned(k, node->b, cur_ty);
         if (type_is_closure(&k->c->types, cur_ty) &&
             (type_fn_node(&k->c->types, val_ty) != NODE_NONE ||
              type_is_fn_pending(&k->c->types, val_ty))) {

@@ -128,7 +128,9 @@ static void type_facts(smt_enc_t *e, const smt_state_t *st, const char *term, ty
         return;
     }
     (*parts)--;
-    if (type_is_int(type)) {
+    if (type == TYPE_UNIT) {
+        smt_assume(e, guard, term);
+    } else if (type_is_int(type)) {
         const char *lo;
         const char *hi;
         const char *span;

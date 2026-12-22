@@ -111,6 +111,16 @@ typedef struct fn_ctx_t {
     /* True once the function has a `!` error return. */
     bool error_return;
 
+    /* Active `&` effect block nesting inside this function (and bound subset). */
+    uint32_t effect_depth;
+    uint32_t bound_effect_depth;
+
+    /* True when the innermost `&` effect block contains a reachable `^`. */
+    bool effect_has_return;
+
+    /* True when the function has a reachable unbound `& { ... }` not inside a bound `&`. */
+    bool has_unbound_effect;
+
     /* True when a `%` match with all-terminating arms guards the function end. */
     bool has_percent_match;
 

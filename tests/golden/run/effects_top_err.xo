@@ -1,0 +1,22 @@
+; Top-level unbound `& { ... }` failure prints the error payload to stderr,
+; releases all live RC values cleanly, does not run later code, and exits 1.
+
+/ std/io
+
+$ fail_msg = (n) {
+  ? n == 0 {
+    ! "top failure #{n}"
+  }
+  ^ "ok:{n}"
+}
+
+$ outer = "outer:{1}"
+$ outer_list = [outer, "keep:{2}"]
+io.print('before')
+& {
+  $ inner = "inner:{3}"
+  $ inner_list = [inner, "drop:{4}"]
+  $ v = fail_msg(0)
+  io.print("after fail: {v}")
+}
+io.print("after block: {outer_list[0]}")

@@ -27,8 +27,18 @@ void sc_predeclare_functions(resolver_t *r, node_id_t block) {
     node_list_t stmts = ast_kids(r->ast, block);
     for (uint32_t i = 0; i < stmts.len && !r->out->oom; i++) {
         const ast_node_t *stmt = ast_get(r->ast, stmts.items[i]);
-        if (stmt == nullptr || (stmt->kind != AST_DOLLAR_BIND && stmt->kind != AST_TILDE_BIND &&
-                                stmt->kind != AST_HASH_BIND)) {
+        if (stmt == nullptr) {
+            continue;
+        }
+        if (stmt->kind == AST_EFFECT) {
+            str_t name = stmt->a != NODE_NONE ? sc_ident_name(r->ast, stmt->a) : (str_t){0};
+            if (name.ptr != nullptr && !map_put(&earlier, name, nullptr)) {
+                sc_set_oom(r);
+            }
+            continue;
+        }
+        if (stmt->kind != AST_DOLLAR_BIND && stmt->kind != AST_TILDE_BIND &&
+            stmt->kind != AST_HASH_BIND) {
             continue;
         }
         node_list_t items = ast_kids(r->ast, stmts.items[i]);

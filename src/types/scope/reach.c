@@ -183,6 +183,9 @@ void sc_report_unreachable(resolver_t *r, node_id_t at, node_id_t stop) {
                " can run, since the loop never ends",
                line);
         break;
+    case AST_EFFECT:
+        REPORT(r, at, "unreachable code: nothing after the '&' on line %" PRIu32 " can run", line);
+        break;
     default:
         break;
     }

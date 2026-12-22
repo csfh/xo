@@ -38,7 +38,10 @@ static void check_pass(checker_t *k, fn_instance_t *inst) {
     k->inst = inst;
     /* A callee first checked from a caller's `^` clause has its own `.`. */
     type_id_t outer_result = k->result_type;
+    size_t outer_effect_base = k->effect_base;
+    size_t outer_effects_len = k->effects.len;
     k->result_type = TYPE_NONE;
+    k->effect_base = k->effects.len;
 
     ck_fill_u32(inst->types, inst->count, TYPE_NONE);
     ck_fill_u32(inst->targets, inst->count, INSTANCE_NONE);
@@ -50,12 +53,10 @@ static void check_pass(checker_t *k, fn_instance_t *inst) {
     inst->returned_literal = false;
     inst->returned_err_unknown = false;
     inst->returned_err_literal = false;
-    if (info->has_err_return && !ck_is_main(inst)) {
-        inst->ok_type = info->has_val_return ? TYPE_UNKNOWN : TYPE_UNIT;
-        inst->err_type = TYPE_UNKNOWN;
-    } else {
-        inst->ok_type = TYPE_UNKNOWN;
-        inst->err_type = TYPE_UNKNOWN;
+    if (inst->has_err_return && !ck_is_main(inst)) {
+        if (!info->has_val_return && inst->ok_type == TYPE_UNKNOWN) {
+            inst->ok_type = TYPE_UNIT;
+        }
     }
 
     const resolve_t *names = &k->c->names;
@@ -86,6 +87,8 @@ static void check_pass(checker_t *k, fn_instance_t *inst) {
         if (ck_is_invariant(k, info->node)) {
             ck_check_shape_invariant(k, info->node);
             inst->return_type = TYPE_BOOL;
+            k->effects.len = outer_effects_len;
+            k->effect_base = outer_effect_base;
             k->result_type = outer_result;
             k->inst = outer;
             return;
@@ -94,7 +97,7 @@ static void check_pass(checker_t *k, fn_instance_t *inst) {
         ck_check_block(k, info->body);
     }
 
-    if (info->has_err_return && !ck_is_main(inst)) {
+    if (inst->has_err_return && !ck_is_main(inst)) {
         if (!info->has_val_return && inst->ok_type == TYPE_UNKNOWN) {
             inst->ok_type = TYPE_UNIT;
         }
@@ -148,19 +151,26 @@ static void check_pass(checker_t *k, fn_instance_t *inst) {
         /* Once the body has said what is returned. */
         ck_check_postconditions(k);
     }
+    k->effects.len = outer_effects_len;
+    k->effect_base = outer_effect_base;
     k->result_type = outer_result;
     k->inst = outer;
 }
 
 /*
- * Checks `inst`. If the first pass saw TYPE_UNKNOWN but still resolved
- * `return_type`, run a second pass at once so recursive calls inside the
- * body see the resolved type.
+ * Checks `inst`. If the first pass discovered error propagation through an
+ * unbound effect block, or saw TYPE_UNKNOWN and still resolved `return_type`,
+ * re-run at once so `^` returns and recursive calls see the resolved shape.
  */
 void ck_run_passes(checker_t *k, fn_instance_t *inst) {
     type_id_t before = inst->return_type;
+    bool before_err = inst->has_err_return;
     inst->state = INST_CHECKING;
     check_pass(k, inst);
+    if (before_err != inst->has_err_return && !k->c->oom) {
+        before = inst->return_type;
+        check_pass(k, inst);
+    }
     if (inst->saw_unknown && before == TYPE_UNKNOWN && inst->return_type != TYPE_UNKNOWN &&
         !k->c->oom) {
         check_pass(k, inst);
@@ -237,6 +247,7 @@ fn_instance_t *ck_new_instance(checker_t *k, node_id_t fn, const type_id_t *args
         .return_type = info->return_unsupported ? TYPE_ERROR
                        : ck_is_invariant(k, fn) ? TYPE_BOOL
                                                 : TYPE_UNKNOWN,
+        .has_err_return = info->has_err_return,
         .ok_type = TYPE_UNKNOWN,
         .err_type = TYPE_UNKNOWN,
         .lo = info->lo,

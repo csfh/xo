@@ -234,10 +234,10 @@ bool type_is_result(const type_table_t *table, type_id_t id);
 const result_sig_t *type_result_sig(const type_table_t *table, type_id_t id);
 
 /*
- * Interns a canonical, flattened, deduplicated tagged union of shape types,
- * sorted by `shape_id`. If flattening & deduplication yield exactly one shape,
- * returns that shape's `type_id_t` directly. Returns TYPE_NONE on OOM or if
- * any flattened element is not a shape type.
+ * Interns a canonical, flattened, deduplicated tagged union of concrete types,
+ * sorted canonically by `(shape_id, type_id)`. If flattening & deduplication
+ * yield exactly one type, returns that `type_id_t` directly. Returns TYPE_NONE
+ * on OOM or if any flattened element is invalid, a sentinel, or pending.
  */
 [[nodiscard]] type_id_t type_union(type_table_t *table, const type_id_t *variants,
                                    uint32_t nvariants);

@@ -140,6 +140,7 @@ static void lower_fn(lower_t *l, const fn_instance_t *inst, ir_fn_t *fn) {
     l->blocks = (blk_build_array_t){0};
     l->scope_stack.len = 0;
     l->loops.len = 0;
+    l->effects.len = 0;
     l->cap_snaps.len = 0;
     l->node = NODE_NONE;
     l->in_post = false;

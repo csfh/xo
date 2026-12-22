@@ -1,0 +1,81 @@
+/ std/io
+/ std/time
+
+$ require_pos = (n)
+  ^ . == n && . > 0
+  ! n <= 0 && . == -1
+{
+  ? n <= 0 {
+    ! -1
+  }
+  ^ n
+}
+
+$ check_pos = (n)
+  ^ . == n && . > 0
+  ! . == 'non-positive'
+{
+  ? n <= 0 {
+    ! 'non-positive'
+  }
+  ^ n
+}
+
+; Bound effect block succeeds; error branch ruled out by precondition.
+$ double_pos = (n)
+  ? n > 0 && n <= 100
+  ^ . == n * 2
+{
+  & out = {
+    $ v = require_pos(n)
+    ^ v * 2
+  }
+  ^ out
+}
+
+; Unbound effect block propagates error; both `^` and `!` postconditions proven.
+$ inc_pos = (n)
+  ? n <= 100
+  ^ . >= 2
+  ! . == 'non-positive'
+{
+  ~ out = 0
+  & {
+    $ v = check_pos(n)
+    ~ out = v + 1
+  }
+  ^ out
+}
+
+; Unbound effect block propagates an error that breaks the `!` postcondition.
+$ bad_err_post = (n)
+  ? n <= 100
+  ^ . >= 2
+  ! . == 'other'
+{
+  ~ out = 0
+  & {
+    $ v = check_pos(n)
+    ~ out = v + 1
+  }
+  ^ out
+}
+
+; Unmodeled construct inside the effect block must report `unknown`, not `ok`.
+$ unknown_eff = ()
+  ^ . > 0
+{
+  & out = {
+    $ t = time.now_ms()
+    ? t < 0 {
+      ! 0
+    }
+    ^ t
+  }
+  ^ out
+}
+
+io.print(double_pos(5))
+io.print(inc_pos(5))
+io.print(bad_err_post(5))
+io.print(unknown_eff())

@@ -48,6 +48,17 @@ typedef struct narrow_entry_t {
 
 typedef array_t(narrow_entry_t) narrow_array_t;
 
+/* Active `&` effect block state during statement checking. */
+typedef struct effect_ctx_t {
+    node_id_t node;
+    bool bound;
+    array_t(type_id_t) exit_types;
+    bool saw_unknown;
+    bool saw_error;
+} effect_ctx_t;
+
+typedef array_t(effect_ctx_t) effect_array_t;
+
 typedef struct checker_t {
     /* The result being built. */
     check_t *c;
@@ -110,6 +121,10 @@ typedef struct checker_t {
 
     /* Active `% Shape` match-arm subject narrowings (innermost last). */
     narrow_array_t narrow_stack;
+
+    /* Active `&` effect blocks for the current function (`effect_base..len`). */
+    effect_array_t effects;
+    size_t effect_base;
 
     /*
      * In a `^` or `!` clause, the type of `.` there, which is the returned
@@ -216,6 +231,8 @@ type_id_t ck_check_literal_as(checker_t *k, node_id_t id, type_id_t type);
 node_id_t ck_int_literal(const checker_t *k, node_id_t id);
 type_id_t ck_literal_pending(checker_t *k, node_id_t id);
 type_id_t ck_check_assigned(checker_t *k, node_id_t value, type_id_t target);
+type_id_t ck_check_effect_rhs(checker_t *k, node_id_t expr_id, type_id_t hint);
+type_id_t ck_check_effect_assigned(checker_t *k, node_id_t value, type_id_t target);
 void ck_check_assign_types(checker_t *k, node_id_t at, symbol_id_t symbol, type_id_t target,
                            type_id_t value);
 void ck_check_block(checker_t *k, node_id_t id);

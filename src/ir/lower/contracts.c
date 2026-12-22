@@ -170,6 +170,7 @@ static ir_fn_t *lower_predicate(lower_t *l, node_id_t clause, type_id_t result,
     blk_build_array_t outer_blocks = l->blocks;
     ir_block_id_t outer_bb = l->cur_bb;
     size_t outer_scopes = l->scope_stack.len;
+    size_t outer_effects = l->effects.len;
     bool outer_post = l->in_post;
     ir_slot_id_t outer_slot = l->result_slot;
     type_id_t outer_type = l->result_type;
@@ -178,6 +179,7 @@ static ir_fn_t *lower_predicate(lower_t *l, node_id_t clause, type_id_t result,
     l->fn = pred;
     l->blocks = (blk_build_array_t){0};
     l->scope_stack.len = 0;
+    l->effects.len = 0;
     l->use_entry = false;
     l->in_post = result != TYPE_NONE;
     l->result_slot = UINT32_MAX;
@@ -198,6 +200,7 @@ static ir_fn_t *lower_predicate(lower_t *l, node_id_t clause, type_id_t result,
     l->blocks = outer_blocks;
     l->cur_bb = outer_bb;
     l->scope_stack.len = outer_scopes;
+    l->effects.len = outer_effects;
     l->in_post = outer_post;
     l->result_slot = outer_slot;
     l->result_type = outer_type;

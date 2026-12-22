@@ -68,15 +68,22 @@ void ck_check_preconditions(checker_t *k) {
 void ck_check_postconditions(checker_t *k) {
     node_list_t clauses = fn_clauses(k);
     const fn_instance_t *inst = k->inst;
-    bool is_res = ck_inst_info(k, inst)->has_err_return;
+    bool is_res = inst->has_err_return;
     for (uint32_t i = 0; i < clauses.len && !k->c->oom; i++) {
         const ast_node_t *clause = ast_get(k->c->ast, clauses.items[i]);
         if (clause == nullptr || clause->op == TOK_QUESTION) {
             continue;
         }
         bool err = clause->op == TOK_BANG;
+        if (err && !is_res) {
+            if (!type_is_sentinel(inst->return_type)) {
+                REPORT(k, clauses.items[i],
+                       "'!' postcondition on a function that never returns an error");
+            }
+            continue;
+        }
         type_id_t result = !err ? (is_res ? inst->ok_type : inst->return_type)
-                                : (is_res ? inst->err_type : TYPE_ERROR);
+                                : inst->err_type;
         type_id_t outer = k->result_type;
         k->result_type = result;
         check_clause(k, clauses.items[i], err ? "a '!' postcondition" : "a '^' postcondition");
@@ -131,6 +138,7 @@ typedef enum : uint8_t {
     READS_CLOCK,
     CHANGES_LIST,
     CALLS_VALUE,
+    USES_EFFECT,
 } impurity_t;
 
 static const char *const impurity_reason[] = {
@@ -140,6 +148,7 @@ static const char *const impurity_reason[] = {
     [READS_CLOCK] = "reads the clock",
     [CHANGES_LIST] = "changes a list",
     [CALLS_VALUE] = "calls a function value",
+    [USES_EFFECT] = "uses an effect block",
 };
 
 typedef struct call_edge_t {
@@ -294,6 +303,11 @@ static void walk(purity_t *p, const tree_t *tree, node_id_t id, bool in_clause) 
         }
         break;
     }
+    case AST_EFFECT:
+        if (!p->report) {
+            mark(p, USES_EFFECT);
+        }
+        break;
     default:
         break;
     }

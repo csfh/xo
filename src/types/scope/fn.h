@@ -79,6 +79,9 @@ typedef struct fn_info_t {
     /* True when the function contains at least one reachable `!` error return. */
     bool has_err_return;
 
+    /* True when the function contains a reachable unbound `& { ... }` that can propagate errors. */
+    bool has_unbound_effect;
+
     /* True when the function contains at least one reachable `^ value` return. */
     bool has_val_return;
 
@@ -149,6 +152,9 @@ enum : uint16_t {
      */
     RESOLVE_F_SLEEP_MS = 1u << 7,
     RESOLVE_F_NOW_MS = 1u << 8,
+
+    /* Effect node: control can fall off the end of its block (succeeding with unit). */
+    RESOLVE_F_FALLS_OFF = 1u << 9,
 };
 
 /*

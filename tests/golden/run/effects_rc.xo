@@ -1,0 +1,78 @@
+; RC values (strings, lists, shapes) across `&` effect blocks on both
+; success and failure exits, loops, nested scopes, and function propagation.
+
+/ std/io
+
+% packet {
+  ~ tag = ''
+  ~ items
+}
+
+$ make_str = (k, n) {
+  ? n < 0 {
+    ! "err:{k}:{n}"
+  }
+  ^ "ok:{k}:{n}"
+}
+
+$ make_packet = (tag, n) {
+  ? n < 0 {
+    ! "bad:{tag}:{n}"
+  }
+  ^ packet{ tag: "pkt:{tag}", items: ["a:{n}", "b:{n}"] }
+}
+
+$ build_escaped = (n) {
+  & out = {
+    $ local_s = "local:{n}"
+    $ local_xs = ["x:{n}", "y:{n}"]
+    $ p = make_packet(local_s, n)
+    ^ p
+  }
+  ^ out
+}
+
+$ prop_rc = (n) {
+  $ outer_s = "outer:{n}"
+  $ outer_xs = [outer_s, "tail:{n}"]
+  & {
+    $ inner_s = "inner:{n}"
+    $ p = make_packet(inner_s, n)
+    io.print(p.tag)
+    ^ p
+  }
+  ^ outer_xs
+}
+
+; Escaping through bound name on both success and failure exits
+io.print(build_escaped(3))
+io.print(build_escaped(-1))
+
+; Unbound propagation releasing outer + inner RC locals on error
+io.print(prop_rc(2))
+io.print(prop_rc(-2))
+
+; Loop with effect blocks allocating RC strings, lists, and shapes on every exit
+* i: 0..4 {
+  & r = {
+    $ tmp_s = "tmp:{i}"
+    $ tmp_l = [tmp_s, "item:{i}"]
+    $ got = make_str(tmp_l[0], i - 2)
+    ^ got
+  }
+  io.print(r)
+}
+
+; Nested bound + unbound blocks with live RC values across multiple scopes
+& nested_rc = {
+  $ s1 = "lvl1:{1}"
+  $ l1 = [s1, "a"]
+  & {
+    $ s2 = "lvl2:{2}"
+    $ l2 = [s2, "b"]
+    $ fail = make_str(l2[0], -9)
+    ^ fail
+  }
+  ^ l1[0]
+}
+io.print(nested_rc)

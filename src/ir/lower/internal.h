@@ -22,6 +22,18 @@ typedef struct loop_ctx_t {
 
 typedef array_t(loop_ctx_t) loop_stack_t;
 
+/* Active enclosing `&` effect block lowering target. */
+typedef struct effect_lower_ctx_t {
+    bool bound;
+    type_id_t bound_ty;
+    ir_slot_id_t bound_slot;
+    ir_block_id_t end_bb;
+    uint32_t scope_depth;
+    bool end_reachable;
+} effect_lower_ctx_t;
+
+typedef array_t(effect_lower_ctx_t) effect_lower_stack_t;
+
 /* Temporary per-block builder state during one function's lowering. */
 typedef struct blk_build_t {
     const char *label;
@@ -83,6 +95,7 @@ typedef struct lower_t {
     ir_block_id_t cur_bb;
     array_t(uint32_t) scope_stack;
     loop_stack_t loops;
+    effect_lower_stack_t effects;
     cap_snap_array_t cap_snaps;
     lw_narrow_array_t narrow_stack;
     lw_recv_array_t recv_stack;
@@ -150,6 +163,7 @@ uint16_t lw_cur_flags_of(const lower_t *l, node_id_t id);
 instance_id_t lw_cur_call_target(const lower_t *l, node_id_t id);
 ir_val_t lw_lower_str_literal(lower_t *l, node_id_t id);
 ir_val_t lw_lower_expr(lower_t *l, node_id_t id);
+ir_val_t lw_lower_effect_rhs(lower_t *l, node_id_t expr_id, type_id_t *out_ty, bool need_val);
 void lw_lower_block(lower_t *l, node_id_t block_id);
 void lw_lower_stmts(lower_t *l, node_id_t container_id);
 void lw_store_symbol(lower_t *l, symbol_id_t sym_id, ir_val_t val);

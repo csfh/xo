@@ -214,6 +214,7 @@ void xo_strbuf_f64(xo_strbuf_t *sb, double val);
 void xo_strbuf_bool(xo_strbuf_t *sb, uint8_t val);
 char *xo_strbuf_finish_region(xo_strbuf_t *sb, xo_region_t *r, int64_t *out_len);
 char *xo_strbuf_finish_rc(xo_strbuf_t *sb, int64_t *out_len);
+void xo_strbuf_eprint_destroy(xo_strbuf_t *sb);
 void xo_strbuf_destroy(xo_strbuf_t *sb);
 
 /*

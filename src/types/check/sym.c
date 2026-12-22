@@ -309,7 +309,7 @@ bool ck_is_printable_type(const type_table_t *types, type_id_t ty) {
             return false;
         }
         for (uint32_t i = 0; i < us->nvariants; i++) {
-            if (!ck_is_printable_type(types, us->variants[i])) {
+            if (us->variants[i] != TYPE_UNIT && !ck_is_printable_type(types, us->variants[i])) {
                 return false;
             }
         }
@@ -366,15 +366,32 @@ bool ck_sum_supports_eq(const checker_t *k, type_id_t ty) {
     return sum_eq_rec(k, ty, 0);
 }
 
-/* Unifies two shape or union types into their canonical flattened union type. */
+static bool is_shape_or_shape_union(const type_table_t *types, type_id_t ty) {
+    if (type_is_shape(types, ty)) {
+        return true;
+    }
+    if (!type_is_union(types, ty)) {
+        return false;
+    }
+    const union_sig_t *us = type_union_sig(types, ty);
+    if (us == nullptr) {
+        return false;
+    }
+    for (uint32_t i = 0; i < us->nvariants; i++) {
+        if (!type_is_shape(types, us->variants[i])) {
+            return false;
+        }
+    }
+    return true;
+}
+
+/* Unifies two shape or shape-union types into their canonical flattened union type. */
 type_id_t ck_unify_shape_types(checker_t *k, type_id_t a, type_id_t b) {
     if (a == b) {
         return a;
     }
     const type_table_t *types = &k->c->types;
-    bool a_sum = type_is_shape(types, a) || type_is_union(types, a);
-    bool b_sum = type_is_shape(types, b) || type_is_union(types, b);
-    if (!a_sum || !b_sum) {
+    if (!is_shape_or_shape_union(types, a) || !is_shape_or_shape_union(types, b)) {
         return TYPE_NONE;
     }
     type_id_t pair[2] = {a, b};

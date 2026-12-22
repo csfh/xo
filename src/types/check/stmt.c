@@ -126,8 +126,129 @@ type_id_t ck_check_assigned(checker_t *k, node_id_t value, type_id_t target) {
                                   : TYPE_NONE);
 }
 
+static void check_err_return(checker_t *k, node_id_t id, node_id_t expr, type_id_t type);
+static void check_literal_err_return(checker_t *k, node_id_t id, node_id_t value);
+
+static bool in_effect_block(const checker_t *k) {
+    return k->effects.len > k->effect_base;
+}
+
+static effect_ctx_t *find_bound_effect(checker_t *k) {
+    for (size_t i = k->effects.len; i > k->effect_base; i--) {
+        if (k->effects.items[i - 1].bound) {
+            return &k->effects.items[i - 1];
+        }
+    }
+    return nullptr;
+}
+
+static void effect_add_exit_type(checker_t *k, effect_ctx_t *eff, node_id_t at_id,
+                                 node_id_t expr_id, type_id_t ty) {
+    if (ty == TYPE_ERROR) {
+        eff->saw_error = true;
+        return;
+    }
+    if (ty == TYPE_UNKNOWN) {
+        eff->saw_unknown = true;
+        ck_saw_unknown(k);
+        return;
+    }
+    if (type_fn_node(&k->c->types, ty) != NODE_NONE &&
+        ck_fn_has_captures(k, type_fn_node(&k->c->types, ty))) {
+        ty = ck_wrap_escaping_closure(k, expr_id != NODE_NONE ? expr_id : at_id, ty, TYPE_NONE);
+        if (ty == TYPE_ERROR) {
+            eff->saw_error = true;
+            return;
+        }
+        if (ty == TYPE_UNKNOWN) {
+            eff->saw_unknown = true;
+            ck_saw_unknown(k);
+            return;
+        }
+    }
+    for (size_t i = 0; i < eff->exit_types.len; i++) {
+        if (eff->exit_types.items[i] == ty) {
+            return;
+        }
+    }
+    if (!array_push(k->c->arena, &eff->exit_types, ty)) {
+        ck_set_oom(k);
+    }
+}
+
+static void record_effect_err(checker_t *k, node_id_t at_id, node_id_t expr_id, type_id_t err_ty) {
+    effect_ctx_t *bound = find_bound_effect(k);
+    if (bound != nullptr) {
+        effect_add_exit_type(k, bound, at_id, expr_id, err_ty);
+        return;
+    }
+    if (ck_is_main(k->inst)) {
+        return;
+    }
+    if (!k->inst->has_err_return) {
+        k->inst->has_err_return = true;
+        k->inst->return_type = TYPE_UNKNOWN;
+        ck_saw_unknown(k);
+    }
+    if (expr_id != NODE_NONE && ck_int_literal(k, expr_id) != NODE_NONE) {
+        check_literal_err_return(k, at_id, expr_id);
+    } else {
+        check_err_return(k, at_id, expr_id, err_ty);
+    }
+}
+
+/*
+ * Checks an expression in an auto-unwrap position inside an `&` effect block
+ * (`$`/`~` RHS, expression statement, or `^` operand). A direct or method call
+ * returning `result(Ok, Err)` is unwrapped to `Ok`, recording `Err` on the
+ * enclosing bound effect block or propagating to the enclosing function.
+ */
+type_id_t ck_check_effect_rhs(checker_t *k, node_id_t expr_id, type_id_t hint) {
+    if (in_effect_block(k)) {
+        const ast_node_t *expr = ast_get(k->c->ast, expr_id);
+        if (expr != nullptr && expr->kind == AST_CALL) {
+            type_id_t raw = ck_check_expr_hint(k, expr_id, TYPE_NONE);
+            if (raw == TYPE_UNKNOWN) {
+                effect_ctx_t *bound = find_bound_effect(k);
+                if (bound != nullptr) {
+                    bound->saw_unknown = true;
+                }
+                ck_saw_unknown(k);
+                return TYPE_UNKNOWN;
+            }
+            if (raw == TYPE_ERROR) {
+                effect_ctx_t *bound = find_bound_effect(k);
+                if (bound != nullptr) {
+                    bound->saw_error = true;
+                }
+                return TYPE_ERROR;
+            }
+            if (type_is_result(&k->c->types, raw)) {
+                const result_sig_t *rs = type_result_sig(&k->c->types, raw);
+                if (rs == nullptr) {
+                    return TYPE_ERROR;
+                }
+                record_effect_err(k, expr_id, NODE_NONE, rs->err);
+                return rs->ok;
+            }
+            return raw;
+        }
+    }
+    return ck_check_expr_hint(k, expr_id, hint);
+}
+
+type_id_t ck_check_effect_assigned(checker_t *k, node_id_t value, type_id_t target) {
+    if (in_effect_block(k)) {
+        const ast_node_t *expr = ast_get(k->c->ast, value);
+        if (expr != nullptr && expr->kind == AST_CALL) {
+            return ck_check_effect_rhs(k, value, TYPE_NONE);
+        }
+    }
+    return ck_check_assigned(k, value, target);
+}
+
 /* Checks one item of a `$`, `~`, or `#` statement. */
-static void check_bind_item(checker_t *k, node_id_t id) {
+static void check_bind_item(checker_t *k, ast_kind_t stmt_kind, node_id_t id) {
     const ast_node_t *item = ast_get(k->c->ast, id);
     if (item == nullptr || item->kind != AST_BIND_ITEM) {
         return;
@@ -135,7 +256,7 @@ static void check_bind_item(checker_t *k, node_id_t id) {
     symbol_id_t symbol = k->c->names.symbol_of[id];
     if ((k->c->names.flags[id] & RESOLVE_F_ASSIGN) != 0) {
         type_id_t target = ck_symbol_type(k, symbol);
-        type_id_t value = ck_check_assigned(k, item->b, target);
+        type_id_t value = ck_check_effect_assigned(k, item->b, target);
         ck_set_type(k, id, target);
         ck_check_assign_types(k, id, symbol, target, value);
         return;
@@ -143,7 +264,11 @@ static void check_bind_item(checker_t *k, node_id_t id) {
     type_id_t shint = (k->sym_hints != nullptr && symbol != SYMBOL_NONE)
                           ? ck_unwrap_pending(k, k->sym_hints[symbol])
                           : TYPE_NONE;
-    type_id_t type = item->b == NODE_NONE ? TYPE_ERROR : ck_check_expr_hint(k, item->b, shint);
+    type_id_t type = TYPE_ERROR;
+    if (item->b != NODE_NONE) {
+        type = stmt_kind == AST_HASH_BIND ? ck_check_expr_hint(k, item->b, shint)
+                                          : ck_check_effect_rhs(k, item->b, shint);
+    }
     if (shint != TYPE_NONE && ck_is_callable_type(&k->c->types, type) &&
         ck_is_callable_type(&k->c->types, shint)) {
         if (type_is_closure(&k->c->types, shint)) {
@@ -288,16 +413,14 @@ static void check_err_return(checker_t *k, node_id_t id, node_id_t expr, type_id
 /* Folds the type of one `^` into the current instance's return (or ok) type. */
 static void check_return(checker_t *k, node_id_t id, node_id_t expr, type_id_t type) {
     fn_instance_t *inst = k->inst;
-    const fn_info_t *info = ck_inst_info(k, inst);
-    bool is_res = info->has_err_return && !ck_is_main(inst);
+    bool is_res = inst->has_err_return && !ck_is_main(inst);
     type_id_t *slot = is_res ? &inst->ok_type : &inst->return_type;
     fold_return_slot(k, id, expr, type, slot, &inst->returned_unknown, false);
 }
 
 static void check_literal_return(checker_t *k, node_id_t id, node_id_t value) {
     fn_instance_t *inst = k->inst;
-    const fn_info_t *info = ck_inst_info(k, inst);
-    type_id_t cur = (info->has_err_return && !ck_is_main(inst)) ? inst->ok_type : inst->return_type;
+    type_id_t cur = (inst->has_err_return && !ck_is_main(inst)) ? inst->ok_type : inst->return_type;
     if (cur == TYPE_ERROR) {
         (void)ck_literal_pending(k, value);
         return;
@@ -482,6 +605,12 @@ static void check_match(checker_t *k, node_id_t id, const ast_node_t *node) {
             const union_sig_t *us = type_union_sig(&k->c->types, subject);
             if (us != nullptr) {
                 for (uint32_t v = 0; v < us->nvariants; v++) {
+                    if (!type_is_shape(&k->c->types, us->variants[v])) {
+                        REPORT(k, id,
+                               "non-exhaustive match on %s: missing ':' arm for non-shape variant %s",
+                               ck_tname(k, subject, a), ck_tname(k, us->variants[v], b));
+                        continue;
+                    }
                     shape_id_t vsid = type_shape_id(&k->c->types, us->variants[v]);
                     bool found = false;
                     for (size_t c = 0; c < covered.len; c++) {
@@ -525,14 +654,14 @@ static void check_stmt(checker_t *k, node_id_t id) {
         ck_check_shape_methods(k, id);
         break;
     case AST_EXPR_STMT:
-        ck_check_expr(k, node->a);
+        (void)ck_check_effect_rhs(k, node->a, TYPE_NONE);
         break;
     case AST_TILDE_BIND:
     case AST_DOLLAR_BIND:
     case AST_HASH_BIND: {
         node_list_t items = ast_kids(k->c->ast, id);
         for (uint32_t i = 0; i < items.len && !k->c->oom; i++) {
-            check_bind_item(k, items.items[i]);
+            check_bind_item(k, node->kind, items.items[i]);
         }
         break;
     }
@@ -545,12 +674,12 @@ static void check_stmt(checker_t *k, node_id_t id) {
             break;
         }
         if ((k->c->names.flags[node->a] & RESOLVE_F_ASSIGN) == 0) {
-            ck_check_expr(k, node->b);
+            (void)ck_check_effect_rhs(k, node->b, TYPE_NONE);
             break;
         }
         symbol_id_t symbol = k->c->names.symbol_of[node->a];
         type_id_t target = ck_symbol_type(k, symbol);
-        type_id_t value = ck_check_assigned(k, node->b, target);
+        type_id_t value = ck_check_effect_assigned(k, node->b, target);
         ck_set_type(k, node->a, target);
         ck_check_assign_types(k, id, symbol, target, value);
         break;
@@ -566,6 +695,15 @@ static void check_stmt(checker_t *k, node_id_t id) {
         ck_check_block(k, node->b);
         break;
     case AST_RETURN:
+        if (in_effect_block(k)) {
+            effect_ctx_t *eff = &k->effects.items[k->effects.len - 1];
+            type_id_t val_ty =
+                node->a == NODE_NONE ? TYPE_UNIT : ck_check_effect_rhs(k, node->a, TYPE_NONE);
+            if (eff->bound) {
+                effect_add_exit_type(k, eff, id, node->a, val_ty);
+            }
+            break;
+        }
         /*
          * `^ value` returns the value; a bare `^` returns unit (with a
          * `^ value` too it would be "none", and the return type is
@@ -574,8 +712,7 @@ static void check_stmt(checker_t *k, node_id_t id) {
         if (node->a != NODE_NONE && ck_int_literal(k, node->a) != NODE_NONE) {
             check_literal_return(k, id, node->a);
         } else {
-            const fn_info_t *finfo = ck_inst_info(k, k->inst);
-            type_id_t cur_ret = (finfo->has_err_return && !ck_is_main(k->inst))
+            type_id_t cur_ret = (k->inst->has_err_return && !ck_is_main(k->inst))
                                     ? k->inst->ok_type
                                     : k->inst->return_type;
             type_id_t rhint = (type_is_list(&k->c->types, cur_ret) ||
@@ -587,6 +724,19 @@ static void check_stmt(checker_t *k, node_id_t id) {
         }
         break;
     case AST_ERR_RETURN:
+        if (in_effect_block(k)) {
+            effect_ctx_t *bound = find_bound_effect(k);
+            if (bound != nullptr) {
+                type_id_t ety = ck_check_expr(k, node->a);
+                effect_add_exit_type(k, bound, id, node->a, ety);
+                break;
+            }
+            if (!ck_is_main(k->inst) && !k->inst->has_err_return) {
+                k->inst->has_err_return = true;
+                k->inst->return_type = TYPE_UNKNOWN;
+                ck_saw_unknown(k);
+            }
+        }
         if (node->a != NODE_NONE && ck_int_literal(k, node->a) != NODE_NONE) {
             check_literal_err_return(k, id, node->a);
         } else {
@@ -597,6 +747,52 @@ static void check_stmt(checker_t *k, node_id_t id) {
             check_err_return(k, id, node->a, ck_check_expr_hint(k, node->a, ehint));
         }
         break;
+    case AST_EFFECT: {
+        bool is_bound = node->a != NODE_NONE;
+        effect_ctx_t ctx = {.node = id, .bound = is_bound};
+        if (!array_push(k->c->arena, &k->effects, ctx)) {
+            ck_set_oom(k);
+            break;
+        }
+        ck_check_block(k, node->b);
+        effect_ctx_t done = k->effects.items[--k->effects.len];
+        if (!is_bound) {
+            break;
+        }
+        if ((k->c->names.flags[id] & RESOLVE_F_FALLS_OFF) != 0) {
+            effect_add_exit_type(k, &done, id, NODE_NONE, TYPE_UNIT);
+        }
+        type_id_t bound_ty = TYPE_ERROR;
+        if (done.saw_error) {
+            bound_ty = TYPE_ERROR;
+        } else if (done.saw_unknown) {
+            bound_ty = TYPE_UNKNOWN;
+            ck_saw_unknown(k);
+        } else if (done.exit_types.len == 0) {
+            bound_ty = TYPE_UNIT;
+        } else {
+            bound_ty = type_union(&k->c->types, done.exit_types.items,
+                                  (uint32_t)done.exit_types.len);
+            if (bound_ty == TYPE_NONE) {
+                ck_set_oom(k);
+                bound_ty = TYPE_ERROR;
+            }
+        }
+        if (bound_ty == TYPE_UNIT) {
+            str_t name = ast_node_text(k->c->ast, node->a);
+            REPORT(k, id, "cannot bind a value of type unit to '%.*s'", STR_ARG(name));
+            bound_ty = TYPE_ERROR;
+        }
+        symbol_id_t sym_id = k->c->names.symbol_of[id];
+        if (sym_id != SYMBOL_NONE) {
+            const symbol_t *sym = &k->c->names.symbols.items[sym_id];
+            if (sym->fn == k->inst->key.fn.node) {
+                k->inst->slot_types[sym->slot.index] = bound_ty;
+            }
+        }
+        ck_set_type(k, id, bound_ty);
+        break;
+    }
     case AST_LOOP:
         ck_check_loop_invariants(k, id);
         if (node->a != NODE_NONE) {

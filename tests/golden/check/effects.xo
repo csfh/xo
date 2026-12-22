@@ -1,0 +1,165 @@
+; `&` effect blocks: success/failure typing, same-type and union bindings,
+; unbound propagation, nested bound/unbound blocks, non-unwrapped matches and
+; values, method calls, and closures inside effect blocks.
+
+% ok_box {
+  ~ v = 0
+}
+
+% err_box {
+  ~ code = 0
+}
+
+% checker {
+  ~ limit = 10
+}
+
+@ checker {
+  $ check = (n) {
+    ? n > .limit {
+      ! 'too big'
+    }
+    ^ n
+  }
+}
+
+$ div = (a, b) {
+  ? b == 0 {
+    ! 'div by zero'
+  }
+  ^ a / b
+}
+
+$ validate = (n) {
+  ? n < 0 {
+    ! 'negative'
+  }
+}
+
+$ box_op = (n) {
+  ? n < 0 {
+    ! err_box{ code: 1 }
+  }
+  ^ ok_box{ v: n }
+}
+
+; Success-only typing
+& ok_only = {
+  $ a = 1
+  ^ a + 2
+}
+
+; Failure-only typing
+& fail_only = {
+  ! 'always fails'
+}
+
+; Same-type binding: success str + error str -> str
+& same_ty = {
+  $ q = div(10, 2)
+  ^ "q={q}"
+}
+
+; Union binding: success i64 + error str -> union(i64, str)
+& union_ty = {
+  $ q = div(10, 2)
+  ^ q
+}
+
+; Union of shapes from bound effect block
+& shape_uni = {
+  $ b = box_op(5)
+  ^ b
+}
+
+; Fallthrough succeeds with unit -> union(unit, str)
+& fall_uni = {
+  validate(5)
+}
+
+; Unwrap on `~` binding, `~` reassignment, expr stmt, `^`, and method call
+& multi_pos = {
+  ~ acc = div(20, 2)
+  ~ acc = div(acc, 2)
+  validate(acc)
+  $ ck = checker{ limit: 10 }
+  ^ ck.check(acc)
+}
+
+; Match inside effect block is NOT unwrapped; result stays a result
+& match_kept = {
+  | div(10, 0) {
+    $ v {
+      ^ v
+    }
+    ! e {
+      ^ 0
+    }
+  }
+}
+
+; Result stored in list or bound via non-call name is NOT unwrapped
+& kept_val = {
+  $ rs = [div(10, 2)]
+  $ first = rs[0]
+  ^ first
+}
+
+; Closure inside effect block: `^` inside closure belongs to the closure
+& with_closure = {
+  $ f = (x) {
+    ^ x + 1
+  }
+  ^ f(41)
+}
+
+; Unbound propagation inside a function makes it result-shaped
+$ prop_val = (a, b) {
+  & {
+    $ q = div(a, b)
+    ^ q
+  }
+  ^ a + b
+}
+
+$ prop_unit = (n) {
+  & {
+    validate(n)
+  }
+}
+
+; Nested blocks: bound inside unbound does NOT make outer result-shaped
+$ inner_bound_keeps_plain = (n) {
+  & {
+    & caught = {
+      $ q = div(10, n)
+      ^ q
+    }
+    ^ caught
+  }
+  ^ 7
+}
+
+; Nested blocks: unbound inside bound stops outer bound block
+& outer_catches_inner = {
+  & {
+    $ q = div(10, 0)
+    ^ q
+  }
+  ^ 99
+}
+
+; Nested blocks: unbound inside unbound propagates to enclosing function
+$ double_unbound = (n) {
+  & {
+    & {
+      validate(n)
+    }
+  }
+  ^ n
+}
+
+$ p1 = prop_val(10, 2)
+$ p2 = prop_unit(1)
+$ p3 = inner_bound_keeps_plain(0)
+$ p4 = double_unbound(3)

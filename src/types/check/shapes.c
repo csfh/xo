@@ -30,7 +30,8 @@ type_id_t ck_check_field_value(checker_t *k, shape_id_t sid, const shape_member_
         }
     }
 
-    type_id_t vty = ck_check_expr_hint(k, val_id, ft);
+    type_id_t vty = is_assign ? ck_check_effect_rhs(k, val_id, ft)
+                              : ck_check_expr_hint(k, val_id, ft);
     if (vty == TYPE_UNIT) {
         REPORT(k, val_id, "cannot %s field '%.*s' with a value of type unit",
                is_assign ? "assign" : "initialize", STR_ARG(mem->name));

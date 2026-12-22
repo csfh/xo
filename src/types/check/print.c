@@ -70,9 +70,11 @@ bool check_print(const check_t *check, FILE *out) {
             symbol_id_t symbol = check->names.symbol_of[id];
             if (node->kind == AST_CALL && inst->targets[j] != INSTANCE_NONE) {
                 fprintf(out, " -> instance %" PRIu32, inst->targets[j]);
-            } else if (node->kind == AST_BIND_ITEM && symbol != SYMBOL_NONE) {
+            } else if ((node->kind == AST_BIND_ITEM || node->kind == AST_EFFECT) &&
+                       symbol != SYMBOL_NONE) {
                 const symbol_t *sym = &check->names.symbols.items[symbol];
-                bool assign = (check->names.flags[id] & RESOLVE_F_ASSIGN) != 0;
+                bool assign = node->kind == AST_BIND_ITEM &&
+                              (check->names.flags[id] & RESOLVE_F_ASSIGN) != 0;
                 fprintf(out, " %s", assign ? "assign" : bind_kind_name(sym->kind));
                 print_symbol(out, check, symbol, true);
             } else if (node->kind == AST_IDENT && symbol != SYMBOL_NONE) {

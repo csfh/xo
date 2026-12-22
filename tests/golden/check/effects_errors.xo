@@ -1,0 +1,81 @@
+; Error diagnostics for `&` effect blocks, plus spawn/join still unsupported.
+
+$ fail_str = (n) {
+  ? n == 0 {
+    ! 'zero'
+  }
+  ^ n
+}
+
+$ fail_int = (n) {
+  ? n == 0 {
+    ! 404
+  }
+  ^ n
+}
+
+; Error-type mismatch between unbound effect block and explicit `!`
+$ mismatch_explicit = (n) {
+  ? n < 0 {
+    ! 1
+  }
+  & {
+    $ v = fail_str(n)
+    ^ v
+  }
+  ^ n
+}
+
+; Error-type mismatch between two unwrapped calls in an unbound block
+$ mismatch_two = (n) {
+  & {
+    $ a = fail_str(n)
+    $ b = fail_int(a)
+    ^ b
+  }
+  ^ n
+}
+
+; Cannot bind unit to bound effect name
+& unit_bound = {
+  $ x = 1
+}
+
+; Bound name is immutable (like `$`)
+& immut = {
+  ^ 10
+}
+~ immut = 20
+
+; Bound name is not visible inside its own block
+& self_ref = {
+  ^ self_ref
+}
+
+; Locals inside effect block are not visible outside
+& {
+  $ hidden = 1
+}
+$ leak = hidden
+
+; Contract purity: cannot call a function containing an effect block
+$ uses_eff = (n) {
+  & r = {
+    ^ n
+  }
+  ^ r
+}
+
+$ bad_contract = (n)
+  ? uses_eff(n) > 0
+{
+  ^ n
+}
+
+; Spawn and join remain unsupported
++ spawned = fail_str(1)
+- spawned
+
+$ r1 = mismatch_explicit(1)
+$ r2 = mismatch_two(1)
+$ r3 = bad_contract(1)

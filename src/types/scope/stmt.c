@@ -119,7 +119,9 @@ static void resolve_stmt(resolver_t *r, node_id_t id) {
     /* Unreachable code adds nothing to the function's returns. */
     bool live = r->dead == 0;
     if (node->kind == AST_ERR_RETURN) {
-        r->fn->error_return = r->fn->error_return || live;
+        if (r->fn->bound_effect_depth == 0) {
+            r->fn->error_return = r->fn->error_return || live;
+        }
         if (sc_enter(r, id)) {
             sc_resolve_expr(r, node->a);
             sc_leave(r);
@@ -130,7 +132,7 @@ static void resolve_stmt(resolver_t *r, node_id_t id) {
     if (unsupported != nullptr) {
         REPORT(r, id, "%s", unsupported);
         if (live && (node->kind == AST_LOOP || node->kind == AST_SPAWN ||
-                     node->kind == AST_JOIN || node->kind == AST_EFFECT)) {
+                     node->kind == AST_JOIN)) {
             r->fn->cut = true;
         }
         return;
@@ -159,11 +161,15 @@ static void resolve_stmt(resolver_t *r, node_id_t id) {
         break;
     case AST_RETURN:
         /*
-         * `^ value` returns; a bare `^` (a == NODE_NONE) returns unit, or
-         * "none" in a function that also has a `^ value` (see
-         * sc_report_option_shape()).
+         * Inside an `&` effect block, `^` ends the block rather than the
+         * enclosing function. Outside one, `^ value` returns and a bare `^`
+         * returns unit (or "none" in a function that also returns values).
          */
-        if (!live) {
+        if (r->fn->effect_depth > 0) {
+            if (live) {
+                r->fn->effect_has_return = true;
+            }
+        } else if (!live) {
             /* Unreachable: not one of the function's returns. */
             r->fn->dead_value_return = r->fn->dead_value_return || node->a != NODE_NONE;
         } else if (node->a == NODE_NONE) {
@@ -173,6 +179,37 @@ static void resolve_stmt(resolver_t *r, node_id_t id) {
         }
         sc_resolve_expr(r, node->a);
         break;
+    case AST_EFFECT: {
+        bool is_bound = node->a != NODE_NONE;
+        if (!is_bound && r->fn->bound_effect_depth == 0 && live) {
+            r->fn->has_unbound_effect = true;
+        }
+        bool outer_eff_ret = r->fn->effect_has_return;
+        r->fn->effect_depth++;
+        if (is_bound) {
+            r->fn->bound_effect_depth++;
+        }
+        r->fn->effect_has_return = false;
+        resolve_block(r, node->b);
+        bool eff_has_ret = r->fn->effect_has_return;
+        bool body_completes = sc_walked_completes(r, node->b);
+        if (body_completes) {
+            r->out->flags[id] |= RESOLVE_F_FALLS_OFF;
+        }
+        r->reach[id] = REACH_WALKED | ((is_bound || body_completes || eff_has_ret) ? REACH_COMPLETES : 0);
+        r->fn->effect_has_return = outer_eff_ret;
+        if (is_bound) {
+            r->fn->bound_effect_depth--;
+        }
+        r->fn->effect_depth--;
+        if (is_bound) {
+            const ast_node_t *name_node = ast_get(r->ast, node->a);
+            if (name_node != nullptr && name_node->kind == AST_IDENT) {
+                (void)sc_declare(r, node->a, id, BIND_DOLLAR, NODE_NONE);
+            }
+        }
+        break;
+    }
     case AST_EXPR_STMT:
         sc_resolve_expr(r, node->a);
         break;
@@ -497,8 +534,13 @@ void sc_resolve_stmts(resolver_t *r, node_id_t block) {
             stop = id;
             break;
         case AST_ERR_RETURN:
-            /* Outside a function a `!` was reported and leaves nothing. */
-            stop = r->fn->fn != 0 ? id : NODE_NONE;
+            /* Inside a function or effect block, `!` ends the current block. */
+            stop = (r->fn->fn != 0 || r->fn->effect_depth > 0) ? id : NODE_NONE;
+            break;
+        case AST_EFFECT:
+            if (stmt->a == NODE_NONE && !sc_walked_completes(r, id)) {
+                stop = id;
+            }
             break;
         case AST_BREAK:
         case AST_CONTINUE:
