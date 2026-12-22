@@ -493,8 +493,8 @@ static type_id_t resolve_group(checker_t *k, node_id_t at, fn_group_t *g) {
         } else if (ret != rty) {
             char a[32];
             char b[32];
-            REPORT(k, at, "incompatible function return types: %s and %s",
-                   ck_tname(k, rty, a), ck_tname(k, ret, b));
+            REPORT_PERSIST(k, k->inst, at, "incompatible function return types: %s and %s",
+                           ck_tname(k, rty, a), ck_tname(k, ret, b));
             saw_err = true;
         }
     }
@@ -522,9 +522,10 @@ static bool set_group_args(checker_t *k, node_id_t at, fn_group_t *g,
                            const type_id_t *args, uint32_t nargs) {
     if (g->nparams != nargs) {
         if (!g->arity_mismatch) {
-            REPORT(k, at, "function takes %" PRIu32 " argument%s, but %" PRIu32 " %s given",
-                   g->nparams, g->nparams == 1 ? "" : "s", nargs,
-                   nargs == 1 ? "was" : "were");
+            REPORT_PERSIST(k, k->inst, at,
+                           "function takes %" PRIu32 " argument%s, but %" PRIu32 " %s given",
+                           g->nparams, g->nparams == 1 ? "" : "s", nargs,
+                           nargs == 1 ? "was" : "were");
             g->arity_mismatch = true;
         }
         g->has_error = true;
@@ -535,8 +536,9 @@ static bool set_group_args(checker_t *k, node_id_t at, fn_group_t *g,
             if (g->args[i] != args[i]) {
                 char a[32];
                 char b[32];
-                REPORT(k, at, "mismatched function argument type: %s, expected %s",
-                       ck_tname(k, args[i], a), ck_tname(k, g->args[i], b));
+                REPORT_PERSIST(k, k->inst, at,
+                               "mismatched function argument type: %s, expected %s",
+                               ck_tname(k, args[i], a), ck_tname(k, g->args[i], b));
                 g->has_error = true;
                 return false;
             }

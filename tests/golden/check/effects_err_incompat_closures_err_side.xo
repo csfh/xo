@@ -1,0 +1,31 @@
+; Incompatible closures leaving a bound `&` block on the `!` side, matched
+; with `|` and called in the `!` arm must report the mismatch once.
+
+/ std/io
+
+$ mk = (n) {
+  & out = {
+    ? n == 1 {
+      ! (x) {
+        ^ x * 2
+      }
+    }
+    ? n == 2 {
+      ! (x) {
+        ^ 'str'
+      }
+    }
+    ^ n
+  }
+  ^ out
+}
+
+io.print('before')
+| mk(1) {
+  $ v {
+    io.print(v)
+  }
+  ! f {
+    io.print(f(3))
+  }
+}

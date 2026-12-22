@@ -1,0 +1,1 @@
+tests/golden/check/effects_err_incompat_closures_err_side.xo:29:14: error: incompatible function return types: str and i64

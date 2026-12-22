@@ -1,0 +1,35 @@
+; Bound `&` block yielding two closures when the `$` arm does not call the
+; payload must still report that parameter types cannot be inferred.
+
+/ std/io
+
+$ div = (a, b) {
+  ? b == 0 {
+    ! 'zero'
+  }
+  ^ a / b
+}
+
+$ mk = (n) {
+  & out = {
+    $ q = div(10, n)
+    ? q == 5 {
+      ^ (x) {
+        ^ x * 2
+      }
+    }
+    ^ (x) {
+      ^ 'str'
+    }
+  }
+  ^ out
+}
+
+| mk(2) {
+  $ f {
+    io.print('ok')
+  }
+  ! e {
+    io.print(e)
+  }
+}

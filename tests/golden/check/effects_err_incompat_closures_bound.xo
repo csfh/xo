@@ -1,0 +1,36 @@
+; Bound `&` block yielding incompatible closures, bound to a name first
+; (`$ r = mk(2)`) and then matched and called must report the mismatch once.
+
+/ std/io
+
+$ div = (a, b) {
+  ? b == 0 {
+    ! 'zero'
+  }
+  ^ a / b
+}
+
+$ mk = (n) {
+  & out = {
+    $ q = div(10, n)
+    ? q == 5 {
+      ^ (x) {
+        ^ x * 2
+      }
+    }
+    ^ (x) {
+      ^ 'str'
+    }
+  }
+  ^ out
+}
+
+$ r = mk(2)
+| r {
+  $ f {
+    io.print(f(3))
+  }
+  ! e {
+    io.print(e)
+  }
+}

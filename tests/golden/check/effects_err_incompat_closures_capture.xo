@@ -1,0 +1,35 @@
+; Bound `&` block yielding two capturing closures with incompatible return
+; types must report the mismatch once when matched and called.
+
+/ std/io
+
+$ div = (a, b) {
+  ? b == 0 {
+    ! 'zero'
+  }
+  ^ a / b
+}
+
+$ mk = (n) {
+  & out = {
+    $ q = div(10, n)
+    ? q == 5 {
+      ^ (x) {
+        ^ x * n
+      }
+    }
+    ^ (x) {
+      ^ "n={n}"
+    }
+  }
+  ^ out
+}
+
+| mk(2) {
+  $ f {
+    io.print(f(3))
+  }
+  ! e {
+    io.print(e)
+  }
+}

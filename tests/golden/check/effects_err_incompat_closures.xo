@@ -1,0 +1,36 @@
+; Bound `&` block yielding two closures with incompatible return types,
+; matched with `|` and called in the `$` arm must report the mismatch once.
+
+/ std/io
+
+$ div = (a, b) {
+  ? b == 0 {
+    ! 'zero'
+  }
+  ^ a / b
+}
+
+$ mk = (n) {
+  & out = {
+    $ q = div(10, n)
+    ? q == 5 {
+      ^ (x) {
+        ^ x * 2
+      }
+    }
+    ^ (x) {
+      ^ 'str'
+    }
+  }
+  ^ out
+}
+
+io.print('before')
+| mk(2) {
+  $ f {
+    io.print(f(3))
+  }
+  ! e {
+    io.print(e)
+  }
+}
