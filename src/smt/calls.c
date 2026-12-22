@@ -290,9 +290,9 @@ static void register_callee_spawn_writers(smt_frame_t *f, const ir_fn_t *fn,
             }
         }
         if (w->len) {
-            smt_add_writer(e, &f->st.len[list], UINT32_MAX, frame_uid, ref, why);
+            smt_add_writer(e, &f->st.len[list], UINT32_MAX, frame_uid, ref, f->pc, why);
         }
-        smt_add_writer(e, &f->st.data[list], UINT32_MAX, frame_uid, ref, why);
+        smt_add_writer(e, &f->st.data[list], UINT32_MAX, frame_uid, ref, f->pc, why);
     }
 }
 
@@ -576,37 +576,53 @@ static void keep_apart(smt_frame_t *f, const ir_inst_t *in, const ir_fn_t *calle
 static bool type_holds_elem_list(const ir_module_t *mod, type_id_t type, type_id_t elem,
                                  uint32_t depth);
 
+static void add_cond(smt_enc_t *e, const char **acc, const char *c) {
+    if (c == nullptr || strcmp(c, "false") == 0) {
+        return;
+    }
+    if (*acc == nullptr || strcmp(c, "true") == 0) {
+        *acc = c;
+        return;
+    }
+    if (strcmp(*acc, "true") == 0 || strcmp(*acc, c) == 0) {
+        return;
+    }
+    *acc = smt_define(e, "Bool", smt_fmt(e->arena, "(or %s %s)", *acc, c));
+}
+
 /*
- * Returns the doubt reason if any live concurrent list writer in `f->st` may
- * alias a list reachable by `fn` (via its arguments, captures, or indirect
- * calls) and `fn` reads the heap; otherwise NULL.
+ * Returns the combined SMT Bool condition under which any live concurrent list
+ * writer in `f->st` may alias a list reachable by `fn` (via its arguments,
+ * captures, or indirect calls) and `fn` reads that heap partition; sets
+ * `*out_why` to the first matching writer's reason. Returns NULL if none.
  */
-static const char *call_live_writer(const smt_frame_t *f, const ir_fn_t *fn,
-                                    const smt_sym_t *args, uint32_t nargs) {
-    const smt_enc_t *e = f->e;
+static const char *call_live_writer(smt_frame_t *f, const ir_fn_t *fn,
+                                    const smt_sym_t *args, uint32_t nargs,
+                                    const char **out_why) {
+    smt_enc_t *e = f->e;
     const ir_module_t *mod = e->prog->mod;
     const smt_fx_t *fx = &e->prog->fx[fn->id];
     if ((!fx->reads_heap && !fx->indirect) || e->prog->nlists == 0) {
         return nullptr;
     }
+    const char *acc = nullptr;
     if (fn->ncaptures > 0 || fx->indirect) {
         bool rd = fx->reads_data || fx->indirect;
         bool rl = fx->reads_len || fx->indirect;
         for (uint32_t list = 0; list < e->prog->nlists; list++) {
             if (rd) {
-                const smt_writer_t *w = smt_live_writer(e, &f->st.data[list], nullptr);
-                if (w != nullptr) {
-                    return w->why;
-                }
+                add_cond(e, &acc,
+                         smt_live_writer_cond(e, &f->st.data[list], nullptr, out_why));
             }
             if (rl) {
-                const smt_writer_t *w = smt_live_writer(e, &f->st.len[list], nullptr);
-                if (w != nullptr) {
-                    return w->why;
-                }
+                add_cond(e, &acc,
+                         smt_live_writer_cond(e, &f->st.len[list], nullptr, out_why));
+            }
+            if (acc != nullptr && strcmp(acc, "true") == 0) {
+                return "true";
             }
         }
-        return nullptr;
+        return acc;
     }
     for (uint32_t i = 0; i < nargs && i < fn->nparams; i++) {
         type_id_t pt = fn->slots.items[fn->params[i]].type;
@@ -619,20 +635,17 @@ static const char *call_live_writer(const smt_frame_t *f, const ir_fn_t *fn,
                 continue;
             }
             if (fx->reads_data) {
-                const smt_writer_t *w = smt_live_writer(e, &f->st.data[list], ref);
-                if (w != nullptr) {
-                    return w->why;
-                }
+                add_cond(e, &acc, smt_live_writer_cond(e, &f->st.data[list], ref, out_why));
             }
             if (fx->reads_len) {
-                const smt_writer_t *w = smt_live_writer(e, &f->st.len[list], ref);
-                if (w != nullptr) {
-                    return w->why;
-                }
+                add_cond(e, &acc, smt_live_writer_cond(e, &f->st.len[list], ref, out_why));
+            }
+            if (acc != nullptr && strcmp(acc, "true") == 0) {
+                return "true";
             }
         }
     }
-    return nullptr;
+    return acc;
 }
 
 void smt_call(smt_frame_t *f, const ir_inst_t *in) {
@@ -696,33 +709,49 @@ void smt_call(smt_frame_t *f, const ir_inst_t *in) {
                        prove_invariant, &p);
     }
 
-    const char *live_why = call_live_writer(f, fn, args, nargs);
-    if (!(live_why == nullptr && bare && small &&
+    const char *live_why = nullptr;
+    const char *live_cond = call_live_writer(f, fn, args, nargs, &live_why);
+    bool live_always = live_cond != nullptr && strcmp(live_cond, "true") == 0;
+    if (live_cond != nullptr && checking) {
+        const char *call = smt_fmt(e->arena, "%s: a call of '%.*s'",
+                                   smt_line(e, in->node), STR_ARG(fn->name));
+        if (live_always) {
+            smt_oblige(f, SMT_SITE_NONE, UINT32_MAX, call, call, nullptr, "false", nullptr,
+                       "it calls a function that reads a list concurrently written by a task");
+        } else {
+            smt_oblige(f, SMT_SITE_NONE, UINT32_MAX, call, call, nullptr,
+                       smt_fmt(e->arena, "(not %s)", live_cond),
+                       "calls a function that reads a list concurrently written by a task",
+                       nullptr);
+        }
+    }
+    if (!(!live_always && bare && small &&
           inline_call(f, fn, SMT_WALK_ASSUME, args, nargs, &ret))) {
-        bool specified = live_why == nullptr &&
+        bool specified = !live_always &&
                          (fn->ok_posts.len > 0 || fn->err_posts.len > 0);
         str_t name = fn->name;
         const char *why =
-            live_why != nullptr ? live_why
-            : specified         ? nullptr
-                                : smt_fmt(e->arena, "depends on what '%.*s' does, which no "
-                                                    "postcondition states", STR_ARG(name));
-        if (live_why != nullptr && checking) {
-            const char *call = smt_fmt(e->arena, "%s: a call of '%.*s'",
-                                       smt_line(e, in->node), STR_ARG(name));
-            smt_oblige(f, SMT_SITE_NONE, UINT32_MAX, call, call, nullptr, "false", nullptr,
-                       "it calls a function that reads a list concurrently written by a task");
-        }
+            live_cond != nullptr ? live_why
+            : specified          ? nullptr
+                                 : smt_fmt(e->arena, "depends on what '%.*s' does, which no "
+                                                     "postcondition states", STR_ARG(name));
         forget_writes(f, fn, args, nargs, why);
         register_callee_spawn_writers(f, fn, args, nargs);
         if (fn->return_type != TYPE_UNIT) {
-            if (live_why == nullptr && is_function(e, fn)) {
+            if (live_cond == nullptr && is_function(e, fn)) {
                 ret.term = smt_define(e, smt_sort(e, fn->return_type),
                                       apply(e, fn, args, nargs));
             } else {
                 ret.term = smt_declare(e, fn->return_type);
+                if (!live_always && is_function(e, fn)) {
+                    const char *safe_pc =
+                        smt_and(e, f->pc, smt_fmt(e->arena, "(not %s)", live_cond));
+                    smt_assume(e, safe_pc,
+                               smt_fmt(e->arena, "(= %s %s)", ret.term,
+                                       apply(e, fn, args, nargs)));
+                }
             }
-            ret.doubt = specified ? doubt : why;
+            ret.doubt = (live_cond == nullptr && specified) ? doubt : why;
             keep_apart(f, in, fn, ret.term, fn->return_type);
             if (f == e->top && in->result != IR_VAL_NONE && returns_fresh_lists(e, fn)) {
                 smt_own_t own = {
@@ -739,8 +768,13 @@ void smt_call(smt_frame_t *f, const ir_inst_t *in) {
                 smt_facts(e, &f->st, ret.term, fn->return_type, SMT_FACT_INVARIANTS, f->pc);
             f->st.doubt = either(f->st.doubt, lossy);
         }
-        if (live_why == nullptr) {
+        if (live_cond == nullptr) {
             assume_posts(f, fn, args, nargs, ret);
+        } else if (!live_always) {
+            const char *saved_pc = f->pc;
+            f->pc = smt_and(e, f->pc, smt_fmt(e->arena, "(not %s)", live_cond));
+            assume_posts(f, fn, args, nargs, ret);
+            f->pc = saved_pc;
         }
     }
     if (in->result != IR_VAL_NONE) {
@@ -998,7 +1032,7 @@ static void forget_future_concurrent_writes(smt_frame_t *f, const ir_inst_t *spa
             smt_sb_printf(&e->body, "(declare-const %s (Array Int Int))\n", fresh);
             entry->len[list].term = fresh;
             smt_taint(e, &entry->len[list], nullptr, why);
-            smt_add_writer(e, &entry->len[list], UINT32_MAX, UINT32_MAX, nullptr, why);
+            smt_add_writer(e, &entry->len[list], UINT32_MAX, UINT32_MAX, nullptr, f->pc, why);
         }
         if (write_data[list]) {
             const char *sort = smt_sort(e, elem);
@@ -1007,7 +1041,7 @@ static void forget_future_concurrent_writes(smt_frame_t *f, const ir_inst_t *spa
                           sort);
             entry->data[list].term = fresh;
             smt_taint(e, &entry->data[list], nullptr, why);
-            smt_add_writer(e, &entry->data[list], UINT32_MAX, UINT32_MAX, nullptr, why);
+            smt_add_writer(e, &entry->data[list], UINT32_MAX, UINT32_MAX, nullptr, f->pc, why);
         }
     }
 }
@@ -1046,12 +1080,12 @@ static void forget_task_writes(smt_frame_t *f, const ir_fn_t *fn, const smt_sym_
         if (w->len) {
             smt_forget_arr_ref(f, list, true, ref, why);
             if (register_task != UINT32_MAX) {
-                smt_add_writer(e, &f->st.len[list], register_task, frame_uid, ref, why);
+                smt_add_writer(e, &f->st.len[list], register_task, frame_uid, ref, f->pc, why);
             }
         }
         smt_forget_arr_ref(f, list, false, ref, why);
         if (register_task != UINT32_MAX) {
-            smt_add_writer(e, &f->st.data[list], register_task, frame_uid, ref, why);
+            smt_add_writer(e, &f->st.data[list], register_task, frame_uid, ref, f->pc, why);
         }
         smt_invalidate_tasks(f, list, ref,
                              "depends on a list concurrently written by a sibling task");
@@ -1285,16 +1319,16 @@ void smt_join_frame_exit(smt_frame_t *f, const ir_inst_t *in) {
         for (uint32_t list = 0; list < e->prog->nlists; list++) {
             for (const smt_writer_t *w = f->st.len[list].writers; w != nullptr; w = w->next) {
                 if (w->task_idx == UINT32_MAX && w->frame_uid == frame_uid) {
-                    smt_forget_arr_ref(f, list, true, w->ref,
-                                       "depends on a list written by a task in this join block");
+                    smt_forget_arr_ref_if(f, list, true, w->ref, w->active,
+                                          "depends on a list written by a task in this join block");
                     smt_invalidate_tasks(f, list, w->ref,
                                          "depends on a list written by a task in this join block");
                 }
             }
             for (const smt_writer_t *w = f->st.data[list].writers; w != nullptr; w = w->next) {
                 if (w->task_idx == UINT32_MAX && w->frame_uid == frame_uid) {
-                    smt_forget_arr_ref(f, list, false, w->ref,
-                                       "depends on a list written by a task in this join block");
+                    smt_forget_arr_ref_if(f, list, false, w->ref, w->active,
+                                          "depends on a list written by a task in this join block");
                     smt_invalidate_tasks(f, list, w->ref,
                                          "depends on a list written by a task in this join block");
                 }

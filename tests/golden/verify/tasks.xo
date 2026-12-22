@@ -487,6 +487,164 @@ $ ret_handle_race = () [
   ^ v
 }
 
+; Zero-trip loops and disjoint branches do not activate their spawned writers.
+$ zero_trip_loop_ok = () [
+  ^ . == 1
+] {
+  ~ xs = [0, 0, 0]
+  ~ i = 0
+  * i < 0 {
+    + {
+      $ ok = set0(xs, 99)
+    }
+    ~ i = i + 1
+  }
+  ~ xs[0] = 1
+  $ v = xs[0]
+  ^ v
+}
+
+$ zero_trip_param_ok = (n) [
+  ? n <= 0,
+  ^ . == 1
+] {
+  ~ xs = [0, 0, 0]
+  ~ i = 0
+  * i < n {
+    + {
+      $ ok = set0(xs, 99)
+    }
+    ~ i = i + 1
+  }
+  ~ xs[0] = 1
+  $ v = xs[0]
+  ^ v
+}
+
+$ zero_trip_modular_ok = () [
+  ^ . == 1
+] {
+  ~ xs = [0, 0, 0]
+  ~ i = 0
+  * i < 0 {
+    + {
+      $ ok = set0(xs, 99)
+    }
+    ~ i = i + 1
+  }
+  $ v = set_and_read(xs)
+  ^ v
+}
+
+$ disjoint_branch_spawn_ok = (flag) [
+  ^ . == 1
+] {
+  ~ xs = [0, 0, 0]
+  ? flag {
+    + {
+      $ ok = set0(xs, 99)
+    }
+  }
+  ? !flag {
+    ~ xs[0] = 1
+    ^ xs[0]
+  }
+  ^ 1
+}
+
+$ disjoint_branch_join_ok = (flag) [
+  ^ . == 1
+] {
+  ~ xs = [0, 0, 0]
+  + h = {
+    $ ok = set0(xs, 99)
+    ^ 0
+  }
+  ? flag {
+    - h
+  }
+  ? flag {
+    ~ xs[0] = 1
+    ^ xs[0]
+  }
+  - h
+  ^ 1
+}
+
+; Loops or branches that may run (or spawn in a loop header) still report `unknown`.
+$ param_loop_may_run_race = (n) [
+  ^ . == 1
+] {
+  ~ xs = [0, 0, 0]
+  ~ i = 0
+  * i < n {
+    + {
+      $ ok = set0(xs, 99)
+    }
+    ~ i = i + 1
+  }
+  ~ xs[0] = 1
+  $ v = xs[0]
+  ^ v
+}
+
+$ cond_spawn_modular_race = (flag) [
+  ^ . == 1
+] {
+  ~ xs = [0, 0, 0]
+  ? flag {
+    + {
+      $ ok = set0(xs, 99)
+    }
+  }
+  $ v = set_and_read(xs)
+  ^ v
+}
+
+$ spawn_and_false = (xs) [
+  ? xs.len > 0
+] {
+  + {
+    $ ok = set0(xs, 99)
+  }
+  ^ _
+}
+
+$ header_side_effect_spawn_race = () [
+  ^ . == 1
+] {
+  ~ xs = [0, 0, 0]
+  ~ i = 0
+  * spawn_and_false(xs) {
+    ~ i = i + 1
+  }
+  ~ xs[0] = 1
+  $ v = xs[0]
+  ^ v
+}
+
+$ concurrent_pusher_list_loop_race = () [
+  ^ . == 1
+] {
+  ~ xs = [0, 0, 0]
+  ~ ys = [1]
+  + p = {
+    $ ok = push_val(ys, 2)
+    ^ 0
+  }
+  ~ i = 0
+  * i < ys.len - 1 {
+    + {
+      $ ok = set0(xs, 99)
+    }
+    ~ i = i + 1
+  }
+  ~ xs[0] = 1
+  $ v = xs[0]
+  - p
+  ^ v
+}
+
 $ a = positive_work(5)
 $ b = call_task_post(5)
 $ c = fallible_task(3)
@@ -515,3 +673,12 @@ modular_no_post_caller_race()
 $ y = modular_post_disjoint_ok()
 $ z = ret_handle_joined_ok()
 $ z2 = ret_handle_race()
+$ z3 = zero_trip_loop_ok()
+$ z4 = zero_trip_param_ok(0)
+$ z5 = zero_trip_modular_ok()
+$ z6 = disjoint_branch_spawn_ok(_)
+$ z7 = disjoint_branch_join_ok(|)
+$ z8 = param_loop_may_run_race(1)
+$ z9 = cond_spawn_modular_race(|)
+$ z10 = header_side_effect_spawn_race()
+$ z11 = concurrent_pusher_list_loop_race()

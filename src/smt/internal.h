@@ -164,6 +164,7 @@ typedef struct smt_writer_t {
     uint32_t task_idx; /* index in e->tasks, or UINT32_MAX for an opaque/callee-spawned writer */
     uint32_t frame_uid; /* owning join frame uid, or UINT32_MAX if unowned */
     const char *ref;
+    const char *active; /* Bool SMT term: writer is live when this holds ("true" if always) */
     const char *why;
     const struct smt_writer_t *next;
 } smt_writer_t;
@@ -340,13 +341,16 @@ const char *smt_data_term(smt_enc_t *e, const smt_state_t *st, uint32_t list);
 const char *smt_taint_of(const smt_enc_t *e, const smt_arr_t *arr, const char *ref);
 void smt_taint(smt_enc_t *e, smt_arr_t *arr, const char *ref, const char *why);
 /* Active concurrent writers on a heap array. */
-const smt_writer_t *smt_live_writer(const smt_enc_t *e, const smt_arr_t *arr, const char *ref);
+const char *smt_live_writer_cond(smt_enc_t *e, const smt_arr_t *arr, const char *ref,
+                                 const char **out_why);
 void smt_add_writer(smt_enc_t *e, smt_arr_t *arr, uint32_t task_idx, uint32_t frame_uid,
-                    const char *ref, const char *why);
+                    const char *ref, const char *active, const char *why);
 void smt_remove_task_writers(smt_enc_t *e, smt_state_t *st, uint32_t task_idx);
 void smt_remove_frame_writers(smt_enc_t *e, smt_state_t *st, uint32_t frame_uid);
 void smt_forget_arr_ref(smt_frame_t *f, uint32_t list, bool is_len, const char *ref,
                         const char *why);
+void smt_forget_arr_ref_if(smt_frame_t *f, uint32_t list, bool is_len, const char *ref,
+                           const char *cond, const char *why);
 
 typedef struct smt_returned_t {
     smt_sym_t ret;     /* term NULL for unit */

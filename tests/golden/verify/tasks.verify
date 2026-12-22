@@ -1,4 +1,4 @@
-ok      main: 4 obligations
+ok      main: 5 obligations
 ok      positive_work(i64): 1 obligation
 ok      call_task_post(i64): 2 obligations
 ok      inc_pos(i64): 1 obligation
@@ -56,4 +56,19 @@ unknown spawn_writer_handle([i64])
   tasks.xo:86: precondition of 'set0': ? xs.len > 0, called at tasks.xo:462: cannot be proven; the counterexample did not fail when run
 unknown ret_handle_race()
   tasks.xo:480: postcondition of 'ret_handle_race': ^ . == 1, at tasks.xo:487: cannot be proven; it depends on a list concurrently written by a task
-21 ok, 0 failed, 17 unknown
+ok      zero_trip_loop_ok(): 4 obligations
+ok      zero_trip_param_ok(i64): 4 obligations
+ok      zero_trip_modular_ok(): 4 obligations
+ok      disjoint_branch_spawn_ok(bool): 5 obligations
+ok      disjoint_branch_join_ok(bool): 5 obligations
+unknown param_loop_may_run_race(i64)
+  tasks.xo:576: postcondition of 'param_loop_may_run_race': ^ . == 1, at tasks.xo:588: cannot be proven; it depends on a list concurrently written by a task
+unknown cond_spawn_modular_race(bool)
+  tasks.xo:600: a call of 'set_and_read': cannot be proven; it calls a function that reads a list concurrently written by a task
+  tasks.xo:592: postcondition of 'cond_spawn_modular_race': ^ . == 1, at tasks.xo:601: cannot be proven; it depends on a list concurrently written by a task
+unknown header_side_effect_spawn_race()
+  tasks.xo:614: postcondition of 'header_side_effect_spawn_race': ^ . == 1, at tasks.xo:623: cannot be proven; it depends on a list concurrently written by a task
+ok      spawn_and_false([i64]): 1 obligation
+unknown concurrent_pusher_list_loop_race()
+  tasks.xo:627: postcondition of 'concurrent_pusher_list_loop_race': ^ . == 1, at tasks.xo:645: cannot be proven; it depends on a list concurrently written by a task
+27 ok, 0 failed, 21 unknown
