@@ -36,6 +36,9 @@ static void check_pass(checker_t *k, fn_instance_t *inst) {
     const fn_info_t *info = ck_inst_info(k, inst);
     fn_instance_t *outer = k->inst;
     k->inst = inst;
+    /* A callee first checked from a caller's `^` clause has its own `.`. */
+    type_id_t outer_result = k->result_type;
+    k->result_type = TYPE_NONE;
 
     ck_fill_u32(inst->types, inst->count, TYPE_NONE);
     ck_fill_u32(inst->targets, inst->count, INSTANCE_NONE);
@@ -80,6 +83,14 @@ static void check_pass(checker_t *k, fn_instance_t *inst) {
         for (uint32_t i = 0; i < info->captures.len && i < inst->key.ncaps; i++) {
             inst->slot_types[info->captures.items[i].slot_index] = inst->key.cap_types[i];
         }
+        if (ck_is_invariant(k, info->node)) {
+            ck_check_shape_invariant(k, info->node);
+            inst->return_type = TYPE_BOOL;
+            k->result_type = outer_result;
+            k->inst = outer;
+            return;
+        }
+        ck_check_preconditions(k);
         ck_check_block(k, info->body);
     }
 
@@ -133,6 +144,11 @@ static void check_pass(checker_t *k, fn_instance_t *inst) {
      * instances get TYPE_ERROR from the start (fn_info_t.return_unsupported),
      * so there is nothing left to report here.
      */
+    if (!ck_is_main(inst)) {
+        /* Once the body has said what is returned. */
+        ck_check_postconditions(k);
+    }
+    k->result_type = outer_result;
     k->inst = outer;
 }
 
@@ -218,7 +234,9 @@ fn_instance_t *ck_new_instance(checker_t *k, node_id_t fn, const type_id_t *args
         .outer = INSTANCE_NONE,
         .state = INST_CHECKING,
         /* See fn_info_t.return_unsupported: the resolve pass reported why. */
-        .return_type = info->return_unsupported ? TYPE_ERROR : TYPE_UNKNOWN,
+        .return_type = info->return_unsupported ? TYPE_ERROR
+                       : ck_is_invariant(k, fn) ? TYPE_BOOL
+                                                : TYPE_UNKNOWN,
         .ok_type = TYPE_UNKNOWN,
         .err_type = TYPE_UNKNOWN,
         .lo = info->lo,

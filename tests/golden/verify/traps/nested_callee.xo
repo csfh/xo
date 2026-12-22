@@ -1,0 +1,18 @@
+/ std/io
+
+$ poke = (g) ? g.len > 0 && g[0].len > 0 {
+  ~ row = g[0]
+  ~ row[0] = 3
+}
+
+$ f = (g)
+  ? g.len > 0 && g[0].len > 0
+  ^ . == 0
+{
+  ~ row = g[0]
+  ~ row[0] = 0
+  poke(g)
+  ^ row[0]
+}
+
+io.print(f([[0]]))

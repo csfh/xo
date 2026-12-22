@@ -92,6 +92,7 @@ ir_val_t lw_emit_inst(lower_t *l, ir_inst_t in, bool yields_value) {
     } else {
         in.result = IR_VAL_NONE;
     }
+    in.node = l->node;
     if (!array_push(l->arena, &l->blocks.items[l->cur_bb].insts, in)) {
         l->oom = true;
         return IR_VAL_NONE;

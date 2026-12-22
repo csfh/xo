@@ -1,0 +1,14 @@
+unknown scale(f64)
+  unsupported.xo:5: postcondition of 'scale': ^ . > 0.0, at unsupported.xo:7: cannot be proven; it depends on a float value
+ok      apply(fn, i64): 1 obligation
+ok      id(i64): 0 obligations
+unknown clock()
+  unsupported.xo:16: postcondition of 'clock': ^ . > 0, at unsupported.xo:17: cannot be proven; it depends on the clock
+unknown use_fib()
+  unsupported.xo:27: postcondition of 'use_fib': ^ . >= 0, at unsupported.xo:28: cannot be proven; it depends on what 'fib' does, which no postcondition states
+unknown fib(i64)
+  unsupported.xo:20: recursion without a contract is not supported
+ok      chatty(i64): 1 obligation
+unknown unused
+  unsupported.xo:36: never called, so it is not type-checked or verified
+3 ok, 0 failed, 5 unknown

@@ -1,0 +1,48 @@
+instance 0 <main>() -> unit
+  #7 bind_item: fn#9 $ sym 4 log slot 2:1
+  #9 function: fn#9
+  #23 bind_item: fn#25 $ sym 5 mid slot 2:2
+  #25 function: fn#25
+  #33 bind_item: fn#35 $ sym 6 direct slot 2:3
+  #35 function: fn#35
+  #50 bind_item: fn#52 $ sym 7 through slot 2:4
+  #52 function: fn#52
+  #63 ident: fn#35 sym 6 direct
+  #64 call: i64 -> instance 1
+  #65 number: i64
+  #67 ident: fn#52 sym 7 through
+  #68 call: i64 -> instance 3
+  #69 number: i64
+  #75 bind_item: fn#77 $ sym 1 print slot 0:0
+  #77 function: fn#77
+instance 1 direct(i64) -> i64
+  #36 ident: i64 param sym 10 x slot 5:0
+  #40 field: fn#77
+  #42 call: unit -> instance 2
+  #43 ident: i64 sym 10 x
+  #44 ident: i64 sym 10 x
+  #45 binary: bool
+  #48 ident: i64 sym 10 x
+instance 2 print(i64) -> unit
+  #78 ident: i64 param sym 2 x slot 1:0
+  #84 call: unit
+  #85 ident: i64 sym 2 x
+instance 3 through(i64) -> i64
+  #53 ident: i64 param sym 11 x slot 6:0
+  #56 ident: fn#25 sym 5 mid
+  #57 call: bool -> instance 4
+  #58 ident: i64 sym 11 x
+  #61 ident: i64 sym 11 x
+instance 4 mid(i64) -> bool
+  #26 ident: i64 param sym 9 x slot 4:0
+  #29 ident: fn#9 sym 4 log
+  #30 call: bool -> instance 5
+  #31 ident: i64 sym 9 x
+instance 5 log(i64) -> bool
+  #10 ident: i64 param sym 8 x slot 3:0
+  #14 field: fn#77
+  #16 call: unit -> instance 2
+  #17 ident: i64 sym 8 x
+  #19 ident: i64 sym 8 x
+  #20 number: i64
+  #21 binary: bool

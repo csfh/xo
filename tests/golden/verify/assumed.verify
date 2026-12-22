@@ -1,0 +1,16 @@
+unknown main
+  assumed.xo:9: precondition of 'required': ? a == b, called at assumed.xo:47: cannot be proven; it depends on comparing lists by content
+  assumed.xo:6: invariant of shape 'S': ? .a == .b, at assumed.xo:48: cannot be proven; it depends on comparing lists by content
+  assumed.xo:6: invariant of shape 'S': ? .a == .b, called at assumed.xo:48: cannot be proven; it depends on comparing lists by content
+  assumed.xo:22: precondition of 'joined': ? a == b, called at assumed.xo:49: cannot be proven; it depends on comparing lists by content
+  assumed.xo:41: precondition of 'computed': ? positive(n), called at assumed.xo:50: cannot be proven; it depends on what 'positive' computes
+unknown required([i64], [i64])
+  assumed.xo:10: postcondition of 'required': ^ a.len == b.len, at assumed.xo:12: cannot be proven; it depends on comparing lists by content
+unknown built(S)
+  assumed.xo:16: postcondition of 'built': ^ s.a.len == s.b.len, at assumed.xo:18: cannot be proven; it depends on comparing lists by content
+unknown joined([i64], [i64], i64)
+  assumed.xo:23: postcondition of 'joined': ^ a.len == b.len, at assumed.xo:29: cannot be proven; it depends on comparing lists by content
+unknown computed(i64)
+  assumed.xo:42: postcondition of 'computed': ^ . != 0, at assumed.xo:44: cannot be proven; it depends on what 'positive' does, which no postcondition states
+ok      positive(i64): 0 obligations
+1 ok, 0 failed, 5 unknown

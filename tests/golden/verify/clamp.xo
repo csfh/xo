@@ -1,0 +1,16 @@
+/ std/io
+
+$ clamp = (x, lo, hi)
+  ? lo <= hi
+  ^ . >= lo && . <= hi
+{
+  ? x < lo {
+    ^ lo
+  }
+  ? x > hi {
+    ^ hi
+  }
+  ^ x
+}
+
+io.print(clamp(5, 0, 10))

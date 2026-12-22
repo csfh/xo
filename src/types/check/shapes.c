@@ -169,7 +169,13 @@ type_id_t ck_check_field_or_receiver(checker_t *k, node_id_t id, const ast_node_
     }
     type_id_t base_ty = TYPE_ERROR;
     node_id_t name_node = NODE_NONE;
-    if (node->kind == AST_RECEIVER) {
+    if (node->kind == AST_RECEIVER && k->result_type != TYPE_NONE) {
+        base_ty = ck_result_value(k, id);
+        if (node->a == NODE_NONE) {
+            return base_ty;
+        }
+        name_node = node->a;
+    } else if (node->kind == AST_RECEIVER) {
         shape_id_t sid = k->c->names.shape_of[id];
         if (sid == SHAPE_NONE) {
             return TYPE_ERROR;
@@ -199,8 +205,11 @@ type_id_t ck_check_field_or_receiver(checker_t *k, node_id_t id, const ast_node_
     }
     if (!type_is_shape(&k->c->types, base_ty)) {
         char a[32];
-        REPORT(k, name_node, "cannot access field '%.*s' on value of type %s",
-               STR_ARG(fname), ck_tname(k, base_ty, a));
+        const char *note = node->kind == AST_RECEIVER && k->result_type != TYPE_NONE
+                               ? " ('.' in a '^' or '!' clause is the returned value)"
+                               : "";
+        REPORT(k, name_node, "cannot access field '%.*s' on value of type %s%s",
+               STR_ARG(fname), ck_tname(k, base_ty, a), note);
         return TYPE_ERROR;
     }
     shape_id_t sid = type_shape_id(&k->c->types, base_ty);

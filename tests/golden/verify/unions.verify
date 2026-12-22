@@ -1,0 +1,8 @@
+ok      main: 4 obligations
+unknown size(bool, i64)
+  unions.xo:23: postcondition of 'size': ^ . > 0, at unions.xo:31: cannot be proven; it depends on what 'make' does, which no postcondition states
+ok      make(bool, i64): 2 obligations
+unknown wrong(bool, i64)
+  unions.xo:38: postcondition of 'wrong': ^ . > n, at unions.xo:46: cannot be proven; it depends on what 'make' does, which no postcondition states
+  unions.xo:38: postcondition of 'wrong': ^ . > n, at unions.xo:43: cannot be proven; it depends on what 'make' does, which no postcondition states
+2 ok, 0 failed, 2 unknown

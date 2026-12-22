@@ -1,0 +1,27 @@
+/ std/io
+
+$ set0 = (xs)
+  ? xs.len > 0
+  ^ |
+{
+  ~ xs[0] = 5
+  ^ |
+}
+
+$ q = [0]
+
+$ poke = ()
+  ^ . == 1
+{
+  $ done = set0(q)
+  ^ 1
+}
+
+$ need0 = (xs)
+  ? xs.len > 0 && xs[0] == 0
+{
+  ^ 1
+}
+
+io.print(poke())
+io.print(need0(q))

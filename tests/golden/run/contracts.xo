@@ -1,0 +1,152 @@
+; Contracts that hold, checked at run time: preconditions, both kinds of
+; postcondition, shape invariants and loop invariants, over heap values.
+
+/ std/io
+
+% Range {
+  ~ lo
+  ~ hi
+  $ merge = (other)
+    ^ .lo <= .hi
+  {
+    ~ lo = .lo
+    ? other.lo < lo {
+      ~ lo = other.lo
+    }
+    ~ hi = .hi
+    ? other.hi > hi {
+      ~ hi = other.hi
+    }
+    ^ Range { lo: lo, hi: hi }
+  }
+} ? .lo <= .hi
+
+% Ledger {
+  ~ from
+  ~ to
+  ~ log
+} ? .from >= 0 ? .to >= 0
+
+$ clamp = (x, lo, hi)
+  ? lo <= hi
+  ^ . >= lo && . <= hi
+{
+  ? x < lo {
+    ^ lo
+  }
+  ? x > hi {
+    ^ hi
+  }
+  ^ x
+}
+
+$ transfer = (l, amount)
+  ? amount > 0
+  ^ .from == l.from - amount && .to == l.to + amount
+  ! l.from < amount
+{
+  ? amount > l.from {
+    ! "insufficient funds: {l.from} < {amount}"
+  }
+  ^ Ledger { from: l.from - amount, to: l.to + amount, log: l.log }
+}
+
+$ parse_port = (n)
+  ^ . >= 1 && . <= 65535
+  ! . == 'port out of range'
+{
+  ? n < 1 || n > 65535 {
+    ! 'port out of range'
+  }
+  ^ n
+}
+
+$ ring_get = (xs, i)
+  ? xs.len > 0
+  ? i >= 0
+{
+  ^ xs[i % xs.len]
+}
+
+$ argmax = (xs)
+  ? xs.len > 0
+  ^ . >= 0 && . < xs.len
+{
+  ~ best = 0
+  * i: 0..xs.len - 1 ? best >= 0 && best < xs.len {
+    ? xs[i] > xs[best] {
+      ~ best = i
+    }
+  }
+  ^ best
+}
+
+; A list loop, a conditional loop and an endless one, with `<` and `>`.
+$ count = (xs)
+  ^ . >= 0
+{
+  ~ n = 0
+  * x: xs ? n >= 0 && n <= xs.len {
+    ? x == '' {
+      >
+    }
+    ~ n = n + 1
+  }
+  * n > 3 ? n >= 3 {
+    ~ n = n - 1
+  }
+  ~ m = 0
+  * ? m <= n {
+    ? m == n {
+      <
+    }
+    ~ m = m + 1
+  }
+  ^ m
+}
+
+$ depth = (n)
+  ? n >= 0
+  ^ . == n
+{
+  ? n == 0 {
+    ^ 0
+  }
+  ^ depth(n - 1) + 1
+}
+
+; A predicate that calls a function and builds a value of its own.
+$ total = (xs) {
+  ~ s = 0
+  * x: xs {
+    ~ s = s + x
+  }
+  ^ s
+}
+
+$ doubled = (xs)
+  ^ total(.) == total(xs) * 2
+  ^ . != [-1]
+{
+  ~ out = [0]
+  ~ out = []
+  * x: xs {
+    ~ out[] = x * 2
+  }
+  ^ out
+}
+
+io.print(clamp(12, 0, 10))
+io.print(transfer(Ledger { from: 100, to: 5, log: ['open'] }, 30))
+io.print(transfer(Ledger { from: 10, to: 5, log: ['open'] }, 30))
+io.print(parse_port(8080))
+io.print(parse_port(0))
+io.print(ring_get([1, 2, 3], 7))
+~ r = Range { lo: 1, hi: 4 }
+io.print(r.merge(Range { lo: 3, hi: 9 }))
+~ r.lo = 2
+io.print(r)
+io.print(argmax([3, 9, 2]))
+io.print(count(['a', '', 'b', 'c', 'd', 'e']))
+io.print(depth(5))
+io.print(doubled([1, 2, 3]))

@@ -1,0 +1,12 @@
+10
+ok(Ledger{ from: 70, to: 35, log: ["open"] })
+err("insufficient funds: 10 < 30")
+ok(8080)
+err("port out of range")
+2
+Range{ lo: 1, hi: 9 }
+Range{ lo: 2, hi: 4 }
+1
+3
+5
+[2, 4, 6]

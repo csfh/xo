@@ -1,0 +1,16 @@
+; A loop invariant that does not hold on entry, though the loop never runs.
+
+/ std/io
+
+$ sum = (xs) {
+  ~ s = 0
+  * x: xs ? s > 0 {
+    ~ s = s + x
+  }
+  ^ s
+}
+
+~ none = [1]
+~ none = []
+io.print('before')
+io.print(sum(none))

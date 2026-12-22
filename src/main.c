@@ -7,6 +7,7 @@
  *   xo build [-o <out>] [-p|--profile] [--json] [--no-cache] <file>
  *   xo hash <file>             print per-function BLAKE3 content hashes
  *   xo cache <stats|clear>     inspect or clear the BLAKE3 compile cache
+ *   xo verify <file>           prove contracts and runtime safety with z3
  *   xo ir <file>               lower, verify, and dump typed xo IR
  *   xo lex <file>              print the tokens of a source file
  *   xo parse <file>            print the syntax tree of a source file
@@ -45,6 +46,9 @@ int main(int argc, char **argv) {
     }
     if (strcmp(command, "cache") == 0) {
         return xo_cli_cmd_cache(rest_argc, rest_argv);
+    }
+    if (strcmp(command, "verify") == 0) {
+        return xo_cli_cmd_verify(rest_argc, rest_argv);
     }
     if (strcmp(command, "llvm") == 0) {
         return xo_cli_cmd_llvm("llvm", false, rest_argc, rest_argv);

@@ -1,0 +1,3 @@
+unproven same_list([f64])
+unproven same_res(f64)
+ok maybe(f64)

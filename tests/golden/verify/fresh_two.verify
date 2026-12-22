@@ -1,0 +1,5 @@
+ok      main: 1 obligation
+ok      f(): 3 obligations
+ok      g([i64]): 5 obligations
+ok      i_ok(): 0 obligations
+4 ok, 0 failed, 0 unknown

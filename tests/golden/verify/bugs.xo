@@ -1,0 +1,38 @@
+/ std/io
+
+$ half = (n)
+  ? n >= 0
+{
+  ^ n / 2
+}
+
+$ bad_pre = (n) {
+  ^ half(n - 1)
+}
+
+$ bad_post = (n)
+  ^ . > n
+{
+  ^ n + 1
+}
+
+$ oob = (xs, i)
+  ? i >= 0 && i <= xs.len
+{
+  ^ xs[i]
+}
+
+$ div = (a, b) {
+  ^ a / b
+}
+
+$ rem_set = (xs, i, d) {
+  ~ xs[i] = i % d
+}
+
+io.print(bad_pre(3))
+io.print(bad_post(3))
+io.print(oob([1, 2], 1))
+io.print(div(6, 2))
+~ q = [1]
+rem_set(q, 0, 2)

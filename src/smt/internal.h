@@ -1,0 +1,315 @@
+/*
+ * smt/internal.h - Shared state of the SMT encoder.
+ *
+ * A function is encoded by walking its blocks in reverse postorder with its
+ * back edges cut (encode.c). Each instruction defines constants of the
+ * script (inst.c, calls.c), each block a path condition, and the frame
+ * slots and list heap are merged where paths join. Clause predicates and
+ * the callees evaluated in place are walked the same way, in other modes.
+ */
+
+#ifndef XO_SMT_INTERNAL_H
+#define XO_SMT_INTERNAL_H
+
+#include "base/map.h"
+#include "base/str.h"
+#include "smt/smt.h"
+
+/* ---- Text in an arena ---- */
+
+typedef struct smt_sb_t {
+    arena_t *arena;
+    char *data;  /* NUL-terminated once anything was added */
+    size_t len;
+    size_t cap;
+    bool oom;
+} smt_sb_t;
+
+void smt_sb_addn(smt_sb_t *sb, const char *s, size_t n);
+void smt_sb_add(smt_sb_t *sb, const char *s);
+[[gnu::format(printf, 2, 3)]] void smt_sb_printf(smt_sb_t *sb, const char *fmt, ...);
+/* The formatted text; "" (with `arena` exhausted) on failure. */
+[[gnu::format(printf, 2, 3)]] const char *smt_fmt(arena_t *arena, const char *fmt, ...);
+
+/* ---- What a function does besides returning (effects.c) ---- */
+
+static constexpr uint32_t SMT_MAX_PATH = 4;
+
+/* Where a list reference comes from. */
+typedef enum : uint8_t {
+    SMT_ORG_NONE,  /* nothing stored yet */
+    SMT_ORG_LOCAL, /* a list this code allocated */
+    SMT_ORG_ROOT,  /* a parameter or slot, then fields */
+    SMT_ORG_ANY,
+} smt_origin_kind_t;
+
+typedef struct smt_origin_t {
+    smt_origin_kind_t kind;
+    uint32_t root;
+    uint32_t path_len;
+    uint32_t path[SMT_MAX_PATH];
+} smt_origin_t;
+
+/* A list a function may change. */
+typedef struct smt_write_t {
+    type_id_t elem;
+    bool len;  /* a push: the length changes too */
+    bool any;  /* which list is not known */
+    uint32_t param;
+    uint32_t path_len;
+    uint32_t path[SMT_MAX_PATH];
+} smt_write_t;
+
+typedef array_t(smt_write_t) smt_write_array_t;
+
+typedef struct smt_fx_t {
+    smt_write_array_t writes;
+    bool reads_heap;
+    bool nondet;   /* two calls with equal arguments may differ */
+    bool indirect; /* calls a function value: anything may change */
+    bool recursive;
+} smt_fx_t;
+
+struct smt_program_t {
+    arena_t *arena;
+    const ir_module_t *mod;
+    const char *(*source_line)(void *ctx, node_id_t node);
+    void *source_ctx;
+
+    smt_fx_t *fx;          /* per function */
+    bool *is_invariant;    /* per function: a shape invariant's method */
+    const char **shapes;   /* per shape: its symbol, unique */
+
+    /* The element type of every list type: the parts of the heap. */
+    type_id_t *lists;
+    uint32_t nlists;
+
+    bool oom;
+};
+
+/*
+ * The origin of value `v` of `fn`: `defs` maps a value to its instruction,
+ * `slots` gives each slot's origin.
+ */
+smt_origin_t smt_origin(const ir_fn_t *fn, const uint32_t *defs, const smt_origin_t *slots,
+                        ir_val_t v);
+smt_origin_t smt_origin_join(smt_origin_t a, smt_origin_t b);
+/* Value -> index of the instruction that defines it, or NULL on OOM. */
+uint32_t *smt_defs(arena_t *arena, const ir_fn_t *fn);
+/* Adds `w` unless present; false on OOM. */
+bool smt_add_write(arena_t *arena, smt_write_array_t *writes, smt_write_t w);
+/* Adds what instruction `in` of `fn` may change, seen through `slots`. */
+bool smt_inst_writes(smt_program_t *prog, const ir_fn_t *fn, const uint32_t *defs,
+                     const smt_origin_t *slots, const ir_inst_t *in, smt_write_array_t *out);
+bool smt_analyze_effects(smt_program_t *prog);
+/*
+ * True when the list that instruction `made` of `fn` makes has only been in
+ * variables of `fn` whenever instruction `call` runs: it was given to no
+ * call and put in no other value, so that call cannot return it. False when
+ * that is not clear, or on OOM.
+ */
+bool smt_is_private(arena_t *arena, const ir_fn_t *fn, uint32_t made, uint32_t call);
+/* True when values of `type` hold a list, directly or inside. */
+bool smt_type_has_list(const ir_module_t *mod, type_id_t type);
+/* True when comparing values of `type` may compare floats. */
+bool smt_type_has_float(const ir_module_t *mod, type_id_t type);
+/* The index in prog->lists of list type `list_type`, or UINT32_MAX. */
+uint32_t smt_list_index(const smt_program_t *prog, type_id_t elem);
+
+/* ---- One script ---- */
+
+/* A value: its term, and why a counterexample using it may not be real. */
+typedef struct smt_sym_t {
+    const char *term;  /* NULL: never set */
+    const char *doubt; /* NULL: exactly modeled */
+} smt_sym_t;
+
+/*
+ * A list of the heap whose content is in doubt, and so is that of any list
+ * that may be the same one; `ref` NULL is every list.
+ */
+typedef struct smt_taint_t {
+    const char *ref;
+    const char *why;
+    const struct smt_taint_t *next;
+} smt_taint_t;
+
+typedef struct smt_arr_t {
+    const char *term;  /* NULL: as on entry */
+    const smt_taint_t *taint;
+} smt_arr_t;
+
+/* The frame slots and the list heap at a point. */
+typedef struct smt_state_t {
+    smt_sym_t *slots;
+    uint32_t nslots;
+    smt_arr_t *len;  /* per prog->lists */
+    smt_arr_t *data;
+    /*
+     * Why a counterexample on a path to here may not be real: something
+     * assumed on it was not modeled exactly, so the assumption says less
+     * than the program knows. NULL: nothing was.
+     */
+    const char *doubt;
+} smt_state_t;
+
+/* How a walk treats what can trap or be checked. */
+typedef enum : uint8_t {
+    SMT_WALK_CHECK,  /* the function being verified: prove it */
+    SMT_WALK_OBLIGE, /* code run as part of it (invariants): prove safety */
+    SMT_WALK_ASSUME, /* a callee, proven on its own: assume it did not trap */
+    SMT_WALK_PURE,   /* a clause or a fact: define terms, assert nothing */
+} smt_mode_t;
+
+struct smt_frame_t;
+
+/* A list made by instruction `inst` of the function being verified. */
+typedef struct smt_own_t {
+    uint32_t alloc; /* the reference -alloc */
+    uint32_t inst;
+} smt_own_t;
+
+typedef array_t(smt_own_t) smt_own_array_t;
+
+typedef struct smt_enc_t {
+    smt_program_t *prog;
+    arena_t *arena;
+    smt_sb_t prelude;
+    smt_sb_t body;
+    smt_script_t *script;
+
+    const char **sorts; /* per type id: its sort, once declared */
+    const char **len0;  /* per prog->lists: the heap on entry, once used */
+    const char **data0;
+    map_t ufuns;        /* declared uninterpreted functions */
+    map_t entries;      /* terms naming values from before the function ran */
+
+    uint32_t next;   /* fresh names */
+    uint32_t depth;  /* nesting of walks */
+    uint32_t allocs; /* lists allocated: the n-th is the reference -n */
+
+    /* Of those, the ones the function itself makes; and see `apart` of an
+     * obligation, here of one at this point. */
+    smt_own_array_t own;
+    const char *apart;
+
+    /* The frame being verified, for counterexample values. */
+    const struct smt_frame_t *top;
+} smt_enc_t;
+
+typedef struct smt_frame_t {
+    smt_enc_t *e;
+    const ir_fn_t *fn;
+    smt_mode_t mode;
+    smt_sym_t *vals;
+    smt_state_t st;
+    const char *pc;
+    const char *pc_doubt;
+
+    /* The block being executed, and each loop's blocks (`words` per loop). */
+    uint32_t block;
+    const uint64_t *bodies;
+    uint32_t words;
+} smt_frame_t;
+
+/* True when the frame's block is inside loop `loop` of its function. */
+bool smt_in_loop(const smt_frame_t *f, uint32_t loop);
+
+/* ---- sorts.c ---- */
+
+/* The sort of `type`, declaring what it needs. */
+const char *smt_sort(smt_enc_t *e, type_id_t type);
+/* The accessor, constructor and tester names of a datatype. */
+const char *smt_field_name(smt_enc_t *e, shape_id_t sid, uint32_t field);
+const char *smt_shape_cons(smt_enc_t *e, shape_id_t sid);
+const char *smt_variant_cons(smt_enc_t *e, type_id_t sum, uint32_t variant);
+const char *smt_variant_field(smt_enc_t *e, type_id_t sum, uint32_t variant);
+/* The heap on entry. */
+const char *smt_len0(smt_enc_t *e, uint32_t list);
+const char *smt_data0(smt_enc_t *e, uint32_t list);
+const char *smt_int_literal(smt_enc_t *e, type_id_t type, uint64_t bits);
+const char *smt_str_literal(smt_enc_t *e, const char *s, size_t len);
+/* The bounds of integer type `type`, and its width. */
+void smt_int_bounds(type_id_t type, const char **lo, const char **hi, const char **span);
+
+/* ---- encode.c ---- */
+
+const char *smt_fresh(smt_enc_t *e, const char *prefix);
+/* A new constant of `type`, unconstrained. */
+const char *smt_declare(smt_enc_t *e, type_id_t type);
+/* A new name for `expr`. */
+const char *smt_define(smt_enc_t *e, const char *sort, const char *expr);
+/* Asserts `fact` where `pc` holds. */
+void smt_assume(smt_enc_t *e, const char *pc, const char *fact);
+const char *smt_and(smt_enc_t *e, const char *a, const char *b);
+/* What must hold at this point: an obligation, then assumed. */
+void smt_oblige(smt_frame_t *f, const char *what, const char *broken, const char *note,
+                const char *goal, const char *doubt, const char *unsupported);
+/* The obligation that contract `clause` holds here. */
+void smt_oblige_clause(smt_frame_t *f, uint32_t clause, const char *note, const char *goal,
+                       const char *doubt);
+
+/* A state with `nslots` unset slots and the heap on entry. */
+bool smt_state_init(smt_enc_t *e, smt_state_t *st, uint32_t nslots);
+bool smt_state_copy(smt_enc_t *e, smt_state_t *dst, const smt_state_t *src, uint32_t nslots);
+/*
+ * `src` with every doubt dropped. A clause evaluated in it is in doubt only
+ * if its own expression is not modeled, which is when assuming it loses
+ * something: what its inputs are in doubt of stays with them.
+ */
+bool smt_state_clean(smt_enc_t *e, smt_state_t *dst, const smt_state_t *src);
+/* True when list `term` names one that existed before the function ran. */
+bool smt_is_entry(const smt_enc_t *e, const char *term);
+/* False only when list references `a` and `b` cannot be the same list. */
+bool smt_may_alias(const smt_enc_t *e, const char *a, const char *b);
+/* The current term of a heap array. */
+const char *smt_len_term(smt_enc_t *e, const smt_state_t *st, uint32_t list);
+const char *smt_data_term(smt_enc_t *e, const smt_state_t *st, uint32_t list);
+/* Why the content of list `ref` is in doubt, or NULL. */
+const char *smt_taint_of(const smt_enc_t *e, const smt_arr_t *arr, const char *ref);
+void smt_taint(smt_enc_t *e, smt_arr_t *arr, const char *ref, const char *why);
+
+typedef struct smt_returned_t {
+    smt_sym_t ret;     /* term NULL for unit */
+    smt_state_t state; /* the heap on return */
+    bool returns;      /* false when no path returns */
+} smt_returned_t;
+
+/*
+ * Walks `fn` from `entry` under `pc`. False when the function cannot be
+ * encoded (and `out` is unset).
+ */
+bool smt_walk(smt_enc_t *e, const ir_fn_t *fn, smt_mode_t mode, const smt_state_t *entry,
+              const char *pc, const char *pc_doubt, smt_returned_t *out);
+
+/* ---- inst.c ---- */
+
+void smt_exec(smt_frame_t *f, const ir_inst_t *in);
+/* The "file:line" of an instruction. */
+const char *smt_line(const smt_enc_t *e, node_id_t node);
+
+/* ---- calls.c ---- */
+
+enum : uint32_t {
+    SMT_FACT_PARAM = 1u << 0,      /* list references are from before this frame */
+    SMT_FACT_INVARIANTS = 1u << 1, /* shape invariants that read no list */
+    SMT_FACT_ALL_INVARIANTS = 1u << 2,
+};
+
+/*
+ * Asserts, where `guard` holds, what every value of `type` satisfies: the
+ * range of an integer, the bounds of a list's length and which list it can
+ * be, and the invariants of a shape the flags ask for. Returns why an
+ * assumed invariant was not modeled exactly, or NULL.
+ */
+const char *smt_facts(smt_enc_t *e, const smt_state_t *st, const char *term, type_id_t type,
+               uint32_t flags, const char *guard);
+void smt_call(smt_frame_t *f, const ir_inst_t *in);
+/*
+ * The value of clause `id`'s predicate with its slots taken from `st`, its
+ * params from `args` (NULL: from `st` too) and `.` from `result`.
+ */
+smt_sym_t smt_eval_clause(smt_enc_t *e, uint32_t id, const smt_state_t *st,
+                          const smt_sym_t *args, const smt_sym_t *result);
+
+#endif

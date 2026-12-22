@@ -421,6 +421,14 @@ void hash_fn_stream(arena_t *arena, xo_blake3_t *h, const ir_module_t *mod,
                 xo_blake3_u32(h, canon_id(&slots, in->slot_op.slot));
                 xo_blake3_u32(h, canon_id(&vals, in->slot_op.val));
                 break;
+            case IR_CHECK: {
+                /* The message (file, line and clause) is compiled into the object. */
+                const ir_clause_t *clause = &mod->clauses.items[in->check.clause];
+                xo_blake3_u32(h, canon_id(&vals, in->check.operand));
+                xo_blake3_u8(h, (uint8_t)clause->kind);
+                hash_str_id(h, mod, clause->msg);
+                break;
+            }
             case IR_STRUCT_INIT:
                 hash_shape(h, mod, in->struct_init.shape, 0);
                 xo_blake3_u32(h, in->struct_init.arg_count);

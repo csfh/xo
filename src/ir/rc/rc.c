@@ -154,6 +154,9 @@ static bool insert_rc_for_fn(arena_t *arena, const ir_module_t *mod, ir_fn_t *fn
             case IR_FIELD_GET:
                 if (in->field_get.base < fn->nvalues) total_uses[in->field_get.base]++;
                 break;
+            case IR_CHECK:
+                if (in->check.operand < fn->nvalues) total_uses[in->check.operand]++;
+                break;
             case IR_FIELD_SET:
                 if (in->field_set.val < fn->nvalues) total_uses[in->field_set.val]++;
                 break;

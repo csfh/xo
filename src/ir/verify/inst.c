@@ -395,6 +395,19 @@ bool ir_verify_inst(const ir_module_t *mod, const ir_fn_t *fn, ir_block_id_t b,
         }
         break;
     }
+    case IR_CHECK: {
+        produces_val = false;
+        if (in->check.clause >= mod->clauses.len) {
+            ir_verify_report(mod->arena, diags, "ir verify: fn %" PRIu32
+                      " check names a missing clause", fn->id);
+            ok = false;
+        }
+        if (!ir_verify_check_val_use(mod, fn, b, def_bb, val_ty, in->check.operand, TYPE_BOOL,
+                           diags, "check")) {
+            ok = false;
+        }
+        break;
+    }
     case IR_PRINT: {
         produces_val = false;
         const type_t *pt = type_get(mod->types, in->aux_type);

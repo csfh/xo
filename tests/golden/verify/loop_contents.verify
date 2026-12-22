@@ -1,0 +1,6 @@
+ok      main: 1 obligation
+unknown length_only([i64], i64)
+  loop_contents.xo:5: postcondition of 'length_only': ^ . == 1, at loop_contents.xo:13: cannot be proven; it depends on a value a loop changes, which no invariant describes
+unknown reassigned(i64)
+  loop_contents.xo:17: postcondition of 'reassigned': ^ . == 1, at loop_contents.xo:25: cannot be proven; it depends on a value a loop changes, which no invariant describes
+1 ok, 0 failed, 2 unknown

@@ -1,0 +1,6 @@
+ok      main: 3 obligations
+ok      deep(V): 4 obligations
+ok      element([[i64]]): 7 obligations
+ok      returned_then_local([i64]): 4 obligations
+ok      same([i64]): 1 obligation
+5 ok, 0 failed, 0 unknown

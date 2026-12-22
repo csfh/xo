@@ -111,6 +111,12 @@ typedef struct checker_t {
     /* Active `% Shape` match-arm subject narrowings (innermost last). */
     narrow_array_t narrow_stack;
 
+    /*
+     * In a `^` or `!` clause, the type of `.` there, which is the returned
+     * value rather than a receiver; TYPE_NONE everywhere else.
+     */
+    type_id_t result_type;
+
     /* Current recursion depth. */
     uint32_t depth;
 
@@ -226,6 +232,16 @@ void ck_check_shape_methods(checker_t *k, node_id_t stmt_id);
 
 /* check_interp.c */
 type_id_t ck_check_interp_string(checker_t *k, node_id_t id);
+
+/* check_contracts.c */
+bool ck_is_invariant(const checker_t *k, node_id_t fn);
+void ck_check_shape_invariant(checker_t *k, node_id_t clause);
+void ck_check_preconditions(checker_t *k);
+void ck_check_postconditions(checker_t *k);
+void ck_check_loop_invariants(checker_t *k, node_id_t loop);
+void ck_specialize_invariants(checker_t *k);
+void ck_check_purity(checker_t *k);
+type_id_t ck_result_value(checker_t *k, node_id_t id);
 
 
 constexpr uint32_t CHECK_MAX_DEPTH = 6000;

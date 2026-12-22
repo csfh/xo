@@ -383,6 +383,10 @@ bool ir_print(const ir_module_t *mod, FILE *out) {
                 case IR_NOW_MS:
                     fprintf(out, "%%%" PRIu32 " = now_ms", in->result);
                     break;
+                case IR_CHECK:
+                    fprintf(out, "check %%%" PRIu32 ", str %" PRIu32, in->check.operand,
+                            mod->clauses.items[in->check.clause].msg);
+                    break;
                 case IR_SCOPE_ENTER:
                     fprintf(out, "scope.enter %" PRIu32, in->scope_id);
                     break;

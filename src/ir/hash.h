@@ -16,7 +16,9 @@
  *
  * File paths, module paths, comments, formatting, local/parameter/function
  * names, import aliases, and unrelated functions never affect a function's
- * hash.
+ * hash. A function with contracts is the exception: the message of a failed
+ * check names the file, line and clause, and is compiled in, so all three are
+ * hashed.
  */
 
 #ifndef XO_IR_HASH_H
@@ -29,7 +31,7 @@
 #include "ir/ir.h"
 
 /* Bumped when cache directory layout or hash input format changes. */
-static constexpr uint32_t XO_IR_CACHE_SCHEMA = 10;
+static constexpr uint32_t XO_IR_CACHE_SCHEMA = 11;
 
 /* Version of the per-function PIC object emission ABI/convention. */
 static constexpr uint32_t XO_FN_OBJ_VERSION = 1;

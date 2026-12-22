@@ -1,0 +1,54 @@
+/ std/io
+
+% circle {
+  ~ r
+} ? .r > 0
+
+% rect {
+  ~ w
+  ~ h
+} ? .w > 0 && .h > 0
+
+$ make = (kind, n)
+  ? n > 0 && n < 100
+{
+  ? kind {
+    ^ circle { r: n }
+  }
+  ^ rect { w: n, h: n }
+}
+
+$ size = (kind, n)
+  ? n > 0 && n < 100
+  ^ . > 0
+{
+  $ s = make(kind, n)
+  | s {
+    % circle {
+      ^ s.r
+    }
+    % rect {
+      ^ s.w + s.h
+    }
+  }
+}
+
+$ wrong = (kind, n)
+  ? n > 0 && n < 100
+  ^ . > n
+{
+  $ s = make(kind, n)
+  | s {
+    % circle {
+      ^ s.r
+    }
+    % rect {
+      ^ s.w + s.h
+    }
+  }
+}
+
+io.print(size(|, 3))
+io.print(size(_, 3))
+io.print(wrong(_, 3))
+io.print(wrong(|, 3))

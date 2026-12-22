@@ -1,0 +1,1 @@
+xo runtime: contract_post.xo:6: postcondition of 'tag' failed: ^ . != "tag 3"

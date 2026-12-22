@@ -1,0 +1,9 @@
+/ std/io
+
+$ f = ()
+  ^ . == 'a\nb'
+{
+  ^ "a\nb"
+}
+
+io.print(f())

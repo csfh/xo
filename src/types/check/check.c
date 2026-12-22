@@ -276,7 +276,7 @@ static check_t check_common(arena_t *arena, const ast_t *ast,
     }
     c.has_errors = c.names.has_errors;
 
-    checker_t k = {.c = &c};
+    checker_t k = {.c = &c, .result_type = TYPE_NONE};
     str_t key = {0};
     if (!ck_build_key(&k, 0, nullptr, 0, nullptr, 0, &key)) {
         c.oom = true;
@@ -291,8 +291,10 @@ static check_t check_common(arena_t *arena, const ast_t *ast,
     }
     k.inst = k.main;
     ck_check_new_instance(&k, k.main, 0);
+    ck_specialize_invariants(&k);
     resolve_unknown_returns(&k);
     ck_finalize_fn_groups(&k);
+    ck_check_purity(&k);
     check_shape_cycles(&k);
 
     if (diags != nullptr && !c.oom) {

@@ -1,0 +1,13 @@
+/ std/io
+
+$ q = [42]
+
+$ first = ()
+  ^ . == 42
+{
+  ~ local = [1]
+  ~ local[0] = 2
+  ^ q[0]
+}
+
+io.print(first())

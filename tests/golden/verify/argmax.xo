@@ -1,0 +1,16 @@
+/ std/io
+
+$ argmax = (xs)
+  ? xs.len > 0
+  ^ . >= 0 && . < xs.len
+{
+  ~ best = 0
+  * i: 0..xs.len - 1 ? best >= 0 && best < xs.len {
+    ? xs[i] > xs[best] {
+      ~ best = i
+    }
+  }
+  ^ best
+}
+
+io.print(argmax([3, 9, 2]))

@@ -483,6 +483,31 @@ void lg_emit_ir_inst(gen_t *g, const ir_inst_t *in) {
         out = LLVMBuildCall2(g->builder, fn_ty, nfn, nullptr, 0, "nowms");
         break;
     }
+    case IR_CHECK: {
+        const ir_clause_t *clause = &g->ir->clauses.items[in->check.clause];
+        LLVMValueRef msg = lg_get_str_const(g, clause->msg);
+        if (msg == nullptr) {
+            return;
+        }
+        LLVMBasicBlockRef fail_bb =
+            LLVMAppendBasicBlockInContext(g->ctx, g->cur_fn, "contract.fail");
+        LLVMBasicBlockRef ok_bb = LLVMAppendBasicBlockInContext(g->ctx, g->cur_fn, "ok");
+        LLVMBuildCondBr(g->builder, g->vals[in->check.operand], ok_bb, fail_bb);
+
+        LLVMPositionBuilderAtEnd(g->builder, fail_bb);
+        LLVMTypeRef params[2] = {LLVMPointerTypeInContext(g->ctx, 0),
+                                 LLVMInt64TypeInContext(g->ctx)};
+        LLVMTypeRef fn_ty = nullptr;
+        LLVMValueRef ffn = lg_get_rt_helper(g->mod, g->ctx, "xo_rt_contract_fail", params, 2,
+                                            &fn_ty);
+        LLVMValueRef args[2] = {LLVMBuildExtractValue(g->builder, msg, 0, "cmsg"),
+                                LLVMBuildExtractValue(g->builder, msg, 1, "clen")};
+        LLVMBuildCall2(g->builder, fn_ty, ffn, args, 2, "");
+        LLVMBuildUnreachable(g->builder);
+
+        LLVMPositionBuilderAtEnd(g->builder, ok_bb);
+        return;
+    }
     case IR_SCOPE_ENTER:
     case IR_SCOPE_EXIT:
         return;

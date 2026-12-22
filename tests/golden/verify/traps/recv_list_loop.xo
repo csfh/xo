@@ -1,0 +1,30 @@
+/ std/io
+
+% C {
+  ~ n
+  ~ xs
+  $ bump = () {
+    ~ .n = .n + 1
+  }
+  $ bump_to = (k) ^ .n == k {
+    ~ .n = k
+  }
+  $ poke = () ? .xs.len > 0 {
+    ~ .xs[0] = .xs[0] + 1
+  }
+  $ grow = () {
+    ~ .xs[] = 7
+  }
+}
+
+$ f = ()
+  ^ . == 0
+{
+  ~ c = C { n: 0, xs: [0] }
+  * i: 0..2 {
+    c.poke()
+  }
+  ^ c.xs[0]
+}
+
+io.print(f())

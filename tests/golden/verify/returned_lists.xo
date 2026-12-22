@@ -1,0 +1,120 @@
+/ std/io
+
+% Box {
+  ~ xs
+}
+
+$ mk = ()
+  ^ .len == 1
+{
+  ^ [0]
+}
+
+$ box = ()
+  ^ .xs.len == 1
+{
+  ^ Box { xs: [0] }
+}
+
+$ same = (v)
+  ^ .len == v.len
+{
+  ^ v
+}
+
+$ total = (v) {
+  ~ n = 0
+  * i: 0..v.len - 1 {
+    ~ n = n + v[i]
+  }
+  ^ n
+}
+
+$ taken_for_mine = ()
+  ^ . == 1
+{
+  ~ a = [1]
+  ~ b = mk()
+  ~ b[0] = 5
+  ^ a[0]
+}
+
+$ inside_a_shape = ()
+  ^ . == 1
+{
+  ~ a = [1]
+  $ b = box()
+  ~ xs = b.xs
+  ~ xs[0] = 5
+  ^ a[0]
+}
+
+$ given_away_later = ()
+  ^ . == 1
+{
+  ~ a = [1]
+  ~ b = mk()
+  ~ b[0] = 5
+  $ first = a[0]
+  $ n = total(a)
+  ^ first
+}
+
+$ taken_for_a_parameter = (xs)
+  ? xs.len > 0 && xs[0] == 1
+  ^ . == 1
+{
+  ~ b = mk()
+  ~ b[0] = 5
+  ^ xs[0]
+}
+
+$ taken_for_each_other = ()
+  ^ . == 1
+{
+  ~ b = mk()
+  ~ b[0] = 1
+  ~ c = mk()
+  ~ c[0] = 5
+  ^ b[0]
+}
+
+$ still_wrong = ()
+  ^ . == 1
+{
+  ~ a = [1]
+  ~ b = mk()
+  ~ b[0] = 5
+  ^ a[0] + 1
+}
+
+$ really_mine = ()
+  ^ . == 1
+{
+  ~ a = [1]
+  ~ c = a
+  ~ b = same(c)
+  ~ b[0] = 5
+  ^ a[0]
+}
+
+$ given_in_a_loop = ()
+  ^ . == 1
+{
+  ~ a = [1]
+  ~ b = [1]
+  * i: 0..1 ? b.len == 1 && a.len == 1 {
+    ~ b[0] = 5
+    ~ b = same(a)
+  }
+  ^ a[0]
+}
+
+io.print(taken_for_mine())
+io.print(inside_a_shape())
+io.print(given_away_later())
+io.print(taken_for_a_parameter([1]))
+io.print(taken_for_each_other())
+io.print(given_in_a_loop())
+io.print(still_wrong())
+io.print(really_mine())

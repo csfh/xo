@@ -24,7 +24,8 @@
  *   assign                  a = target, b = value
  *   tilde/dollar/hash bind  kids = bind items
  *   bind_item               a = name ident, b = initializer or NODE_NONE
- *   percent/at shape        a = name ident, b = block
+ *   percent/at shape        a = name ident, b = block; percent only:
+ *                           c = contracts (invariants) or NODE_NONE
  *   if                      a = condition, b = block
  *   else                    a = condition or NODE_NONE, b = block
  *   return                  a = expression or NODE_NONE
@@ -36,6 +37,7 @@
  *                           infinite: a and b are NODE_NONE
  *                           while:    a is NODE_NONE and b is set
  *                           for-in:   a and b are set
+ *                           kids = contract (invariant) nodes, if any
  *   match                   a = scrutinee, kids = arms
  *   arm_dollar/bang/percent a = type name ident, b = block
  *   arm_colon/pipe/false    a = block
@@ -63,7 +65,11 @@
  *   obj_field               a = name ident, b = value
  *   list                    kids = elements
  *   group                   a = inner expression
- *   function                kids = parameter idents, a = block
+ *   function                kids = parameter idents, a = block,
+ *                           b = contracts or NODE_NONE
+ *   contracts               kids = contract nodes, in source order
+ *   contract                a = expression, op = the clause leader ("?",
+ *                           "^", or "!"), aux_token = the leader token
  *   named_struct            a = path, b = object
  *   cast                    a = tag ident, b = operand,
  *                           AST_F_KNOWN_WIDTH when the tag is one the
@@ -74,9 +80,9 @@
  *   error                   no children; the span is the tokens that were
  *                           skipped, or the single unexpected token
  *
- * `op` is meaningful for binary and unary only. `aux_token` is the operator
- * token for those kinds and UINT32_MAX otherwise. `flags` is a mask of
- * AST_F_* bits.
+ * `op` is meaningful for binary, unary, and contract only. `aux_token` is
+ * the operator token for those kinds and UINT32_MAX otherwise. `flags` is a
+ * mask of AST_F_* bits.
  *
  * When diagnostics were emitted, any required child slot or `kids` element
  * may hold an `error` node (AST_ERROR) instead of the kind listed above.
@@ -119,7 +125,7 @@ constexpr node_id_t NODE_NONE = UINT32_MAX;
     X(PATH, "path") X(RECEIVER, "receiver") X(OBJECT, "object") X(OBJ_FIELD, "obj_field") \
     X(LIST, "list") X(GROUP, "group") X(FUNCTION, "function") \
     X(NAMED_STRUCT, "named_struct") X(CAST, "cast") X(TAGGED, "tagged") X(DOT, "dot") \
-    X(DOT_DOT, "dot_dot")
+    X(DOT_DOT, "dot_dot") X(CONTRACTS, "contracts") X(CONTRACT, "contract")
 
 typedef enum : uint8_t {
 #define XO_AST_ENUM(kind, name) AST_##kind,
@@ -154,7 +160,7 @@ typedef struct ast_node_t {
     /* Discriminator. Never an unnamed integer outside ast_kind_t. */
     ast_kind_t kind;
 
-    /* Operator token kind for binary and unary; TOK_EOF for every other kind. */
+    /* Operator or leader token kind for binary, unary, and contract; else TOK_EOF. */
     token_kind_t op;
 
     /* Mask of AST_F_* bits. Zero when the kind has no flags. */

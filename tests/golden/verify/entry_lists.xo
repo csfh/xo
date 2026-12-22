@@ -1,0 +1,67 @@
+/ std/io
+
+% A {
+  ~ xs
+}
+
+% B {
+  ~ a
+}
+
+% C {
+  ~ b
+}
+
+% D {
+  ~ c
+}
+
+% E {
+  ~ d
+}
+
+% V {
+  ~ e
+}
+
+$ deep = (v)
+  ? v.e.d.c.b.a.xs.len > 0 && v.e.d.c.b.a.xs[0] == 5
+  ^ . == 5
+{
+  ~ local = [1]
+  ~ local[0] = 99
+  ^ v.e.d.c.b.a.xs[0]
+}
+
+$ element = (xss)
+  ? xss.len > 0 && xss[0].len > 0 && xss[0][0] == 5
+  ^ . == 5
+{
+  ~ a = [42]
+  ~ a[0] = 99
+  $ row = xss[0]
+  ^ row[0]
+}
+
+$ same = (v)
+  ^ .len == v.len
+{
+  ^ v
+}
+
+$ returned_then_local = (xs)
+  ? xs.len > 0
+  ^ . == 99
+{
+  ~ ys = same(xs)
+  ~ a = [42]
+  ~ a[0] = 99
+  ? ys.len > 0 {
+    ~ ys[0] = 0
+  }
+  ^ a[0]
+}
+
+io.print(deep(V { e: E { d: D { c: C { b: B { a: A { xs: [5] } } } } } }))
+io.print(element([[5]]))
+io.print(returned_then_local([5]))

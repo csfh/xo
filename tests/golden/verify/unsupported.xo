@@ -1,0 +1,48 @@
+/ std/io
+/ std/time
+
+$ scale = (x)
+  ^ . > 0.0
+{
+  ^ x * 2.0
+}
+
+$ apply = (f, n)
+  ^ . == n
+{
+  ^ f(n)
+}
+
+$ clock = () ^ . > 0 {
+  ^ time.now_ms()
+}
+
+$ fib = (n) {
+  ? n < 2 {
+    ^ n
+  }
+  ^ fib(n - 1) + fib(n - 2)
+}
+
+$ use_fib = () ^ . >= 0 {
+  ^ fib(10)
+}
+
+$ chatty = (n) ^ . == n {
+  io.print(n)
+  ^ n
+}
+
+$ unused = (n) ? n > 0 {
+  ^ n
+}
+
+$ id = (v) {
+  ^ v
+}
+
+io.print(scale(1.5))
+io.print(apply(id, 3))
+io.print(clock())
+io.print(use_fib())
+io.print(chatty(1))

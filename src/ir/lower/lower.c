@@ -26,7 +26,7 @@
 
 #include "modules/loader.h"
 
-static void finalize_fn(lower_t *l) {
+void lw_finalize_fn(lower_t *l) {
     uint32_t n = (uint32_t)l->blocks.len;
     if (n == 0) {
         return;
@@ -114,6 +114,13 @@ static void finalize_fn(lower_t *l) {
             return;
         }
     }
+
+    for (size_t i = 0; i < l->fn->loops.len; i++) {
+        ir_loop_t *loop = &l->fn->loops.items[i];
+        if (loop->header < n && remap[loop->header] != UINT32_MAX) {
+            loop->header = remap[loop->header];
+        }
+    }
 }
 
 /* Builds display name for a function or method instance. */
@@ -134,8 +141,14 @@ static void lower_fn(lower_t *l, const fn_instance_t *inst, ir_fn_t *fn) {
     l->scope_stack.len = 0;
     l->loops.len = 0;
     l->cap_snaps.len = 0;
+    l->node = NODE_NONE;
+    l->in_post = false;
+    l->use_entry = false;
+    l->result_slot = UINT32_MAX;
+    l->entry_slots = nullptr;
 
     fn->id = inst->id;
+    fn->node = l->is_main ? NODE_NONE : info->node;
     fn->name = make_fn_name(info, inst->id);
     fn->return_type = inst->return_type;
     fn->is_method = info->is_method;
@@ -224,6 +237,20 @@ static void lower_fn(lower_t *l, const fn_instance_t *inst, ir_fn_t *fn) {
         lw_emit_scope_enter(l, body_scope);
         pushed = true;
     }
+    const ast_node_t *self_node = ast_get(l->check->ast, info->node);
+    if (!l->is_main && self_node != nullptr && self_node->kind == AST_CONTRACT) {
+        /* A shape invariant's method: its body is the clause. */
+        l->node = info->node;
+        ir_val_t v = lw_lower_expr(l, self_node->a);
+        if (pushed) {
+            lw_emit_scope_exit(l, body_scope);
+            l->scope_stack.len--;
+        }
+        lw_emit_ret(l, v);
+        lw_finalize_fn(l);
+        return;
+    }
+    lw_lower_entry_contracts(l);
     if (l->is_main && l->check->names.mods != nullptr) {
         const module_graph_t *mods = l->check->names.mods;
         for (uint32_t ti = 0; ti < mods->ntopo && !l->oom && l->error == nullptr; ti++) {
@@ -247,12 +274,14 @@ static void lower_fn(lower_t *l, const fn_instance_t *inst, ir_fn_t *fn) {
 
     if (!lw_cur_terminated(l)) {
         if (inst->return_type == TYPE_UNIT) {
+            (void)lw_lower_postconditions(l, IR_VAL_NONE, TYPE_UNIT, false);
             if (pushed) {
                 lw_emit_scope_exit(l, body_scope);
             }
             lw_emit_ret(l, IR_VAL_NONE);
         } else if (!l->is_main && type_is_result(&l->check->types, inst->return_type) &&
                    type_result_sig(&l->check->types, inst->return_type)->ok == TYPE_UNIT) {
+            (void)lw_lower_postconditions(l, IR_VAL_NONE, TYPE_UNIT, false);
             ir_inst_t u = {.op = IR_CONST_UNIT, .tok_op = TOK_EOF, .type = TYPE_UNIT,
                            .aux_type = TYPE_NONE};
             ir_val_t unit_v = lw_emit_inst(l, u, true);
@@ -264,6 +293,7 @@ static void lower_fn(lower_t *l, const fn_instance_t *inst, ir_fn_t *fn) {
         } else if (info->is_method && info->falls_off && info->recv_sym != SYMBOL_NONE) {
             /* Plain method falling off the end returns its receiver `.` before leaving scope. */
             ir_val_t self = lw_load_receiver(l, info->shape);
+            self = lw_lower_postconditions(l, self, inst->return_type, false);
             if (pushed) {
                 lw_emit_scope_exit(l, body_scope);
             }
@@ -279,7 +309,7 @@ static void lower_fn(lower_t *l, const fn_instance_t *inst, ir_fn_t *fn) {
         l->scope_stack.len--;
     }
 
-    finalize_fn(l);
+    lw_finalize_fn(l);
 }
 
 ir_module_t ir_lower(arena_t *arena, const check_t *check) {
@@ -343,7 +373,11 @@ ir_module_t ir_lower(arena_t *arena, const check_t *check) {
         .arena = arena,
         .check = check,
         .mod = &mod,
+        .node = NODE_NONE,
+        .result_slot = UINT32_MAX,
     };
+    /* Before any function: its constructions check them. */
+    lw_register_shape_invariants(&l);
     for (size_t i = 0; i < ninst && !l.oom && l.error == nullptr; i++) {
         lower_fn(&l, check->instances.items[i], &mod.fns.items[i]);
     }

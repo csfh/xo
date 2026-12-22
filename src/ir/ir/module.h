@@ -16,6 +16,65 @@
 #include "base/str.h"
 #include "ir/ir/inst.h"
 
+/* Indexes into `ir_module_t.clauses`, in source order. */
+typedef array_t(uint32_t) ir_clause_list_t;
+
+/*
+ * A `*` loop: where every iteration starts, what holds there, and the
+ * compiler's own counter of a for-in loop.
+ */
+typedef struct ir_loop_t {
+    /* The block the back edge returns to. */
+    ir_block_id_t header;
+
+    /* The loop's `?` invariants. */
+    ir_clause_list_t invariants;
+
+    /* For-in: the counter slot, which only counts up; else UINT32_MAX. */
+    ir_slot_id_t counter;
+
+    /* For a range: the slot holding its last value; else UINT32_MAX. */
+    ir_slot_id_t end;
+} ir_loop_t;
+
+typedef array_t(ir_loop_t) ir_loop_array_t;
+
+struct ir_fn_t;
+
+/* One contract clause, checked inline and kept alone for the verifier. */
+typedef struct ir_clause_t {
+    ir_clause_kind_t kind;
+
+    /* The message of a failed check, in the string pool. */
+    uint32_t msg;
+
+    /* The AST_CONTRACT node. */
+    node_id_t node;
+
+    /*
+     * The clause as a function of its own that returns its bool. Its slots
+     * below `nshared` are those of the function it belongs to; its params
+     * are that function's params, then `.` for a postcondition. NULL for a
+     * shape invariant, which `method` evaluates.
+     */
+    struct ir_fn_t *pred;
+
+    /* A shape invariant's method instance (receiver in, bool out); else INSTANCE_NONE. */
+    instance_id_t method;
+
+    /* The slot of `pred` holding the returned value, or UINT32_MAX. */
+    ir_slot_id_t result_slot;
+
+    uint32_t nshared;
+} ir_clause_t;
+
+typedef array_t(ir_clause_t) ir_clause_array_t;
+
+/* The invariants of one shape. */
+typedef struct ir_shape_t {
+    ir_clause_list_t invariants;
+} ir_shape_t;
+
 /* One lowered function instance. */
 typedef struct ir_fn_t {
     /* Same id as the originating `fn_instance_t` (0 is `<main>`). */
@@ -49,6 +108,20 @@ typedef struct ir_fn_t {
 
     /* True when control may fall off the end (plain method returning `.`). */
     bool falls_off;
+
+    /*
+     * The AST_FUNCTION node, or the clause of a shape invariant's method;
+     * NODE_NONE for `<main>`. Never printed or hashed.
+     */
+    node_id_t node;
+
+    /* Contracts: `?` preconditions, and `^` and `!` postconditions. */
+    ir_clause_list_t preconds;
+    ir_clause_list_t ok_posts;
+    ir_clause_list_t err_posts;
+
+    /* Every `*` loop. */
+    ir_loop_array_t loops;
 
     /* All frame slots of this function. */
     ir_slot_array_t slots;
@@ -97,6 +170,10 @@ typedef struct ir_module_t {
 
     /* Lowered functions; fns.items[0] is `<main>`. */
     ir_fn_array_t fns;
+
+    /* Every contract clause, and per shape id its invariants (NULL with none). */
+    ir_clause_array_t clauses;
+    ir_shape_t *shape_specs;
 
     /* True when lowering succeeded without allocation failure. */
     bool ok;

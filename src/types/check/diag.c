@@ -65,6 +65,10 @@ static const fn_instance_t *caller_of(const checker_t *k, const fn_instance_t *i
  * and with `skipped` > 0 how many calls of the chain it leaves out.
  */
 static void add_note(checker_t *k, const fn_instance_t *at, size_t diag, uint32_t skipped) {
+    /* Nothing calls a shape invariant: the diagnostic is already at it. */
+    if (ck_is_invariant(k, at->key.fn.node)) {
+        return;
+    }
     char *signature = inst_signature(k, at);
     diag_array_t one = {0};
     bool ok = signature != nullptr &&

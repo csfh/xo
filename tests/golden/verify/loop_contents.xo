@@ -1,0 +1,29 @@
+/ std/io
+
+$ length_only = (xs, n)
+  ? xs.len > 1
+  ^ . == 1
+{
+  ~ xs[0] = 1
+  * i: 0..n ? xs.len > 1 {
+    ? i == -1 {
+      ~ xs[0] = 1
+    }
+  }
+  ^ xs[0]
+}
+
+$ reassigned = (n)
+  ^ . == 1
+{
+  ~ xs = [1]
+  * i: 0..n ? xs.len > 0 {
+    ? i == -1 {
+      ~ xs = [1]
+    }
+  }
+  ^ xs[0]
+}
+
+io.print(length_only([0, 0], 3))
+io.print(reassigned(3))

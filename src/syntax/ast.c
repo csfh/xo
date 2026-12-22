@@ -31,8 +31,10 @@
  *                     an empty `[]`
  *
  * Children are printed in source order: a, then b, then c, then `kids`,
- * except function and closure (parameter or capture kids, then the block)
- * and arm_cond (condition kids, then the block). A missing optional child
+ * except function (parameter kids, contracts, then the block), closure
+ * (capture kids, then the block), arm_cond (condition kids, then the
+ * block), and loop (a, b, invariant kids, then the block). A contract line
+ * is annotated with its quoted leader. A missing optional child
  * is omitted. Quoted text uses the same escapes as print_quoted() in main.c
  * (`\\`, `\"`, `\n`, `\r`, `\t`, and `\xHH` for other non-printable bytes).
  * The dump ends with a newline.
@@ -189,6 +191,7 @@ static void print_annotations(FILE *out, const ast_t *ast, node_id_t id, const a
     switch (node->kind) {
     case AST_BINARY:
     case AST_UNARY:
+    case AST_CONTRACT:
         fputc(' ', out);
         print_token(out, ast, node->aux_token);
         break;
@@ -256,6 +259,26 @@ static void print_annotations(FILE *out, const ast_t *ast, node_id_t id, const a
 static node_id_t next_print_child(const ast_node_t *node, node_list_t kids, print_frame_t *frame,
                                    bool *more) {
     bool kids_first = kids_before_slots(node->kind);
+    if (node->kind == AST_LOOP) {
+        /* Source order: name, header, invariants, block. */
+        if (frame->step == 0) {
+            frame->step = 1;
+            return node->a;
+        }
+        if (frame->step == 1) {
+            frame->step = 2;
+            return node->b;
+        }
+        if (frame->step == 2) {
+            if (frame->kid < kids.len) {
+                return kids.items[frame->kid++];
+            }
+            frame->step = 3;
+            return node->c;
+        }
+        *more = false;
+        return NODE_NONE;
+    }
     for (;;) {
         if (!kids_first) {
             if (frame->step == 0) {
@@ -287,6 +310,12 @@ static node_id_t next_print_child(const ast_node_t *node, node_list_t kids, prin
         }
         if (frame->step == 1) {
             frame->step = 2;
+            if (node->kind == AST_FUNCTION && node->b != NODE_NONE) {
+                return node->b;
+            }
+        }
+        if (frame->step == 2) {
+            frame->step = 3;
             return node->a;
         }
         *more = false;

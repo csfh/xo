@@ -204,10 +204,27 @@ static ir_val_t lower_symbol_ref(lower_t *l, node_id_t id, symbol_id_t sym_id, t
              sym->slot.index, sym_id, l->inst->id);
         return IR_VAL_NONE;
     }
-    return lw_emit_load_slot(l, sym->slot.index, ty);
+    ir_slot_id_t slot = sym->slot.index;
+    if (l->use_entry && l->entry_slots != nullptr && l->entry_slots[slot] != UINT32_MAX) {
+        slot = l->entry_slots[slot];
+    }
+    return lw_emit_load_slot(l, slot, ty);
 }
 
+static ir_val_t lower_expr(lower_t *l, node_id_t id);
+
 ir_val_t lw_lower_expr(lower_t *l, node_id_t id) {
+    node_id_t outer = l->node;
+    /* A hole's nodes are in a tree of their own: keep the string's. */
+    if (l->hole_ast == nullptr) {
+        l->node = id;
+    }
+    ir_val_t v = lower_expr(l, id);
+    l->node = outer;
+    return v;
+}
+
+static ir_val_t lower_expr(lower_t *l, node_id_t id) {
     const ast_t *ast = lw_cur_ast(l);
     const ast_node_t *node = ast_get(ast, id);
     if (node == nullptr) {
@@ -393,11 +410,28 @@ ir_val_t lw_lower_expr(lower_t *l, node_id_t id) {
     }
     case AST_RECEIVER: {
         shape_id_t sid = lw_cur_shape_of(l, id);
-        ir_val_t self = lw_load_receiver(l, sid);
+        ir_val_t self = IR_VAL_NONE;
+        if (l->in_post) {
+            self = lw_load_result(l);
+            sid = type_shape_id(&l->check->types, l->result_type);
+        } else {
+            self = lw_load_receiver(l, sid);
+        }
         if (l->oom || l->error != nullptr || node->a == NODE_NONE) {
             return self;
         }
         str_t fname = ast_node_text(ast, node->a);
+        if (l->in_post && type_is_list(&l->check->types, l->result_type) &&
+            str_eq_cstr(fname, "len")) {
+            ir_inst_t in = {
+                .op = IR_LIST_LEN,
+                .tok_op = TOK_EOF,
+                .type = TYPE_I64,
+                .aux_type = l->result_type,
+                .unop = {.operand = self},
+            };
+            return lw_emit_inst(l, in, true);
+        }
         const shape_member_t *mem = resolve_find_member(&l->check->names, sid, fname);
         if (mem == nullptr || mem->kind != MEMBER_FIELD) {
             lw_fail(l, "missing receiver field '%.*s' at node #%" PRIu32, STR_ARG(fname), id);
@@ -558,7 +592,8 @@ ir_val_t lw_lower_expr(lower_t *l, node_id_t id) {
         uint32_t base = 0;
         if (is_method) {
             if (callee->kind == AST_RECEIVER) {
-                vals[0] = lw_load_receiver(l, lw_cur_shape_of(l, node->a));
+                vals[0] = l->in_post ? lw_load_result(l)
+                                     : lw_load_receiver(l, lw_cur_shape_of(l, node->a));
             } else {
                 vals[0] = lw_lower_expr(l, callee->a);
             }

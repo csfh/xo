@@ -281,6 +281,9 @@ void sc_resolve_shape_block(resolver_t *r, node_id_t stmt_id, const ast_node_t *
     if (sid == SHAPE_NONE) {
         return;
     }
+    if (stmt->kind == AST_PERCENT_SHAPE && stmt->c != NODE_NONE) {
+        sc_resolve_shape_invariants(r, stmt->c, sid);
+    }
     shape_info_t *shape = &r->out->shapes.items[sid];
     const ast_node_t *block = ast_get(r->ast, stmt->b);
     if (block == nullptr || block->kind != AST_BLOCK) {

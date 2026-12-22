@@ -31,8 +31,12 @@
 #include "types/check.h"
 #include "xo_rt.h"
 
-int xo_cli_compile_to_ir(arena_t *arena, const char *command, const char *path,
-                         ir_module_t *out_ir, xo_profile_t *prof) {
+/*
+ * Loads, checks and lowers `path`. `*out_check` (and the module graph it
+ * points to) lives in `arena`. Returns 0, or 1 after printing why not.
+ */
+static int lower_program(arena_t *arena, const char *command, const char *path,
+                         check_t **out_check, ir_module_t *out_ir, xo_profile_t *prof) {
     uint64_t t0 = prof != nullptr ? xo_now_ns() : 0;
     str_t src = {0};
     if (xo_cli_read_source(arena, command, path, &src) != 0) {
@@ -43,7 +47,14 @@ int xo_cli_compile_to_ir(arena_t *arena, const char *command, const char *path,
         t0 = xo_now_ns();
     }
 
-    module_graph_t mods = loader_load(arena, path, src, command);
+    module_graph_t *graph = arena_new(arena, module_graph_t);
+    check_t *checked = arena_new(arena, check_t);
+    if (graph == nullptr || checked == nullptr) {
+        fprintf(stderr, "xo %s: out of memory\n", command);
+        return 1;
+    }
+    *graph = loader_load(arena, path, src, command);
+    module_graph_t mods = *graph;
     if (mods.oom) {
         fprintf(stderr, "xo %s: out of memory\n", command);
         xo_cli_print_loader_diags(&mods, path);
@@ -60,7 +71,8 @@ int xo_cli_compile_to_ir(arena_t *arena, const char *command, const char *path,
     }
 
     diag_array_t diags = {};
-    check_t check = check_modules(arena, &mods, &diags);
+    *checked = check_modules(arena, graph, &diags);
+    check_t check = *checked;
     if (check.oom) {
         fprintf(stderr, "xo %s: out of memory\n", command);
         xo_cli_print_diags_mods(arena, path, &mods, &diags, nullptr);
@@ -78,7 +90,7 @@ int xo_cli_compile_to_ir(arena_t *arena, const char *command, const char *path,
         t0 = xo_now_ns();
     }
 
-    *out_ir = ir_lower(arena, &check);
+    *out_ir = ir_lower(arena, checked);
     if (!out_ir->ok) {
         if (out_ir->oom) {
             fprintf(stderr, "xo %s: out of memory\n", command);
@@ -93,6 +105,40 @@ int xo_cli_compile_to_ir(arena_t *arena, const char *command, const char *path,
         t0 = xo_now_ns();
     }
 
+    *out_check = checked;
+    return 0;
+}
+
+/* `ir_verify()`, with its complaints printed. */
+static int verify_ir(const char *command, const char *path, ir_module_t *ir) {
+    diag_array_t ir_diags = {};
+    if (!ir_verify(ir, &ir_diags)) {
+        for (size_t i = 0; i < ir_diags.len; i++) {
+            fprintf(stderr, "%s: %s\n", path, ir_diags.items[i].message);
+        }
+        if (ir_diags.len == 0) {
+            fprintf(stderr, "xo %s: IR verification failed\n", command);
+        }
+        return 1;
+    }
+    return 0;
+}
+
+int xo_cli_compile_to_checked_ir(arena_t *arena, const char *command, const char *path,
+                                 check_t **out_check, ir_module_t *out_ir) {
+    if (lower_program(arena, command, path, out_check, out_ir, nullptr) != 0) {
+        return 1;
+    }
+    return verify_ir(command, path, out_ir);
+}
+
+int xo_cli_compile_to_ir(arena_t *arena, const char *command, const char *path,
+                         ir_module_t *out_ir, xo_profile_t *prof) {
+    check_t *check = nullptr;
+    if (lower_program(arena, command, path, &check, out_ir, prof) != 0) {
+        return 1;
+    }
+    uint64_t t0 = prof != nullptr ? xo_now_ns() : 0;
     if (!ir_infer_regions(out_ir)) {
         if (out_ir->oom) {
             fprintf(stderr, "xo %s: out of memory\n", command);
@@ -107,14 +153,7 @@ int xo_cli_compile_to_ir(arena_t *arena, const char *command, const char *path,
         t0 = xo_now_ns();
     }
 
-    diag_array_t ir_diags = {};
-    if (!ir_verify(out_ir, &ir_diags)) {
-        for (size_t i = 0; i < ir_diags.len; i++) {
-            fprintf(stderr, "%s: %s\n", path, ir_diags.items[i].message);
-        }
-        if (ir_diags.len == 0) {
-            fprintf(stderr, "xo %s: IR verification failed\n", command);
-        }
+    if (verify_ir(command, path, out_ir) != 0) {
         return 1;
     }
     if (prof != nullptr) {

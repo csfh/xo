@@ -21,6 +21,22 @@ void xo_rt_fatal(const char *msg) {
     exit(1);
 }
 
+void xo_rt_contract_fail(const char *msg, int64_t len) {
+    fflush(stdout);
+    fputs("xo runtime: ", stderr);
+    if (len > 0) {
+        (void)fwrite(msg, 1, (size_t)len, stderr);
+    }
+    fputc('\n', stderr);
+    /*
+     * The program ends where it stands, as at a trap, without unwinding what
+     * it holds. _Exit() runs no exit handlers, so a leak checker does not
+     * report those values as lost.
+     */
+    fflush(stderr);
+    _Exit(1);
+}
+
 size_t xo_normalize_align(uint64_t align) {
     if (align == 0) {
         return 1;

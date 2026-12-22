@@ -94,11 +94,15 @@ void lw_lower_for_in(lower_t *l, const ast_node_t *node) {
         ir_slot_id_t end_slot = lw_alloc_temp_slot(l, elem_ty);
         lw_emit_store_slot(l, cur_slot, start_v);
         lw_emit_store_slot(l, end_slot, end_v);
+        ir_clause_list_t inv = lw_loop_invariants(l, l->node);
+        lw_check_clauses(l, &inv);
 
         ir_block_id_t body_bb = lw_new_block(l, "for.body");
         ir_block_id_t latch_bb = lw_new_block(l, "for.latch");
         ir_block_id_t inc_bb = lw_new_block(l, "for.inc");
         ir_block_id_t exit_bb = lw_new_block(l, "for.end");
+        lw_add_loop(l, (ir_loop_t){.header = body_bb, .invariants = inv, .counter = cur_slot,
+                                   .end = end_slot});
 
         ir_val_t c0 = lw_emit_load_slot(l, cur_slot, elem_ty);
         ir_val_t e0 = lw_emit_load_slot(l, end_slot, elem_ty);
@@ -141,6 +145,7 @@ void lw_lower_for_in(lower_t *l, const ast_node_t *node) {
         l->loops.len--;
 
         l->cur_bb = latch_bb;
+        lw_check_clauses(l, &inv);
         ir_val_t cl = lw_emit_load_slot(l, cur_slot, elem_ty);
         ir_val_t el = lw_emit_load_slot(l, end_slot, elem_ty);
         ir_val_t more = lw_emit_binop(l, TOK_LT, elem_ty, TYPE_BOOL, cl, el);
@@ -171,11 +176,15 @@ void lw_lower_for_in(lower_t *l, const ast_node_t *node) {
     ir_inst_t zero_in = {.op = IR_CONST_INT, .tok_op = TOK_EOF, .type = TYPE_I64,
                          .aux_type = TYPE_NONE, .ival = 0};
     lw_emit_store_slot(l, idx_slot, lw_emit_inst(l, zero_in, true));
+    ir_clause_list_t inv = lw_loop_invariants(l, l->node);
+    lw_check_clauses(l, &inv);
 
     ir_block_id_t cond_bb = lw_new_block(l, "for.cond");
     ir_block_id_t body_bb = lw_new_block(l, "for.body");
     ir_block_id_t latch_bb = lw_new_block(l, "for.latch");
     ir_block_id_t exit_bb = lw_new_block(l, "for.end");
+    lw_add_loop(l, (ir_loop_t){.header = cond_bb, .invariants = inv, .counter = idx_slot,
+                               .end = UINT32_MAX});
 
     lw_emit_br(l, cond_bb);
     l->cur_bb = cond_bb;
@@ -232,6 +241,7 @@ void lw_lower_for_in(lower_t *l, const ast_node_t *node) {
     ir_val_t one = lw_emit_inst(l, one_in, true);
     ir_val_t next = lw_emit_binop(l, TOK_PLUS, TYPE_I64, TYPE_I64, li, one);
     lw_emit_store_slot(l, idx_slot, next);
+    lw_check_clauses(l, &inv);
     lw_emit_br(l, cond_bb);
 
     l->cur_bb = exit_bb;
@@ -244,9 +254,16 @@ void lw_lower_loop(lower_t *l, const ast_node_t *node) {
         return;
     }
     bool has_cond = node->b != NODE_NONE;
+    /* With invariants, iterations end in a latch block that checks them. */
+    ir_clause_list_t inv = lw_loop_invariants(l, l->node);
+    lw_check_clauses(l, &inv);
     ir_block_id_t cond_bb = has_cond ? lw_new_block(l, "loop.cond") : 0;
     ir_block_id_t body_bb = lw_new_block(l, "loop.body");
     ir_block_id_t exit_bb = lw_new_block(l, "loop.end");
+    ir_block_id_t latch_bb = inv.len > 0 ? lw_new_block(l, "loop.latch") : 0;
+    ir_block_id_t again_bb = has_cond ? cond_bb : body_bb;
+    lw_add_loop(l, (ir_loop_t){.header = again_bb, .invariants = inv, .counter = UINT32_MAX,
+                               .end = UINT32_MAX});
 
     if (has_cond) {
         lw_emit_br(l, cond_bb);
@@ -261,7 +278,7 @@ void lw_lower_loop(lower_t *l, const ast_node_t *node) {
     }
 
     loop_ctx_t ctx = {
-        .continue_bb = has_cond ? cond_bb : body_bb,
+        .continue_bb = inv.len > 0 ? latch_bb : again_bb,
         .break_bb = exit_bb,
         .scope_depth = (uint32_t)l->scope_stack.len,
         .has_break = has_cond,
@@ -279,6 +296,19 @@ void lw_lower_loop(lower_t *l, const ast_node_t *node) {
 
     bool exit_reachable = l->loops.items[l->loops.len - 1].has_break;
     l->loops.len--;
+
+    /* A body that never comes back leaves the latch empty, and dropped. */
+    bool latch_used = false;
+    for (size_t i = 0; inv.len > 0 && i < l->blocks.len; i++) {
+        const blk_build_t *bb = &l->blocks.items[i];
+        latch_used = latch_used || (bb->has_term && bb->term.kind == IR_TERM_BR &&
+                                    bb->term.target == latch_bb);
+    }
+    if (latch_used) {
+        l->cur_bb = latch_bb;
+        lw_check_clauses(l, &inv);
+        lw_emit_br(l, again_bb);
+    }
 
     if (exit_reachable) {
         l->cur_bb = exit_bb;

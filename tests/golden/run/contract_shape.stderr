@@ -1,0 +1,1 @@
+xo runtime: contract_shape.xo:9: invariant of shape 'Span' failed: ? .lo <= .hi

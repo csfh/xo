@@ -1,0 +1,7 @@
+/ std/time
+
+$ after_start = (x) ? time.now_ms() > x {
+  ^ x
+}
+
+after_start(1)

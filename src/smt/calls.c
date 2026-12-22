@@ -1,0 +1,546 @@
+/*
+ * smt/calls.c - Calls, contract clauses, and what is known of a value.
+ *
+ * A call is modular. The callee's preconditions are obligations, so are the
+ * invariants of the arguments it will assume, and the caller learns only
+ * what the postconditions say: the result and the lists the callee may
+ * write are otherwise unknown. A callee with no contract and no loop is
+ * instead evaluated in place, which tells the caller exactly what it does.
+ */
+
+#include "smt/internal.h"
+
+#include <inttypes.h>
+#include <string.h>
+
+static constexpr uint32_t MAX_INLINE = 6;
+
+/* How far into a value facts go: a type can reach itself through a sum. */
+static constexpr uint32_t MAX_FACT_DEPTH = 32;
+static constexpr uint32_t MAX_FACT_PARTS = 4096;
+
+static const char *either(const char *a, const char *b) {
+    return a != nullptr ? a : b;
+}
+
+/* A value of `type` that the model knows nothing of, because of `why`. */
+static smt_sym_t unknown(smt_enc_t *e, type_id_t type, const char *why) {
+    return (smt_sym_t){.term = smt_declare(e, type), .doubt = why};
+}
+
+smt_sym_t smt_eval_clause(smt_enc_t *e, uint32_t id, const smt_state_t *st,
+                          const smt_sym_t *args, const smt_sym_t *result) {
+    const ir_module_t *mod = e->prog->mod;
+    const ir_clause_t *c = &mod->clauses.items[id];
+    bool shape = c->kind == IR_CLAUSE_SHAPE;
+    const ir_fn_t *fn = shape ? &mod->fns.items[c->method] : c->pred;
+    const char *why = "depends on a clause too deeply nested to evaluate";
+    smt_state_t entry;
+    if (!smt_state_init(e, &entry, (uint32_t)fn->slots.len)) {
+        return (smt_sym_t){.term = "true", .doubt = why};
+    }
+    if (e->prog->nlists > 0) {
+        memcpy(entry.len, st->len, e->prog->nlists * sizeof *entry.len);
+        memcpy(entry.data, st->data, e->prog->nlists * sizeof *entry.data);
+    }
+    if (args == nullptr) {
+        for (uint32_t s = 0; s < c->nshared && s < st->nslots; s++) {
+            entry.slots[s] = st->slots[s];
+        }
+    } else {
+        /* A postcondition's last parameter is `.`, set below. */
+        uint32_t n = c->result_slot != UINT32_MAX ? fn->nparams - 1 : fn->nparams;
+        for (uint32_t i = 0; i < n; i++) {
+            entry.slots[fn->params[i]] = args[i];
+        }
+    }
+    if (result != nullptr && c->result_slot != UINT32_MAX) {
+        entry.slots[c->result_slot] = *result;
+    }
+    smt_returned_t out;
+    if (!smt_walk(e, fn, SMT_WALK_PURE, &entry, "true", nullptr, &out) || !out.returns) {
+        return unknown(e, TYPE_BOOL, why);
+    }
+    return (smt_sym_t){.term = out.ret.term, .doubt = either(out.ret.doubt, out.state.doubt)};
+}
+
+/* Calls `each` for every invariant of every shape inside `term`, a `type`. */
+typedef void (*invariant_fn)(void *ctx, uint32_t clause, const char *term, const char *guard);
+
+static void each_invariant(smt_enc_t *e, const char *term, type_id_t type, const char *guard,
+                           uint32_t depth, uint32_t *parts, invariant_fn each, void *ctx) {
+    const ir_module_t *mod = e->prog->mod;
+    if (depth > MAX_FACT_DEPTH || *parts == 0) {
+        return;
+    }
+    (*parts)--;
+    if (type_is_shape(mod->types, type)) {
+        shape_id_t sid = type_shape_id(mod->types, type);
+        const shape_info_t *shape = &mod->shapes->items[sid];
+        for (uint32_t f = 0; f < shape->nfields; f++) {
+            each_invariant(e, smt_fmt(e->arena, "(%s %s)", smt_field_name(e, sid, f), term),
+                           ir_field_type(mod, sid, f), guard, depth + 1, parts, each, ctx);
+        }
+        if (mod->shape_specs != nullptr) {
+            const ir_clause_list_t *list = &mod->shape_specs[sid].invariants;
+            for (size_t i = 0; i < list->len; i++) {
+                each(ctx, list->items[i], term, guard);
+            }
+        }
+        return;
+    }
+    uint32_t n = type_sum_variant_count(mod->types, type);
+    for (uint32_t v = 0; v < n; v++) {
+        type_id_t payload = type_sum_variant_type(mod->types, type, v);
+        const char *is = smt_fmt(e->arena, "((_ is %s) %s)", smt_variant_cons(e, type, v),
+                                 term);
+        each_invariant(e, smt_fmt(e->arena, "(%s %s)", smt_variant_field(e, type, v), term),
+                       payload, smt_and(e, guard, is), depth + 1, parts, each, ctx);
+    }
+}
+
+typedef struct assumed_t {
+    smt_enc_t *e;
+    const smt_state_t *st; /* clean */
+    bool all;
+    const char *lossy; /* why an assumed invariant says less than it should */
+} assumed_t;
+
+static bool invariant_reads_heap(const smt_enc_t *e, uint32_t clause) {
+    return e->prog->fx[e->prog->mod->clauses.items[clause].method].reads_heap;
+}
+
+static void assume_invariant(void *ctx, uint32_t clause, const char *term, const char *guard) {
+    assumed_t *a = ctx;
+    if (!a->all && invariant_reads_heap(a->e, clause)) {
+        return;
+    }
+    smt_sym_t subject = {.term = term};
+    smt_sym_t v = smt_eval_clause(a->e, clause, a->st, &subject, nullptr);
+    smt_assume(a->e, guard, v.term);
+    a->lossy = either(a->lossy, v.doubt);
+}
+
+static void type_facts(smt_enc_t *e, const smt_state_t *st, const char *term, type_id_t type,
+                       uint32_t flags, const char *guard, uint32_t depth, uint32_t *parts) {
+    const ir_module_t *mod = e->prog->mod;
+    if (depth > MAX_FACT_DEPTH || *parts == 0) {
+        return;
+    }
+    (*parts)--;
+    if (type_is_int(type)) {
+        const char *lo;
+        const char *hi;
+        const char *span;
+        smt_int_bounds(type, &lo, &hi, &span);
+        smt_assume(e, guard,
+                   smt_fmt(e->arena, "(and (<= %s %s) (<= %s %s))", lo, term, term, hi));
+    } else if (type_is_list(mod->types, type)) {
+        uint32_t list = smt_list_index(e->prog, type_list_elem(mod->types, type));
+        /*
+         * This code's n-th new list is the reference -n, so a list there is
+         * now is not one of those still to be made. One from before the
+         * function ran is none of them.
+         */
+        bool before = (flags & SMT_FACT_PARAM) != 0 || e->allocs == 0;
+        smt_assume(e, guard,
+                   before ? smt_fmt(e->arena, "(<= 0 %s)", term)
+                          : smt_fmt(e->arena, "(<= (- %" PRIu32 ") %s)", e->allocs, term));
+        if (list != UINT32_MAX) {
+            const char *len = smt_fmt(e->arena, "(select %s %s)",
+                                      smt_len_term(e, st, list), term);
+            smt_assume(e, guard,
+                       smt_fmt(e->arena, "(and (<= 0 %s) (<= %s 4611686018427387904))", len,
+                               len));
+        }
+    } else if (type_is_shape(mod->types, type)) {
+        shape_id_t sid = type_shape_id(mod->types, type);
+        const shape_info_t *shape = &mod->shapes->items[sid];
+        (void)smt_sort(e, type);
+        for (uint32_t f = 0; f < shape->nfields; f++) {
+            type_facts(e, st, smt_fmt(e->arena, "(%s %s)", smt_field_name(e, sid, f), term),
+                       ir_field_type(mod, sid, f), flags, guard, depth + 1, parts);
+        }
+    } else {
+        uint32_t n = type_sum_variant_count(mod->types, type);
+        for (uint32_t v = 0; v < n; v++) {
+            const char *is = smt_fmt(e->arena, "((_ is %s) %s)",
+                                     smt_variant_cons(e, type, v), term);
+            type_facts(e, st,
+                       smt_fmt(e->arena, "(%s %s)", smt_variant_field(e, type, v), term),
+                       type_sum_variant_type(mod->types, type, v), flags,
+                       smt_and(e, guard, is), depth + 1, parts);
+        }
+    }
+}
+
+const char *smt_facts(smt_enc_t *e, const smt_state_t *st, const char *term, type_id_t type,
+                      uint32_t flags, const char *guard) {
+    uint32_t parts = MAX_FACT_PARTS;
+    type_facts(e, st, term, type, flags, guard, 0, &parts);
+    if ((flags & (SMT_FACT_INVARIANTS | SMT_FACT_ALL_INVARIANTS)) == 0) {
+        return nullptr;
+    }
+    smt_state_t clean;
+    if (!smt_state_clean(e, &clean, st)) {
+        return nullptr;
+    }
+    assumed_t a = {.e = e, .st = &clean, .all = (flags & SMT_FACT_ALL_INVARIANTS) != 0};
+    parts = MAX_FACT_PARTS;
+    each_invariant(e, term, type, guard, 0, &parts, assume_invariant, &a);
+    return a.lossy;
+}
+
+/* ---- Calls ---- */
+
+typedef struct proved_t {
+    smt_frame_t *f;
+    const char *note;
+    const char *doubt;
+} proved_t;
+
+/*
+ * The callee will assume this invariant of its argument. One that reads no
+ * list holds of every value there is, except inside an invariant, which
+ * runs before the value it reads has passed.
+ */
+static void prove_invariant(void *ctx, uint32_t clause, const char *term, const char *guard) {
+    proved_t *p = ctx;
+    smt_enc_t *e = p->f->e;
+    bool unchecked = e->prog->is_invariant[p->f->fn->id];
+    if (!unchecked && !invariant_reads_heap(e, clause)) {
+        return;
+    }
+    smt_sym_t subject = {.term = term, .doubt = p->doubt};
+    smt_sym_t v = smt_eval_clause(e, clause, &p->f->st, &subject, nullptr);
+    const char *goal = strcmp(guard, "true") == 0
+                           ? v.term
+                           : smt_fmt(e->arena, "(=> %s %s)", guard, v.term);
+    smt_oblige_clause(p->f, clause, p->note, goal, either(v.doubt, p->doubt));
+}
+
+/* Runs `fn` in place on `args`, and takes over the heap it leaves. */
+static bool inline_call(smt_frame_t *f, const ir_fn_t *fn, smt_mode_t mode,
+                        const smt_sym_t *args, uint32_t nargs, smt_sym_t *ret) {
+    smt_enc_t *e = f->e;
+    smt_state_t entry;
+    if (!smt_state_init(e, &entry, (uint32_t)fn->slots.len)) {
+        return false;
+    }
+    if (e->prog->nlists > 0) {
+        memcpy(entry.len, f->st.len, e->prog->nlists * sizeof *entry.len);
+        memcpy(entry.data, f->st.data, e->prog->nlists * sizeof *entry.data);
+    }
+    entry.doubt = f->st.doubt;
+    for (uint32_t i = 0; i < fn->nparams && i < nargs; i++) {
+        entry.slots[fn->params[i]] = args[i];
+    }
+    for (uint32_t i = 0; i < fn->ncaptures; i++) {
+        type_id_t type = fn->slots.items[fn->captures[i]].type;
+        smt_sym_t cap = unknown(e, type, "depends on a captured value");
+        const char *lossy =
+            smt_facts(e, &entry, cap.term, type, SMT_FACT_INVARIANTS, f->pc);
+        entry.doubt = either(entry.doubt, lossy);
+        entry.slots[fn->captures[i]] = cap;
+    }
+    smt_returned_t out;
+    if (!smt_walk(e, fn, mode, &entry, f->pc, f->pc_doubt, &out) || !out.returns) {
+        return false;
+    }
+    f->st.doubt = either(f->st.doubt, out.state.doubt);
+    /* A pure walk defines terms; it changes no list the caller can see. */
+    if (mode != SMT_WALK_PURE && e->prog->nlists > 0) {
+        memcpy(f->st.len, out.state.len, e->prog->nlists * sizeof *f->st.len);
+        memcpy(f->st.data, out.state.data, e->prog->nlists * sizeof *f->st.data);
+    }
+    *ret = fn->return_type == TYPE_UNIT ? (smt_sym_t){.term = "true"} : out.ret;
+    return true;
+}
+
+/* Forgets the lists that `fn` may write when called with `args`. */
+static void forget_writes(smt_frame_t *f, const ir_fn_t *fn, const smt_sym_t *args,
+                          uint32_t nargs, const char *why) {
+    smt_enc_t *e = f->e;
+    const ir_module_t *mod = e->prog->mod;
+    const smt_write_array_t *writes = &e->prog->fx[fn->id].writes;
+    for (size_t k = 0; k < writes->len; k++) {
+        const smt_write_t *w = &writes->items[k];
+        uint32_t list = smt_list_index(e->prog, w->elem);
+        if (list == UINT32_MAX) {
+            continue;
+        }
+        const char *ref = nullptr;
+        if (!w->any && w->param < nargs && w->param < fn->nparams) {
+            ref = args[w->param].term;
+            type_id_t type = fn->slots.items[fn->params[w->param]].type;
+            for (uint32_t p = 0; p < w->path_len; p++) {
+                shape_id_t sid = type_shape_id(mod->types, type);
+                if (sid == UINT32_MAX) {
+                    ref = nullptr;
+                    break;
+                }
+                ref = smt_fmt(e->arena, "(%s %s)", smt_field_name(e, sid, w->path[p]), ref);
+                type = ir_field_type(mod, sid, w->path[p]);
+            }
+        }
+        const char *sort = smt_sort(e, w->elem);
+        if (w->len) {
+            if (ref == nullptr) {
+                const char *fresh = smt_fresh(e, "heap");
+                smt_sb_printf(&e->body, "(declare-const %s (Array Int Int))\n", fresh);
+                f->st.len[list].term = fresh;
+            } else {
+                const char *n = smt_declare(e, TYPE_I64);
+                smt_assume(e, f->pc,
+                           smt_fmt(e->arena, "(and (<= 0 %s) (<= %s 4611686018427387904))",
+                                   n, n));
+                f->st.len[list].term = smt_define(
+                    e, "(Array Int Int)",
+                    smt_fmt(e->arena, "(store %s %s %s)", smt_len_term(e, &f->st, list), ref,
+                            n));
+            }
+            smt_taint(e, &f->st.len[list], ref, why);
+        }
+        const char *fresh = smt_fresh(e, "heap");
+        if (ref == nullptr) {
+            smt_sb_printf(&e->body, "(declare-const %s (Array Int (Array Int %s)))\n", fresh,
+                          sort);
+            f->st.data[list].term = fresh;
+        } else {
+            smt_sb_printf(&e->body, "(declare-const %s (Array Int %s))\n", fresh, sort);
+            f->st.data[list].term = smt_define(
+                e, smt_fmt(e->arena, "(Array Int (Array Int %s))", sort),
+                smt_fmt(e->arena, "(store %s %s %s)", smt_data_term(e, &f->st, list), ref,
+                        fresh));
+        }
+        smt_taint(e, &f->st.data[list], ref, why);
+    }
+}
+
+/* True when calls of `fn` with equal arguments return equal values. */
+static bool is_function(const smt_enc_t *e, const ir_fn_t *fn) {
+    const ir_module_t *mod = e->prog->mod;
+    const smt_fx_t *fx = &e->prog->fx[fn->id];
+    if (fx->nondet || fx->reads_heap || fn->ncaptures > 0 ||
+        smt_type_has_list(mod, fn->return_type)) {
+        return false;
+    }
+    for (uint32_t i = 0; i < fn->nparams; i++) {
+        if (smt_type_has_list(mod, fn->slots.items[fn->params[i]].type)) {
+            return false;
+        }
+    }
+    return true;
+}
+
+/* `(f args)` for an uninterpreted function standing for `fn`. */
+static const char *apply(smt_enc_t *e, const ir_fn_t *fn, const smt_sym_t *args,
+                         uint32_t nargs) {
+    const char *key = smt_fmt(e->arena, "%" PRIu32, fn->id);
+    const char *name = map_get(&e->ufuns, (str_t){.ptr = key, .len = strlen(key)});
+    if (name == nullptr) {
+        smt_sb_t sorts = {.arena = e->arena};
+        for (uint32_t i = 0; i < fn->nparams; i++) {
+            const char *sort = smt_sort(e, fn->slots.items[fn->params[i]].type);
+            smt_sb_printf(&sorts, "%s%s", i > 0 ? " " : "", sort);
+        }
+        const char *ret = smt_sort(e, fn->return_type);
+        name = smt_fresh(e, "fun.");
+        smt_sb_printf(&e->prelude, "(declare-fun %s (%s) %s)\n", name,
+                      sorts.len > 0 ? sorts.data : "", ret);
+        if (!map_put(&e->ufuns, (str_t){.ptr = key, .len = strlen(key)}, (void *)name)) {
+            e->script->oom = true;
+        }
+    }
+    if (nargs == 0) {
+        return name;
+    }
+    smt_sb_t call = {.arena = e->arena};
+    smt_sb_printf(&call, "(%s", name);
+    for (uint32_t i = 0; i < nargs; i++) {
+        smt_sb_printf(&call, " %s", args[i].term);
+    }
+    smt_sb_add(&call, ")");
+    return call.oom ? name : call.data;
+}
+
+/* Assumes `fn`'s postconditions of the result `ret` of a call. */
+static void assume_posts(smt_frame_t *f, const ir_fn_t *fn, const smt_sym_t *args,
+                         uint32_t nargs, smt_sym_t ret) {
+    smt_enc_t *e = f->e;
+    const ir_module_t *mod = e->prog->mod;
+    smt_state_t clean;
+    smt_sym_t *plain = arena_alloc_zeroed(e->arena, ((size_t)nargs + 1) * sizeof *plain);
+    if (plain == nullptr || !smt_state_clean(e, &clean, &f->st)) {
+        e->script->oom = true;
+        return;
+    }
+    for (uint32_t i = 0; i < nargs; i++) {
+        plain[i].term = args[i].term;
+    }
+    bool result = type_is_result(mod->types, fn->return_type);
+    for (uint32_t side = 0; side < 2; side++) {
+        const ir_clause_list_t *posts = side == 0 ? &fn->ok_posts : &fn->err_posts;
+        if (posts->len == 0 || (side == 1 && !result)) {
+            continue;
+        }
+        const char *guard = f->pc;
+        smt_sym_t subject = {.term = ret.term};
+        if (result) {
+            const char *is = smt_fmt(e->arena, "((_ is %s) %s)",
+                                     smt_variant_cons(e, fn->return_type, side), ret.term);
+            guard = smt_and(e, f->pc, is);
+            subject.term = smt_fmt(e->arena, "(%s %s)",
+                                   smt_variant_field(e, fn->return_type, side), ret.term);
+        }
+        for (size_t i = 0; i < posts->len; i++) {
+            smt_sym_t v = smt_eval_clause(e, posts->items[i], &clean, plain,
+                                          fn->return_type == TYPE_UNIT ? nullptr : &subject);
+            smt_assume(e, guard, v.term);
+            f->st.doubt = either(f->st.doubt, v.doubt);
+        }
+    }
+}
+
+/* Adds to `out`, where `guard` holds, that no list in `term` is list -`alloc`. */
+static void differs(smt_enc_t *e, const char *term, type_id_t type, const char *guard,
+                    uint32_t alloc, uint32_t depth, uint32_t *parts, smt_sb_t *out) {
+    const ir_module_t *mod = e->prog->mod;
+    if (depth > MAX_FACT_DEPTH || *parts == 0 || !smt_type_has_list(mod, type)) {
+        return;
+    }
+    (*parts)--;
+    if (type_is_list(mod->types, type)) {
+        smt_sb_printf(out, " (=> %s (not (= %s (- %" PRIu32 "))))", guard, term, alloc);
+    } else if (type_is_shape(mod->types, type)) {
+        shape_id_t sid = type_shape_id(mod->types, type);
+        for (uint32_t i = 0; i < mod->shapes->items[sid].nfields; i++) {
+            differs(e, smt_fmt(e->arena, "(%s %s)", smt_field_name(e, sid, i), term),
+                    ir_field_type(mod, sid, i), guard, alloc, depth + 1, parts, out);
+        }
+    } else {
+        uint32_t n = type_sum_variant_count(mod->types, type);
+        for (uint32_t v = 0; v < n; v++) {
+            const char *is = smt_fmt(e->arena, "((_ is %s) %s)",
+                                     smt_variant_cons(e, type, v), term);
+            differs(e, smt_fmt(e->arena, "(%s %s)", smt_variant_field(e, type, v), term),
+                    type_sum_variant_type(mod->types, type, v), smt_and(e, guard, is), alloc,
+                    depth + 1, parts, out);
+        }
+    }
+}
+
+/*
+ * A contract cannot say that a list it returns is new, so the solver may take
+ * it for one of the caller's. Call `in` cannot return those it never got.
+ */
+static void keep_apart(smt_frame_t *f, const ir_inst_t *in, const char *ret, type_id_t type) {
+    smt_enc_t *e = f->e;
+    if (f != e->top || !smt_type_has_list(e->prog->mod, type)) {
+        return;
+    }
+    smt_sb_t facts = {.arena = e->arena};
+    uint32_t call = (uint32_t)(in - f->fn->insts.items);
+    for (size_t i = 0; i < e->own.len; i++) {
+        const smt_own_t *own = &e->own.items[i];
+        if (smt_is_private(e->arena, f->fn, own->inst, call)) {
+            uint32_t parts = MAX_FACT_PARTS;
+            differs(e, ret, type, f->pc, own->alloc, 0, &parts, &facts);
+        }
+    }
+    if (facts.oom) {
+        e->script->oom = true;
+    } else if (facts.len > 0) {
+        e->apart = smt_fmt(e->arena, "(and %s%s)", e->apart != nullptr ? e->apart : "true",
+                           facts.data);
+    }
+}
+
+void smt_call(smt_frame_t *f, const ir_inst_t *in) {
+    smt_enc_t *e = f->e;
+    const ir_module_t *mod = e->prog->mod;
+    const ir_fn_t *fn = &mod->fns.items[in->call.target];
+    uint32_t nargs = in->call.arg_count;
+    smt_sym_t *args = arena_alloc_zeroed(e->arena, ((size_t)nargs + 1) * sizeof *args);
+    if (args == nullptr) {
+        e->script->oom = true;
+        return;
+    }
+    const char *doubt = nullptr;
+    for (uint32_t i = 0; i < nargs; i++) {
+        ir_val_t v = f->fn->args.items[in->call.arg_start + i];
+        args[i] = v < f->fn->nvalues && f->vals[v].term != nullptr
+                      ? f->vals[v]
+                      : (smt_sym_t){.term = "true"};
+        doubt = either(doubt, args[i].doubt);
+    }
+    const smt_fx_t *fx = &e->prog->fx[fn->id];
+    smt_sym_t ret = {.term = "true"};
+    bool invariant = e->prog->is_invariant[fn->id];
+    bool bare = fn->preconds.len == 0 && fn->ok_posts.len == 0 && fn->err_posts.len == 0;
+    bool small = fn->loops.len == 0 && !fx->recursive && !fx->indirect &&
+                 e->depth < MAX_INLINE;
+    bool checking = f->mode == SMT_WALK_CHECK || f->mode == SMT_WALK_OBLIGE;
+
+    if (invariant || f->mode == SMT_WALK_PURE) {
+        smt_mode_t mode = invariant && checking ? SMT_WALK_OBLIGE : f->mode;
+        if ((invariant || small) && inline_call(f, fn, mode, args, nargs, &ret)) {
+            /* Done. */
+        } else if (fn->return_type != TYPE_UNIT && is_function(e, fn)) {
+            /* Equal arguments give equal results; which, is not known. */
+            const char *why = smt_fmt(e->arena, "depends on what '%.*s' computes",
+                                      STR_ARG(fn->name));
+            ret = (smt_sym_t){.term = apply(e, fn, args, nargs), .doubt = either(doubt, why)};
+        } else {
+            ret = unknown(e, fn->return_type, "depends on a call that cannot be evaluated");
+        }
+        if (in->result != IR_VAL_NONE) {
+            f->vals[in->result] = ret;
+        }
+        return;
+    }
+
+    const char *note = smt_fmt(e->arena, "called at %s", smt_line(e, in->node));
+    for (size_t i = 0; i < fn->preconds.len; i++) {
+        uint32_t id = fn->preconds.items[i];
+        smt_sym_t v = smt_eval_clause(e, id, &f->st, args, nullptr);
+        if (checking) {
+            smt_oblige_clause(f, id, note, v.term, either(v.doubt, doubt));
+        } else {
+            smt_assume(e, f->pc, v.term);
+        }
+    }
+    for (uint32_t i = 0; checking && i < nargs && i < fn->nparams; i++) {
+        proved_t p = {.f = f, .note = note, .doubt = args[i].doubt};
+        uint32_t parts = MAX_FACT_PARTS;
+        each_invariant(e, args[i].term, fn->slots.items[fn->params[i]].type, "true", 0, &parts,
+                       prove_invariant, &p);
+    }
+
+    if (!(bare && small && inline_call(f, fn, SMT_WALK_ASSUME, args, nargs, &ret))) {
+        bool specified = fn->ok_posts.len > 0 || fn->err_posts.len > 0;
+        str_t name = fn->name;
+        const char *why =
+            specified ? nullptr
+                      : smt_fmt(e->arena, "depends on what '%.*s' does, which no "
+                                          "postcondition states", STR_ARG(name));
+        forget_writes(f, fn, args, nargs, why);
+        if (fn->return_type != TYPE_UNIT) {
+            if (is_function(e, fn)) {
+                ret.term = smt_define(e, smt_sort(e, fn->return_type),
+                                      apply(e, fn, args, nargs));
+            } else {
+                ret.term = smt_declare(e, fn->return_type);
+            }
+            ret.doubt = specified ? doubt : why;
+            keep_apart(f, in, ret.term, fn->return_type);
+            const char *lossy =
+                smt_facts(e, &f->st, ret.term, fn->return_type, SMT_FACT_INVARIANTS, f->pc);
+            f->st.doubt = either(f->st.doubt, lossy);
+        }
+        assume_posts(f, fn, args, nargs, ret);
+    }
+    if (in->result != IR_VAL_NONE) {
+        f->vals[in->result] = ret;
+    }
+}

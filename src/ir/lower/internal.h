@@ -87,6 +87,25 @@ typedef struct lower_t {
     lw_narrow_array_t narrow_stack;
     lw_recv_array_t recv_stack;
 
+    /* The node instructions are lowered from, in the main tree, or NODE_NONE. */
+    node_id_t node;
+
+    /*
+     * While lowering a `^` or `!` clause: `.` is the returned value, held
+     * in `result_slot` (UINT32_MAX when the function returns none).
+     */
+    bool in_post;
+    ir_slot_id_t result_slot;
+    type_id_t result_type;
+
+    /*
+     * Per slot of the instance, the copy of a reassigned parameter's value
+     * on entry, or UINT32_MAX; NULL when there are none. An inline
+     * postcondition reads the copies (`use_entry`).
+     */
+    ir_slot_id_t *entry_slots;
+    bool use_entry;
+
     bool oom;
     const char *error;
 } lower_t;
@@ -135,6 +154,20 @@ void lw_lower_block(lower_t *l, node_id_t block_id);
 void lw_lower_stmts(lower_t *l, node_id_t container_id);
 void lw_store_symbol(lower_t *l, symbol_id_t sym_id, ir_val_t val);
 void lw_lower_index_assign(lower_t *l, const ast_node_t *node);
+
+/* lower.c */
+void lw_finalize_fn(lower_t *l);
+
+/* lower_contracts.c */
+void lw_register_shape_invariants(lower_t *l);
+void lw_lower_entry_contracts(lower_t *l);
+ir_val_t lw_lower_postconditions(lower_t *l, ir_val_t val, type_id_t ty, bool err);
+ir_clause_list_t lw_loop_invariants(lower_t *l, node_id_t loop);
+void lw_check_clauses(lower_t *l, const ir_clause_list_t *clauses);
+ir_val_t lw_check_shape(lower_t *l, shape_id_t sid, type_id_t ty, ir_val_t val);
+void lw_check_shape_path(lower_t *l, ir_slot_id_t slot, const uint32_t *path, uint32_t len);
+void lw_add_loop(lower_t *l, ir_loop_t loop);
+ir_val_t lw_load_result(lower_t *l);
 
 /* lower_const.c */
 ir_val_t lw_lower_const_expr(lower_t *l, node_id_t id, type_id_t int_hint, type_id_t *ty_out);

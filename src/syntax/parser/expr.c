@@ -110,10 +110,10 @@ node_id_t ps_parse_delimited(parser_t *p, ast_kind_t kind, node_id_t base, bool 
     token_kind_t open = peek(p);
     token_kind_t closer = open == TOK_LPAREN ? TOK_RPAREN : open == TOK_LBRACKET ? TOK_RBRACKET : TOK_RBRACE;
     int *open_count = open == TOK_LPAREN ? &p->paren : open == TOK_LBRACKET ? &p->bracket : &p->object;
-    bool prev_comma = p->in_comma;
+    bool prev_comma = p->in_comma, prev_clause = p->in_clause;
     ps_advance(p);
     (*open_count)++;
-    p->in_comma = false;
+    p->in_comma = p->in_clause = false;
     node_id_t id = ps_add_node(p, kind, start);
     ps_set_base(p, id, base);
     if (kind != AST_GROUP && kind != AST_INDEX) {
@@ -136,6 +136,7 @@ node_id_t ps_parse_delimited(parser_t *p, ast_kind_t kind, node_id_t base, bool 
                                                       : "expected '}'");
     ps_stretch(p, id, p->pos - 1);
     p->in_comma = prev_comma;
+    p->in_clause = prev_clause;
     (*open_count)--;
     p->depth--;
     return id;
@@ -151,19 +152,28 @@ node_id_t ps_parse_field_access(parser_t *p, node_id_t base) {
 
 /*
  * "(" in allowStruct is a function when nl and an optional paramList reach
- * ")" with "{" right after it. A trailing comma still counts; the
- * parameter list reports it.
+ * ")" with "{" right after it, or contract clauses that lead to one (see
+ * ps_function_follows()). A trailing comma still counts; the parameter list
+ * reports it.
  */
 static bool looks_like_function(const parser_t *p) {
+    /* A clause holds no function literal: its `{` opens the body. */
+    if (p->in_clause) {
+        return false;
+    }
     uint32_t i = ps_skip_nl_from(p, p->pos + 1);
+    uint32_t names = 0;
+    bool comma = false;
     while (p->t[i].kind == TOK_IDENT) {
+        names++;
         i = ps_skip_nl_from(p, i + 1);
         if (p->t[i].kind != TOK_COMMA) {
             break;
         }
+        comma = true;
         i = ps_skip_nl_from(p, i + 1);
     }
-    return p->t[i].kind == TOK_RPAREN && p->t[i + 1].kind == TOK_LBRACE;
+    return p->t[i].kind == TOK_RPAREN && ps_function_follows(p, i, names == 1 && !comma);
 }
 
 /* path = ident, { fieldAccess } ; at an ident. */
@@ -190,7 +200,7 @@ static bool looks_like_named_struct(const parser_t *p) {
  * atom(S) = function | pathExpr(S) | object | list | group | number
  *         | duration | string | bytes | locator | "|" | "_" | receiver ;
  * function and a named struct (pathExpr = path, object) need allowStruct.
- * function = "(", nl, [ paramList ], ")", block ;
+ * function = "(", nl, [ paramList ], ")", { contract }, block ;
  * receiver = ".", [ ident ] ;
  */
 static node_id_t parse_atom(parser_t *p, bool allow) {
@@ -214,7 +224,12 @@ static node_id_t parse_atom(parser_t *p, bool allow) {
         if (is(p, TOK_RPAREN)) {
             ps_advance(p);
         }
-        ps_set_a(p, id, ps_parse_block(p));
+        if (ps_at_clause(p, CLAUSE_FUNCTION)) {
+            ps_set_b(p, id, ps_parse_contracts(p, CLAUSE_FUNCTION));
+            ps_set_a(p, id, ps_parse_clause_body(p));
+        } else {
+            ps_set_a(p, id, ps_parse_block(p));
+        }
         return id;
     case TOK_IDENT:
         if (!allow || !looks_like_named_struct(p)) {
@@ -342,6 +357,9 @@ static node_id_t parse_binary(parser_t *p, bool allow, int min) {
     node_id_t left = parse_unary(p, allow);
     uint32_t seen = 0; /* the binding powers this level has read */
     for (int prec; ps_tick(p) && !starts_line(p, p->pos) && (prec = PREC[peek(p)]) >= min;) {
+        if (p->in_clause && is(p, TOK_CARET)) {
+            break; /* in a contract clause "^" starts the next one; XOR takes parentheses */
+        }
         if ((prec == PREC_CMP || prec == PREC_RANGE) && (seen & 1u << prec) != 0) {
             ps_diagnose_at(p, p->pos,
                         prec == PREC_CMP ? "chained comparison operator" : "chained range operator");

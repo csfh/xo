@@ -142,7 +142,8 @@ for name in \
     closures_rc \
     results \
     unions \
-    sums_rc; do
+    sums_rc \
+    contracts; do
     build_and_compare "$name" "tests/golden/run/${name}.xo" "tests/golden/run/${name}.stdout"
 done
 
@@ -251,6 +252,49 @@ io.print('hi')
         pass "build/$label"
     else
         fail "build/$label: want_rc=$want_rc run_rc=$run_rc bin_rc=$bin_rc build_rc=$build_rc run_out=$(cat "$tmp_run") bin_out=$(cat "$tmp_out")"
+    fi
+done
+
+# Contracts that fail trap the same way from `xo run` and from a built binary,
+# and leave nothing behind: the binaries are linked with ASan, UBSan and LSan,
+# whose reports would land on stderr.
+asan_cc="$tmp_dir/asan-cc"
+printf '#!/bin/sh\nexec %s -fsanitize=address,undefined "$@"\n' "${CC:-cc}" >"$asan_cc"
+chmod +x "$asan_cc"
+for name in \
+    contracts \
+    contract_pre \
+    contract_post \
+    contract_err \
+    contract_shape \
+    contract_field \
+    contract_loop \
+    contract_loop_entry \
+    contract_method \
+    contract_leak; do
+    src="tests/golden/run/${name}.xo"
+    expected="tests/golden/run/${name}.stdout"
+    expected_err="tests/golden/run/${name}.stderr"
+    want_rc=0
+    if [ -f "$expected_err" ]; then
+        want_rc=1
+    else
+        expected_err=/dev/null
+    fi
+    out_bin="$tmp_dir/${name}_asan"
+    if ! CC="$asan_cc" "$BIN" build "$src" -o "$out_bin" >"$tmp_out" 2>"$tmp_err"; then
+        fail "build/asan_$name: build failed: $(cat "$tmp_err")"
+        continue
+    fi
+    # Ignoring stacks and registers, a leak report does not depend on what
+    # happens to be left in them when the program ends.
+    LSAN_OPTIONS=use_stacks=0:use_registers=0 "$out_bin" >"$tmp_out" 2>"$tmp_err"
+    rc=$?
+    if [ "$rc" -eq "$want_rc" ] && diff -u "$expected" "$tmp_out" >&2 &&
+        diff -u "$expected_err" "$tmp_err" >&2; then
+        pass "build/asan_$name"
+    else
+        fail "build/asan_$name: exit $rc (expected $want_rc)"
     fi
 done
 

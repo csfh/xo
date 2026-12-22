@@ -1,0 +1,15 @@
+; A postcondition that fails on the second of two returns.
+
+/ std/io
+
+$ tag = (n)
+  ^ . != "tag 3"
+{
+  ? n < 0 {
+    ^ "negative {n}"
+  }
+  ^ "tag {n}"
+}
+
+io.print(tag(-1))
+io.print(tag(3))

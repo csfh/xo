@@ -41,9 +41,9 @@ void ps_parse_body(parser_t *p, node_id_t owner, rule_t rule) {
 /* Reads a braced body into `owner`. No "(", "[", or object outside it is open inside. */
 void ps_parse_braced(parser_t *p, node_id_t owner, rule_t rule) {
     int paren = p->paren, bracket = p->bracket, object = p->object;
-    bool prev_comma = p->in_comma;
+    bool prev_comma = p->in_comma, prev_clause = p->in_clause;
     p->paren = p->bracket = p->object = 0;
-    p->in_comma = false;
+    p->in_comma = p->in_clause = false;
     ps_advance(p);
     p->block++;
     ps_skip_nl(p);
@@ -54,13 +54,12 @@ void ps_parse_braced(parser_t *p, node_id_t owner, rule_t rule) {
     ps_stretch(p, owner, p->pos - 1);
     p->paren = paren, p->bracket = bracket, p->object = object;
     p->in_comma = prev_comma;
+    p->in_clause = prev_clause;
     p->block--;
 }
 
-node_id_t ps_parse_block(parser_t *p) {
-    if (!here(p, TOK_LBRACE)) {
-        return ps_recover(p, "expected '{'");
-    }
+/* A block at the "{" under the cursor. */
+static node_id_t open_block(parser_t *p) {
     if (!ps_push_depth(p)) {
         return ps_too_deep(p);
     }
@@ -68,6 +67,24 @@ node_id_t ps_parse_block(parser_t *p) {
     ps_parse_braced(p, block, ps_parse_statement);
     p->depth--;
     return block;
+}
+
+node_id_t ps_parse_block(parser_t *p) {
+    if (!here(p, TOK_LBRACE)) {
+        return ps_recover(p, "expected '{'");
+    }
+    return open_block(p);
+}
+
+/* The body after contract clauses, whose "{" may start its own line. */
+node_id_t ps_parse_clause_body(parser_t *p) {
+    if (is(p, TOK_NEWLINE) && p->t[ps_skip_nl_from(p, p->pos)].kind == TOK_LBRACE) {
+        ps_skip_nl(p);
+    }
+    if (!is(p, TOK_LBRACE)) {
+        return ps_recover(p, "expected '{'");
+    }
+    return open_block(p);
 }
 
 /*
@@ -213,7 +230,7 @@ static node_id_t parse_segment(parser_t *p) {
 }
 
 /* Except for "<" and ">", a leader must be followed by trivia, a newline, or end of input. */
-static void check_separator(parser_t *p) {
+void ps_check_separator(parser_t *p) {
     const token_t *leader = &p->t[p->pos], *next = leader + 1;
     if (leader->kind != TOK_LT && leader->kind != TOK_GT && next->kind != TOK_NEWLINE &&
         next->kind != TOK_EOF && next->offset == leader->offset + leader->len) {
@@ -237,7 +254,7 @@ static node_id_t parse_arm(parser_t *p) {
         return ps_recover(p, "missing separator after leader");
     }
     if (starts_line(p, start) && (ARM_LEADERS & K_OF(kind))) {
-        check_separator(p);
+        ps_check_separator(p);
         ps_advance(p);
         if (kind == TOK_COLON || kind == TOK_PIPE) {
             return ps_parse_led(p, kind == TOK_COLON ? AST_ARM_COLON : AST_ARM_PIPE, start, ps_parse_block);
@@ -287,7 +304,7 @@ node_id_t ps_parse_statement(parser_t *p) {
         return ps_recover(p, "missing separator after leader");
     }
     if (STMT_LEADERS & K_OF(kind)) {
-        check_separator(p);
+        ps_check_separator(p);
         if (kind == TOK_PIPE) {
             return parse_match(p, start);
         }
@@ -303,9 +320,12 @@ node_id_t ps_parse_statement(parser_t *p) {
                           parse_bind_item, "expected identifier");
     case TOK_PERCENT:
     case TOK_AT:
-        /* shape = ( leadPercent | leadAt ), ident, block ; */
+        /* shape = leadPercent, ident, block, { invariant } | leadAt, ident, block ; */
         id = ps_parse_led(p, kind == TOK_PERCENT ? AST_PERCENT_SHAPE : AST_AT_SHAPE, start, ps_parse_name);
         ps_set_b(p, id, ps_parse_block(p));
+        if (kind == TOK_PERCENT && ps_at_clause(p, CLAUSE_SHAPE)) {
+            ps_set_c(p, id, ps_parse_contracts(p, CLAUSE_SHAPE));
+        }
         return id;
     case TOK_QUESTION:
     case TOK_COLON:
@@ -329,9 +349,9 @@ node_id_t ps_parse_statement(parser_t *p) {
         }
         return id;
     case TOK_STAR:
-        /* loop = leadStar, ( ident, ":", nl, condExpr | [ condExpr ] ), block ; */
+        /* loop = leadStar, ( ident, ":", nl, condExpr | [ condExpr ] ), { invariant }, block ; */
         id = ps_add_node(p, AST_LOOP, start);
-        if (!here(p, TOK_LBRACE)) {
+        if (!here(p, TOK_LBRACE) && !ps_at_clause(p, CLAUSE_LOOP)) {
             if (is(p, TOK_IDENT) && peek_n(p, 1) == TOK_COLON) {
                 ps_set_a(p, id, ps_take_ident(p));
                 ps_advance(p);
@@ -339,7 +359,12 @@ node_id_t ps_parse_statement(parser_t *p) {
             }
             ps_set_b(p, id, ps_parse_cond_expr(p));
         }
-        ps_set_c(p, id, ps_parse_block(p));
+        if (ps_at_clause(p, CLAUSE_LOOP)) {
+            ps_parse_loop_clauses(p, id);
+            ps_set_c(p, id, ps_parse_clause_body(p));
+        } else {
+            ps_set_c(p, id, ps_parse_block(p));
+        }
         return id;
     case TOK_PLUS:
     case TOK_MINUS:

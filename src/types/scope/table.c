@@ -551,6 +551,14 @@ void sc_resolve_use(resolver_t *r, node_id_t id) {
         break;
     }
     case LOOKUP_CAPTURE: {
+        /* A loop invariant is part of the body; the other clauses are its interface. */
+        if (r->contract == CONTRACT_FUNCTION || r->contract == CONTRACT_SHAPE) {
+            REPORT(r, id,
+                   "a contract cannot use '%.*s', which is bound outside the %s (only parameters, "
+                   "functions and '#' constants)",
+                   STR_ARG(name), r->contract == CONTRACT_SHAPE ? "shape" : "function");
+            break;
+        }
         symbol_id_t local_sym = sc_capture_symbol(r, symbol);
         if (local_sym != SYMBOL_NONE) {
             r->out->symbol_of[id] = local_sym;
@@ -558,6 +566,13 @@ void sc_resolve_use(resolver_t *r, node_id_t id) {
         break;
     }
     case LOOKUP_MISSING:
+        if (r->contract == CONTRACT_LOOP && r->loop_var.len > 0 && str_eq(name, r->loop_var)) {
+            REPORT(r, id,
+                   "a loop invariant cannot use the loop variable '%.*s' (it is checked "
+                   "between iterations)",
+                   STR_ARG(name));
+            break;
+        }
         sc_report_missing(r, id, name, false);
         break;
     }

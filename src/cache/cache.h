@@ -6,6 +6,8 @@
  *   $XO_CACHE_DIR/v<schema>/fn/<hh>/<64-hex-blake3>.o
  * (falling back to $XDG_CACHE_HOME/xo, then $HOME/.cache/xo).
  *
+ * `xo verify` keeps its proven verdicts under `v<schema>/verify/`.
+ *
  * Writes are atomic (`<path>.tmp.<pid>` in the same directory + `rename()`).
  * Any missing, unreadable, unwritable, empty, or corrupt entry gracefully
  * degrades to a cache miss. `xo cache stats` and `xo cache clear` also handle
@@ -62,7 +64,14 @@ bool xo_cache_get_hs(arena_t *arena, const uint8_t key[XO_BLAKE3_OUT_LEN],
 bool xo_cache_put_hs(arena_t *arena, const uint8_t key[XO_BLAKE3_OUT_LEN],
                      const uint8_t *obj_bytes, size_t obj_size);
 
-/* Counts cached `.o` entries and leftover legacy `.xoc` entries on disk. */
+/*
+ * Verification verdicts (`v<schema>/verify/<hh>/<64-hex>.ok`): the presence
+ * of an entry says every obligation under `key` was proven.
+ */
+bool xo_cache_has_proof(arena_t *arena, const uint8_t key[XO_BLAKE3_OUT_LEN]);
+bool xo_cache_put_proof(arena_t *arena, const uint8_t key[XO_BLAKE3_OUT_LEN]);
+
+/* Counts cached entries and leftover legacy `.xoc` entries on disk. */
 xo_cache_stats_t xo_cache_stats(arena_t *arena);
 
 /* Removes all `.o` entries and leftover legacy `.xoc` entries; returns count. */

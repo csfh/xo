@@ -1,0 +1,1 @@
+xo runtime: contract_pre.xo:6: precondition of 'head' failed: ? xs.len > 0

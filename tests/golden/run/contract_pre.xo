@@ -1,0 +1,14 @@
+; A precondition that fails, with heap values live.
+
+/ std/io
+
+$ head = (xs, name)
+  ? xs.len > 0
+{
+  ^ "{name}: {xs[0]}"
+}
+
+~ empty = ['']
+~ empty = []
+io.print('before')
+io.print(head(empty, "list {1 + 1}"))

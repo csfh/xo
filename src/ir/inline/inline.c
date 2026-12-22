@@ -58,6 +58,7 @@ bool inline_analyze_leaf(arena_t *arena, const ir_fn_t *fn, leaf_info_t *out, bo
         case IR_ALLOC:
         case IR_LIST_NEW:
         case IR_STR_BUILD:
+        case IR_CHECK:
         case IR_PRINT:
         case IR_SLEEP_MS:
         case IR_NOW_MS:
@@ -173,6 +174,9 @@ static bool compact_values(arena_t *arena, ir_fn_t *fn, bool *oom) {
                 in->list_set.list = RM(in->list_set.list);
                 in->list_set.index = RM(in->list_set.index);
                 in->list_set.val = RM(in->list_set.val);
+                break;
+            case IR_CHECK:
+                in->check.operand = RM(in->check.operand);
                 break;
             case IR_STORE_SLOT:
                 in->slot_op.val = RM(in->slot_op.val);

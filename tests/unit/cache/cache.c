@@ -61,7 +61,35 @@ static void test_cache_disabled_via_env(void) {
     unsetenv("XO_NO_CACHE");
 }
 
+/* A proof is an entry that says only that it is there. */
+static void test_cache_proofs(void) {
+    char tmpl[] = "/tmp/xo_unit_proof_XXXXXX";
+    char *dir = mkdtemp(tmpl);
+    REQUIRE(dir != nullptr);
+    REQUIRE(setenv("XO_CACHE_DIR", dir, 1) == 0);
+    unsetenv("XO_NO_CACHE");
+    arena_t *arena = arena_create(64 * 1024);
+    REQUIRE(arena != nullptr);
+
+    uint8_t key[XO_BLAKE3_OUT_LEN];
+    xo_blake3_hash((const uint8_t *)"proof-a", 7, key);
+    CHECK(!xo_cache_has_proof(arena, key));
+    CHECK(xo_cache_put_proof(arena, key));
+    CHECK(xo_cache_has_proof(arena, key));
+    /* It is not an object, and the object namespaces do not see it. */
+    CHECK(!xo_cache_get_fn(arena, key, nullptr, nullptr, nullptr));
+    xo_cache_stats_t st = xo_cache_stats(arena);
+    CHECK(st.entries == 1);
+    CHECK(xo_cache_clear(arena) == 1);
+    CHECK(!xo_cache_has_proof(arena, key));
+
+    unsetenv("XO_CACHE_DIR");
+    (void)rmdir(dir);
+    arena_destroy(arena);
+}
+
 int main(void) {
+    RUN(test_cache_proofs);
     RUN(test_cache_put_get_stats_clear);
     RUN(test_cache_disabled_via_env);
     return test_failures != 0;

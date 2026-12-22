@@ -271,6 +271,12 @@ void xo_rt_set_stop_hook(void (*hook)(void));
 void xo_sleep_ms(int64_t ms);
 int64_t xo_now_ms(void);
 
+/*
+ * A failed contract check: flushes stdout, writes `msg` (`len` bytes: file,
+ * line and clause) to stderr and exits with status 1.
+ */
+[[noreturn]] void xo_rt_contract_fail(const char *msg, int64_t len);
+
 /* Flags an unhandled `!` error return from `<main>` (exits with status 1). */
 void xo_set_err_exit(void);
 int xo_take_err_exit(void);

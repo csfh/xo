@@ -1,0 +1,17 @@
+/ std/io
+
+$ tag = (n, b)
+  ? n == -5 && b
+  ^ . == 'p-5:|/0'
+{
+  ^ "p{n}:{b}/{n + 5}"
+}
+
+$ tag_bad = (n)
+  ^ . != 'p-5'
+{
+  ^ "p{n}"
+}
+
+io.print(tag(-5, |))
+io.print(tag_bad(-5))

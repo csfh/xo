@@ -93,6 +93,7 @@ bool lg_create_jit_with_rt(arena_t *arena, LLVMOrcLLJITRef *jit_out,
         {"xo_rt_stats_enabled", (void (*)(void))(uintptr_t)&xo_rt_stats_enabled},
         {"xo_sleep_ms", (void (*)(void))(uintptr_t)&xo_sleep_ms},
         {"xo_now_ms", (void (*)(void))(uintptr_t)&xo_now_ms},
+        {"xo_rt_contract_fail", (void (*)(void))(uintptr_t)&xo_rt_contract_fail},
         {"xo_set_err_exit", (void (*)(void))(uintptr_t)&xo_set_err_exit},
         {"xo_take_err_exit", (void (*)(void))(uintptr_t)&xo_take_err_exit},
     };

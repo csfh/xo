@@ -83,7 +83,7 @@ ir_val_t lw_lower_named_struct(lower_t *l, node_id_t id, const ast_node_t *node,
         .aux_type = TYPE_NONE,
         .struct_init = {.shape = sid, .arg_start = arg_start, .arg_count = shape->nfields},
     };
-    return lw_emit_inst(l, in, true);
+    return lw_check_shape(l, sid, ty, lw_emit_inst(l, in, true));
 }
 
 
@@ -216,6 +216,7 @@ void lw_lower_field_assign(lower_t *l, const ast_node_t *node) {
         },
     };
     (void)lw_emit_inst(l, in, false);
+    lw_check_shape_path(l, root_slot, path.items, (uint32_t)path.len);
 }
 
 /* Lowers a `^` return statement, unwinding every active lexical scope first. */

@@ -13,7 +13,10 @@ type_id_t ck_check_method_call_at(checker_t *k, node_id_t id, const ast_node_t *
     const ast_node_t *callee = ast_get(k->c->ast, node->a);
     type_id_t recv_ty = TYPE_ERROR;
     node_id_t name_node = NODE_NONE;
-    if (callee->kind == AST_RECEIVER) {
+    if (callee->kind == AST_RECEIVER && k->result_type != TYPE_NONE) {
+        recv_ty = ck_result_value(k, node->a);
+        name_node = callee->a;
+    } else if (callee->kind == AST_RECEIVER) {
         shape_id_t sid = k->c->names.shape_of[node->a];
         if (sid != SHAPE_NONE) {
             recv_ty = type_shape(&k->c->types, sid);

@@ -19,6 +19,7 @@ static void test_usage_lists_commands(void) {
     CHECK(strstr(buf, "build ") != nullptr);
     CHECK(strstr(buf, "hash ") != nullptr);
     CHECK(strstr(buf, "cache ") != nullptr);
+    CHECK(strstr(buf, "verify ") != nullptr);
     CHECK(strstr(buf, "llvm ") != nullptr);
     CHECK(strstr(buf, "version") != nullptr);
 }

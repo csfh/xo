@@ -1,0 +1,71 @@
+ok      main: 23 obligations
+FAIL    div_nn(i64, i64)
+  arith_bad.xo:5: postcondition of 'div_nn' failed: ^ . != -3, at arith_bad.xo:7
+    counterexample: <values>
+FAIL    rem_nn(i64, i64)
+  arith_bad.xo:14: postcondition of 'rem_nn' failed: ^ . != -1, at arith_bad.xo:16
+    counterexample: <values>
+FAIL    div_pn(i64, i64)
+  arith_bad.xo:23: postcondition of 'div_pn' failed: ^ . != -3, at arith_bad.xo:25
+    counterexample: <values>
+FAIL    rem_pn(i64, i64)
+  arith_bad.xo:32: postcondition of 'rem_pn' failed: ^ . != 1, at arith_bad.xo:34
+    counterexample: <values>
+FAIL    div_mm(i64, i64)
+  arith_bad.xo:41: postcondition of 'div_mm' failed: ^ . != 3, at arith_bad.xo:43
+    counterexample: <values>
+FAIL    add_u8(ui8, ui8)
+  arith_bad.xo:50: postcondition of 'add_u8' failed: ^ . != 4, at arith_bad.xo:52
+    counterexample: <values>
+FAIL    sub_u8(ui8, ui8)
+  arith_bad.xo:59: postcondition of 'sub_u8' failed: ^ . != 255, at arith_bad.xo:61
+    counterexample: <values>
+FAIL    add_s8(i8, i8)
+  arith_bad.xo:68: postcondition of 'add_s8' failed: ^ . != -128, at arith_bad.xo:70
+    counterexample: <values>
+FAIL    sub_s8(i8, i8)
+  arith_bad.xo:77: postcondition of 'sub_s8' failed: ^ . != 127, at arith_bad.xo:79
+    counterexample: <values>
+FAIL    mul_s8(i8, i8)
+  arith_bad.xo:86: postcondition of 'mul_s8' failed: ^ . != 44, at arith_bad.xo:88
+    counterexample: <values>
+FAIL    mul_u64(ui64, ui64)
+  arith_bad.xo:95: postcondition of 'mul_u64' failed: ^ . != 0, at arith_bad.xo:97
+    counterexample: <values>
+FAIL    shr_neg(i64)
+  arith_bad.xo:104: postcondition of 'shr_neg' failed: ^ . != -3, at arith_bad.xo:106
+    counterexample: <values>
+FAIL    shl_min(i64)
+  arith_bad.xo:113: postcondition of 'shl_min' failed: ^ . != -9223372036854775808, at arith_bad.xo:115
+    counterexample: <values>
+FAIL    shl_u8(ui8)
+  arith_bad.xo:122: postcondition of 'shl_u8' failed: ^ . != 144, at arith_bad.xo:124
+    counterexample: <values>
+FAIL    shl_mask(i64)
+  arith_bad.xo:131: postcondition of 'shl_mask' failed: ^ . != 10, at arith_bad.xo:133
+    counterexample: <values>
+FAIL    neg_s8(i8)
+  arith_bad.xo:140: postcondition of 'neg_s8' failed: ^ . != -128, at arith_bad.xo:142
+    counterexample: <values>
+FAIL    not_s(i64)
+  arith_bad.xo:149: postcondition of 'not_s' failed: ^ . != -6, at arith_bad.xo:151
+    counterexample: <values>
+FAIL    not_u8(ui8)
+  arith_bad.xo:158: postcondition of 'not_u8' failed: ^ . != 250, at arith_bad.xo:160
+    counterexample: <values>
+FAIL    cast_s8(i64)
+  arith_bad.xo:167: postcondition of 'cast_s8' failed: ^ . != -56, at arith_bad.xo:169
+    counterexample: <values>
+FAIL    cast_u8(i64)
+  arith_bad.xo:176: postcondition of 'cast_u8' failed: ^ . != 255, at arith_bad.xo:178
+    counterexample: <values>
+FAIL    cast_wide(i8)
+  arith_bad.xo:185: postcondition of 'cast_wide' failed: ^ . != -3, at arith_bad.xo:187
+    counterexample: <values>
+FAIL    cast_s_u64(i64)
+  arith_bad.xo:194: postcondition of 'cast_s_u64' failed: ^ . != 18446744073709551615, at arith_bad.xo:196
+    counterexample: <values>
+FAIL    mod_u8(ui8, ui8)
+  arith_bad.xo:203: postcondition of 'mod_u8' failed: ^ . != 1, at arith_bad.xo:205
+    counterexample: <values>
+1 ok, 23 failed, 0 unknown

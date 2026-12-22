@@ -34,6 +34,12 @@ typedef struct ir_inst_t {
     /* Auxiliary type: operand type for IR_BINOP, src type for IR_CAST, value type for IR_PRINT. */
     type_id_t aux_type;
 
+    /*
+     * The source node the instruction was lowered from, for verification
+     * reports; NODE_NONE when there is none. Never printed or hashed.
+     */
+    node_id_t node;
+
     union {
         uint64_t ival; /* IR_CONST_INT: two's-complement bit pattern */
         double fval;   /* IR_CONST_FLOAT: value (type distinguishes f32/f64) */
@@ -114,6 +120,10 @@ typedef struct ir_inst_t {
             ir_val_t operand;
             uint32_t variant_idx;
         } union_op;            /* IR_UNION_WRAP, IR_UNION_UNWRAP */
+        struct {
+            ir_val_t operand;  /* bool */
+            uint32_t clause;   /* index in ir_module_t.clauses */
+        } check;               /* IR_CHECK */
     };
 } ir_inst_t;
 

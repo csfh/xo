@@ -598,6 +598,7 @@ static void check_stmt(checker_t *k, node_id_t id) {
         }
         break;
     case AST_LOOP:
+        ck_check_loop_invariants(k, id);
         if (node->a != NODE_NONE) {
             /* For-in loop: `a..b` range (same integer type) or list `[T]`. */
             const ast_node_t *iter = ast_get(k->c->ast, node->b);

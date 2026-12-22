@@ -1,0 +1,15 @@
+/ std/io
+
+$ is_small = (n) {
+  ^ n < 100
+}
+
+$ label = (x)
+  ? is_small(x)
+  ? "v{x}" != ""
+  ^ . != ""
+{
+  ^ "n{x}"
+}
+
+io.print(label(1))

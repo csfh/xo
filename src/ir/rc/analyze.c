@@ -201,6 +201,8 @@ bool rc_inst_uses_val(const ir_fn_t *fn, const ir_inst_t *in, ir_val_t v) {
         return in->list_set.list == v || in->list_set.index == v || in->list_set.val == v;
     case IR_FIELD_GET:
         return in->field_get.base == v;
+    case IR_CHECK:
+        return in->check.operand == v;
     case IR_FIELD_SET:
         return in->field_set.val == v;
     case IR_STR_BUILD:

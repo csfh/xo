@@ -47,6 +47,9 @@ bool xo_cli_print_diags(arena_t *arena, const char *path, const diag_array_t *di
                         const check_note_array_t *notes);
 int xo_cli_compile_to_ir(arena_t *arena, const char *command, const char *path,
                          ir_module_t *out_ir, xo_profile_t *prof);
+/* As xo_cli_compile_to_ir(), without region inference, and keeping the check. */
+int xo_cli_compile_to_checked_ir(arena_t *arena, const char *command, const char *path,
+                                 check_t **out_check, ir_module_t *out_ir);
 int xo_cli_compile_to_llvm(arena_t *arena, const char *command, const char *path,
                            llvmgen_result_t *out_gen, xo_profile_t *prof);
 bool xo_cli_build_hash_salt(arena_t *arena, ir_hash_salt_t *out);
@@ -67,6 +70,7 @@ int xo_cli_cmd_parse(int argc, char **argv);
 int xo_cli_cmd_check(int argc, char **argv);
 int xo_cli_cmd_ir(int argc, char **argv);
 int xo_cli_cmd_hash(int argc, char **argv);
+int xo_cli_cmd_verify(int argc, char **argv);
 int xo_cli_cmd_cache(int argc, char **argv);
 int xo_cli_cmd_run_watch(const char *src_path, bool use_cache);
 int xo_cli_cmd_llvm(const char *command, bool run, int argc, char **argv);

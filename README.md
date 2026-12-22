@@ -42,6 +42,7 @@ xo llvm <file>                                               # print verified LL
 xo build [-o <out>] [-p|--profile] [--json] [--no-cache] <file> # compile a program to a native executable
 xo hash <file>                                               # print per-function BLAKE3 content hashes
 xo cache stats|clear                                         # inspect or empty the BLAKE3 object cache
+xo verify [--emit-smt] [--no-cache] [--timeout <ms>] <file> # prove contracts and runtime safety
 xo ir <file>                                                 # lower, verify, and dump typed xo IR
 xo lex <file>                                                # print tokens for a source file
 xo parse <file>                                              # print the syntax tree of a source file
@@ -266,6 +267,115 @@ the first of them. A chain of more than 8 calls shows the first 7 and the
 outermost, and says how many it leaves out. Errors reported by the resolve
 pass (such as unreachable code) have no notes.
 
+## Contracts
+
+Functions, loops and shapes can say what must hold. The clauses sit between
+the header and `{`, and add no keywords:
+
+```
+$ clamp = (x, lo, hi)
+  ? lo <= hi
+  ^ . >= lo && . <= hi
+{
+  ? x < lo {
+    ^ lo
+  }
+  ? x > hi {
+    ^ hi
+  }
+  ^ x
+}
+
+% Range {
+  ~ lo
+  ~ hi
+} ? .lo <= .hi
+
+* i: 0..xs.len - 1 ? best >= 0 && best < xs.len {
+```
+
+| Clause | On | Holds |
+| --- | --- | --- |
+| `?` | function | when it is called |
+| `^` | function | of the value `^` returns, which is `.` |
+| `!` | function | of the value `!` returns, which is `.` |
+| `?` | `%` shape | of every value built, and after every field write; `.` is the value |
+| `?` | loop | on entry and after every iteration |
+
+Each clause must be `bool` and pure: no printing, sleeping, clock, list
+writes, function values or captured variables. Several clauses are checked
+separately and must all hold. A loop invariant cannot use the loop variable. A
+shape invariant is checked after each field write, so two fields that must
+change together cannot be updated one at a time: build a new value instead.
+
+`xo run` and `xo build` check every clause as the program runs. One that fails
+ends the program with status 1. For example, `half.xo` breaks its own promise
+at zero:
+
+```
+$ half = (n)
+  ? n >= 0
+  ^ . < n
+{
+  ^ n / 2
+}
+
+half(0)
+```
+
+```
+xo runtime: half.xo:3: postcondition of 'half' failed: ^ . < n
+```
+
+The `{` may end the last clause line, with one exception. A single name and a
+single clause line, as in `(x)` followed by `? x > 0 {` on the next line,
+already means a group and then an `if`: put that `{` on its own line.
+
+### `xo verify`
+
+`xo verify` tries to prove, for every input, that no contract fails, no list
+index is out of bounds and no division traps: the divisor is never zero, and a
+signed `/` or `%` never takes the type's minimum by `-1`. A precondition such
+as `? b > 0` rules out both. It needs
+[`z3`](https://github.com/Z3Prover/z3) on `PATH`, and starts it once per run.
+`--emit-smt` prints the SMT-LIB2 instead and needs no `z3`.
+
+For `half.xo` it says:
+
+```
+ok      main: 1 obligation
+FAIL    half(i64)
+  half.xo:3: postcondition of 'half' failed: ^ . < n, at half.xo:5
+    counterexample: n = 0
+1 ok, 1 failed, 0 unknown
+```
+
+It exits 0 only when everything is proven. `unknown` means it could not decide:
+floats, comparing lists by content, calls of function values, values a closure
+captured, the clock, recursion without a contract, what a loop changes and no
+invariant describes, what a call changes or returns and no contract states, or
+a solver timeout (`--timeout`, 2000 ms by default). A contract that is never
+reached is `unknown` too: that of a function nothing calls (functions are only
+type-checked when called), or the invariant of a shape nothing builds. Proofs
+are cached under `v<schema>/verify/`, so unchanged functions verify at once.
+
+Verification is modular. A caller sees only a callee's contract, and a loop
+only its invariants (a function with no contract and no loop is evaluated in
+place). So `FAIL` can also mean that a callee's postcondition or a loop
+invariant is too weak to show what is true of the program. It can also come
+from a list that a call returned being taken for one the caller already had:
+no postcondition can say that it is new. Where that alone explains a failure,
+and the caller's list is one it made itself and kept in its own variables, the
+result is `unknown` instead. What it assumes:
+
+- Termination is not proven: a postcondition is shown to hold if the function
+  returns.
+- What a function calls does not trap. The callee is reported on its own, so
+  a caller can read `ok` while its callee reads `FAIL`; the exit status covers
+  both.
+- A list holds at most 2^62 elements.
+- Printing and sleeping change no value.
+
 ## Requirements
 
 - A C23 compiler (GCC or Clang)
@@ -281,7 +391,7 @@ If `llvm-config` isn't on your `PATH`, point the build at it:
 ```sh
 make          # release build: build/xo and build/runtime/xo_rt.o
 make debug    # -g -O0 with ASan and UBSan: build/debug/xo and build/runtime/xo_rt.o
-make test     # unit tests, CLI smoke tests, and lexer, parser, checker, IR, run/llvm, and build golden tests
+make test     # unit tests, CLI smoke tests, and lexer, parser, checker, IR, run/llvm, build and verify golden tests
 make clean    # remove build/
 ```
 
@@ -302,10 +412,11 @@ just run version   # build, then run build/xo with the given arguments
 
 ```
 src/main.c     thin CLI entry point and command dispatch
-src/cli/       subcommand implementations (`io`, `cmds`, `pipeline`, `run`, `build`, `watch`)
+src/cli/       subcommand implementations (`io`, `cmds`, `pipeline`, `run`, `build`, `watch`, `verify`)
 src/report.c   human-readable and JSON printers for profiling and `xo bench`
 src/base/      arena allocator, string slices, growable arrays, hash map, BLAKE3 (`blake3`), monotonic timer (`time.h`)
-src/cache/     per-function content-addressed on-disk `.o` cache (`cache`)
+src/cache/     per-function content-addressed on-disk `.o` cache, and proven verdicts (`cache`)
+src/smt/       SMT-LIB2 verifier behind `xo verify`: `sorts`, `effects`, `encode`, `inst`, `calls`, `solver`
 src/modules/   module loader (`loader/{io,resolve,loader}`), and C23 `#embed` stdlib (`std_embed`)
 std/           versioned xo standard library (`std/io/io.xo`, `std/str/str.xo`, `std/time/mod.xo`)
 src/syntax/    `lexer/{lexer,scan}`, `parser/{parser,nodes,expr,stmt}`, and `ast`
@@ -314,8 +425,8 @@ src/ir/        `ir/{types,inst,module}.h` (re-exported by `ir.h`), `lower/`, `re
 src/llvmgen/   `emit/{types,inst,inst_heap,fn,object}`, `ops`, `print/{fmt,compound}`, `inline_list`, `inline_rc`, `jit/{jit,exec}`, `hotswap/{slots,reload,hotswap}`, and `aot`
 runtime/       standalone C23 runtime (`xo_print`, `xo_alloc`, `xo_list`, `xo_strbuf`, `xo_rt_hotswap`, public `xo_rt.h`)
 tests/unit/    unit tests mirroring every `.c` file under `src/` (`tests/unit/<dir>/<name>.c`)
-tests/golden/  golden test suites and fixtures (`lex`, `parse`, `check`, `ir`, `emit`, `run`, `*.sh`)
-tests/         shared harness (`test.h`, `run_suites.sh`) and CLI/cache/watch integration tests (`{cli,cache,watch}.sh`)
+tests/golden/  golden test suites and fixtures (`lex`, `parse`, `check`, `ir`, `emit`, `run`, `verify`, `*.sh`)
+tests/         shared harness (`test.h`, `run_suites.sh`) and CLI/cache/watch/verify integration tests (`{cli,cache,watch,verify}.sh`); the verify ones that need a solver are skipped without `z3`
 NORTHSTAR.md   design direction and language grammar
 ```
 

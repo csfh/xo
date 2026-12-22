@@ -1,0 +1,16 @@
+; A shape invariant that fails where the value is built.
+
+/ std/io
+
+% Span {
+  ~ lo
+  ~ hi
+  ~ name
+} ? .lo <= .hi
+
+$ make = (lo, hi) {
+  ^ Span { lo: lo, hi: hi, name: "span {lo}..{hi}" }
+}
+
+io.print(make(1, 2))
+io.print(make(5, 2))

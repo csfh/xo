@@ -1,0 +1,2 @@
+tests/golden/check/contract_time.xo:3:23: error: a contract cannot call 'now_ms', which reads the clock (contracts must be pure)
+tests/golden/check/contract_time.xo:7:1: note: in after_start(i64), called here

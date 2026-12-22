@@ -1,0 +1,4 @@
+ok      main: 1 obligation
+unknown Bad
+  unbuilt.xo:3: never built, so its invariant is not verified
+1 ok, 0 failed, 1 unknown

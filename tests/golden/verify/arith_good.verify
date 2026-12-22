@@ -1,0 +1,25 @@
+ok      main: 23 obligations
+ok      div_nn(i64, i64): 3 obligations
+ok      rem_nn(i64, i64): 3 obligations
+ok      div_pn(i64, i64): 3 obligations
+ok      rem_pn(i64, i64): 3 obligations
+ok      div_mm(i64, i64): 3 obligations
+ok      add_u8(ui8, ui8): 1 obligation
+ok      sub_u8(ui8, ui8): 1 obligation
+ok      add_s8(i8, i8): 1 obligation
+ok      sub_s8(i8, i8): 1 obligation
+ok      mul_s8(i8, i8): 1 obligation
+ok      mul_u64(ui64, ui64): 1 obligation
+ok      shr_neg(i64): 1 obligation
+ok      shl_min(i64): 1 obligation
+ok      shl_u8(ui8): 1 obligation
+ok      shl_mask(i64): 1 obligation
+ok      neg_s8(i8): 1 obligation
+ok      not_s(i64): 1 obligation
+ok      not_u8(ui8): 1 obligation
+ok      cast_s8(i64): 1 obligation
+ok      cast_u8(i64): 1 obligation
+ok      cast_wide(i8): 1 obligation
+ok      cast_s_u64(i64): 1 obligation
+ok      mod_u8(ui8, ui8): 2 obligations
+24 ok, 0 failed, 0 unknown

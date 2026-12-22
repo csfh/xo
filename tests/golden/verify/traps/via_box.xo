@@ -1,0 +1,25 @@
+/ std/io
+
+% Box {
+  ~ xs
+}
+
+$ poke = (xs)
+  ? xs.len > 0
+  ^ . == 1
+{
+  ~ b = Box { xs: xs }
+  ~ b.xs[0] = 5
+  ^ 1
+}
+
+$ f = (a)
+  ? a.len > 0
+  ^ . == 0
+{
+  ~ a[0] = 0
+  $ n = poke(a)
+  ^ a[0]
+}
+
+io.print(f([0]))

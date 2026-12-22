@@ -132,7 +132,23 @@ path          = ident, { fieldAccess } ;
 
 binding       = ( leadDollar | leadHash ), bindItem, { ",", nl, bindItem } ;
 bindItem      = ident, [ "=", nl, expression ] ;
-shape         = ( leadPercent | leadAt ), ident, block ;
+shape         = leadPercent, ident, block, { nl, invariant }
+              | leadAt, ident, block ;
+
+(* Contracts. A clause is a condExpr that must be bool, and inside one "^" at
+   depth 0 starts the next clause rather than XOR. "?" is a precondition of a
+   function and an invariant of a loop or shape; "^" holds of a returned value
+   and "!" of an error return, where a bare receiver "." is that value.
+
+   Decision rules:
+     - A "?" or "!" on the line of a function's ")" starts a clause; "^" there
+       is XOR unless the clauses lead to a "{".
+     - Clauses may start on a later line. One name in parentheses followed by
+       a single "?" or "^" line that ends in "{" keeps its older reading, a
+       group and then a statement: put that "{" on its own line.
+     - A "?" line after a "%" shape is an invariant when it has no block. *)
+contract      = ( "?" | "^" | "!" ), condExpr ;
+invariant     = "?", condExpr ;
 
 (* Conditionals, jumps, loops, and matches.
    Condition/header expressions use condExpr (noStruct) so an unparenthesized
@@ -145,7 +161,8 @@ shape         = ( leadPercent | leadAt ), ident, block ;
      - jump: after leadCaret, newline / "}" / endOfInput omits expression.
      - loop: after leadStar, "{" starts an infinite loop; ident followed by
        ":" starts a for-in loop (a newline may follow the colon, before the
-       iterated expression); any other token starts condExpr, block.
+       iterated expression); any other token starts condExpr, block. Before
+       the block, "?" on the same or a later line starts an invariant.
      - arm: leadDollar / leadBang / leadPercent starts a typed arm; leadColon
        and leadPipe start their respective arms; "_" followed by "{" starts the
        underscore/false arm; any other token starts condExprs, block. At the
@@ -155,7 +172,8 @@ conditional   = leadQuestion, condExpr, block
               | leadColon, [ condExpr ], block ;
 jump          = leadBang, expression | leadCaret, [ expression ]
               | leadLt | leadGt ;
-loop          = leadStar, ( ident, ":", nl, condExpr | [ condExpr ] ), block ;
+loop          = leadStar, ( ident, ":", nl, condExpr | [ condExpr ] ),
+                { nl, invariant }, nl, block ;
 
 match         = leadPipe, condExpr, "{", nl, { arm, ( sep | ? at "}" ? ) }, "}" ;
 arm           = ( leadDollar | leadBang | leadPercent ), ident, block
@@ -256,7 +274,7 @@ atom(noStruct)    = pathExpr(noStruct) | object | list | group
 pathExpr(allowStruct) = path, [ object ] ;
 pathExpr(noStruct)    = ident ;
 
-function      = "(", nl, [ paramList ], ")", block ;
+function      = "(", nl, [ paramList ], ")", { nl, contract }, nl, block ;
 object        = "{", nl, [ field, nl, { ",", nl, field, nl } ], "}" ;
 field         = ident, ":", nl, expression ;
 list          = "[", nl, [ exprList ], "]" ;

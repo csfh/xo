@@ -1,0 +1,29 @@
+/ std/io
+
+$ same_list = (v)
+  ^ .
+{
+  ^ v == v
+}
+
+$ maybe = (x) {
+  ? x != x {
+    ^ x
+  }
+  ? x == 0.0 {
+    ! 'zero'
+  }
+  ^ x
+}
+
+$ same_res = (x)
+  ^ .
+{
+  $ r = maybe(x)
+  ^ r == r
+}
+
+$ zero = 0.0
+$ nan = zero / zero
+io.print(same_list([nan]))
+io.print(same_res(nan))

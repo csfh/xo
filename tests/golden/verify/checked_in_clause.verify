@@ -1,0 +1,4 @@
+ok      main: 3 obligations
+unknown g(S)
+  checked_in_clause.xo:12: postcondition of 'g': ^ . > 0, at checked_in_clause.xo:14: cannot be proven; it depends on an invariant checked inside a clause
+1 ok, 0 failed, 1 unknown

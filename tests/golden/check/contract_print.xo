@@ -1,0 +1,21 @@
+/ std/io
+
+$ log = (x) {
+  io.print(x)
+  ^ x > 0
+}
+
+$ mid = (x) {
+  ^ log(x)
+}
+
+$ direct = (x) ? io.print(x) == x {
+  ^ x
+}
+
+$ through = (x) ? mid(x) {
+  ^ x
+}
+
+direct(1)
+through(1)

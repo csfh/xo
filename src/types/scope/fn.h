@@ -287,4 +287,10 @@ shape_id_t resolve_find_shape(const resolve_t *names, str_t name);
 /* Looks up a member by name on shape `sid`, returning NULL when not found. */
 const shape_member_t *resolve_find_member(const resolve_t *names, shape_id_t sid, str_t name);
 
+/*
+ * The `?` invariant clauses (AST_CONTRACT nodes) of shape `sid`, in source
+ * order. Each has a fn_info_t of its own, a method with no parameters.
+ */
+node_list_t resolve_shape_invariants(const resolve_t *names, shape_id_t sid);
+
 #endif

@@ -1,0 +1,17 @@
+/ std/io
+
+$ grow = (xs, n) ? n >= 0 {
+  * i: 1..n {
+    ~ xs[] = i
+  }
+}
+
+$ f = (ys)
+  ^ . == 0
+{
+  ~ before = ys.len
+  grow(ys, 2)
+  ^ ys.len - before
+}
+
+io.print(f([0]))

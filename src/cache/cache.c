@@ -80,6 +80,11 @@ static const char *schema_dir_root(arena_t *arena, const char *root) {
     return buf;
 }
 
+/* Each namespace holds one kind of entry. */
+static const char *ns_ext(const char *ns) {
+    return strcmp(ns, "verify") == 0 ? ".ok" : ".o";
+}
+
 static const char *ns_entry_paths(arena_t *arena, const char *root, const char *ns,
                                   const uint8_t key[XO_BLAKE3_OUT_LEN],
                                   const char **subdir_out) {
@@ -94,10 +99,10 @@ static const char *ns_entry_paths(arena_t *arena, const char *root, const char *
     snprintf(sub, sub_n, "%s/%.2s", base, hex);
     if (subdir_out != nullptr) *subdir_out = sub;
 
-    size_t path_n = sub_n + 1 + 64 + 2; /* "/<64>.o" */
+    size_t path_n = sub_n + 1 + 64 + strlen(ns_ext(ns)); /* "/<64><ext>" */
     char *path = arena_alloc(arena, path_n);
     if (path == nullptr) return nullptr;
-    snprintf(path, path_n, "%s/%s.o", sub, hex);
+    snprintf(path, path_n, "%s/%s%s", sub, hex, ns_ext(ns));
     return path;
 }
 
@@ -199,6 +204,15 @@ bool xo_cache_get_hs(arena_t *arena, const uint8_t key[XO_BLAKE3_OUT_LEN],
 bool xo_cache_put_hs(arena_t *arena, const uint8_t key[XO_BLAKE3_OUT_LEN],
                      const uint8_t *obj_bytes, size_t obj_size) {
     return cache_put_ns(arena, "hs", key, obj_bytes, obj_size);
+}
+
+bool xo_cache_has_proof(arena_t *arena, const uint8_t key[XO_BLAKE3_OUT_LEN]) {
+    return cache_get_ns(arena, "verify", key, nullptr, nullptr, nullptr);
+}
+
+bool xo_cache_put_proof(arena_t *arena, const uint8_t key[XO_BLAKE3_OUT_LEN]) {
+    static const uint8_t ok[] = "ok\n";
+    return cache_put_ns(arena, "verify", key, ok, sizeof ok - 1);
 }
 
 static bool has_ext(const char *name, const char *ext) {
@@ -308,6 +322,10 @@ xo_cache_stats_t xo_cache_stats(arena_t *arena) {
     if (hs_dir != nullptr) {
         stat_bucket_dir(arena, hs_dir, ".o", &st.entries, &st.bytes);
     }
+    const char *verify_dir = ns_dir_root(arena, st.dir, "verify");
+    if (verify_dir != nullptr) {
+        stat_bucket_dir(arena, verify_dir, ".ok", &st.entries, &st.bytes);
+    }
     DIR *root = opendir(st.dir);
     if (root != nullptr) {
         struct dirent *de;
@@ -322,13 +340,14 @@ xo_cache_stats_t xo_cache_stats(arena_t *arena) {
             if (strcmp(de->d_name, "v1") == 0) {
                 stat_bucket_dir(arena, ldir, ".xoc", &st.legacy_entries, &st.legacy_bytes);
             } else {
-                const char *ns_names[2] = {"fn", "hs"};
-                for (int i = 0; i < 2; i++) {
-                    size_t nn = dn + 4;
+                const char *ns_names[3] = {"fn", "hs", "verify"};
+                for (int i = 0; i < 3; i++) {
+                    size_t nn = dn + 8;
                     char *nd = arena_alloc(arena, nn);
                     if (nd == nullptr) break;
                     snprintf(nd, nn, "%s/%s", ldir, ns_names[i]);
-                    stat_bucket_dir(arena, nd, ".o", &st.legacy_entries, &st.legacy_bytes);
+                    stat_bucket_dir(arena, nd, ns_ext(ns_names[i]), &st.legacy_entries,
+                                    &st.legacy_bytes);
                 }
             }
         }
@@ -351,6 +370,10 @@ uint64_t xo_cache_clear(arena_t *arena) {
     if (hs_dir != nullptr) {
         removed += clear_bucket_dir(arena, hs_dir, ".o");
     }
+    const char *verify_dir = ns_dir_root(arena, dir, "verify");
+    if (verify_dir != nullptr) {
+        removed += clear_bucket_dir(arena, verify_dir, ".ok");
+    }
     const char *v_dir = schema_dir_root(arena, dir);
     if (v_dir != nullptr) {
         (void)rmdir(v_dir);
@@ -369,13 +392,13 @@ uint64_t xo_cache_clear(arena_t *arena) {
             if (strcmp(de->d_name, "v1") == 0) {
                 removed += clear_bucket_dir(arena, ldir, ".xoc");
             } else {
-                const char *ns_names[2] = {"fn", "hs"};
-                for (int i = 0; i < 2; i++) {
-                    size_t nn = dn + 4;
+                const char *ns_names[3] = {"fn", "hs", "verify"};
+                for (int i = 0; i < 3; i++) {
+                    size_t nn = dn + 8;
                     char *nd = arena_alloc(arena, nn);
                     if (nd == nullptr) break;
                     snprintf(nd, nn, "%s/%s", ldir, ns_names[i]);
-                    removed += clear_bucket_dir(arena, nd, ".o");
+                    removed += clear_bucket_dir(arena, nd, ns_ext(ns_names[i]));
                 }
                 (void)rmdir(ldir);
             }

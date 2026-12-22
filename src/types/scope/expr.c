@@ -81,24 +81,7 @@ void sc_resolve_function_or_method(resolver_t *r, node_id_t id, str_t name,
     symbol_id_t recv_sym = SYMBOL_NONE;
     if (scope != nullptr) {
         if (is_method) {
-            if (r->out->symbols.len >= (size_t)SYMBOL_NONE) {
-                sc_set_oom(r);
-            } else {
-                recv_sym = (symbol_id_t)r->out->symbols.len;
-                symbol_t rsym = {
-                    .name = str_from_cstr("."),
-                    .decl = id,
-                    .fn = id,
-                    .fn_value = NODE_NONE,
-                    .slot = {.scope = scope->id, .index = ctx.nslots++},
-                    .kind = BIND_DOLLAR,
-                    .global = false,
-                };
-                if (!array_push(r->arena, &r->out->symbols, rsym)) {
-                    sc_set_oom(r);
-                    recv_sym = SYMBOL_NONE;
-                }
-            }
+            recv_sym = sc_declare_receiver(r, id, scope->id);
         }
         node_list_t params = ast_kids(r->ast, id);
         for (uint32_t i = 0; i < params.len; i++) {
@@ -110,11 +93,18 @@ void sc_resolve_function_or_method(resolver_t *r, node_id_t id, str_t name,
             /* A repeated parameter name is reported as a redeclaration. */
             (void)sc_declare(r, params.items[i], params.items[i], BIND_PARAM, NODE_NONE);
         }
+        /* Before the body, so a clause sees the parameters and no local. */
+        if (node->b != NODE_NONE) {
+            sc_resolve_fn_contracts(r, node->b);
+        }
         const ast_node_t *body = ast_get(r->ast, node->a);
         if (body != nullptr && body->kind == AST_BLOCK) {
             sc_resolve_stmts(r, node->a);
         } else {
             ctx.cut = true;
+        }
+        if (node->b != NODE_NONE && !ctx.error_return && !ctx.cut) {
+            sc_report_err_clauses(r, node->b);
         }
         sc_pop_scope(r, scope);
     }
@@ -245,6 +235,11 @@ void sc_resolve_expr(resolver_t *r, node_id_t id) {
         return;
     }
     if (node->kind == AST_FUNCTION) {
+        if (r->contract != CONTRACT_NONE) {
+            REPORT(r, id, "a contract cannot contain a function literal");
+            r->out->flags[id] |= RESOLVE_F_REJECTED;
+            return;
+        }
         sc_resolve_function(r, id, (str_t){0});
         return;
     }
@@ -349,7 +344,9 @@ void sc_resolve_expr(resolver_t *r, node_id_t id) {
         break;
     }
     case AST_RECEIVER:
-        if (r->fn->shape == SHAPE_NONE) {
+        if (r->result_receiver) {
+            /* The returned value; the checker knows its type. */
+        } else if (r->fn->shape == SHAPE_NONE) {
             REPORT(r, id, "'.' can only be used inside a method");
         } else {
             r->out->shape_of[id] = r->fn->shape;
@@ -373,6 +370,11 @@ void sc_resolve_expr(resolver_t *r, node_id_t id) {
                     str_t mname = sc_ident_name(r->ast, callee->b);
                     if (tmod < r->mods->modules.len &&
                         r->mods->modules.items[tmod].is_virtual_runtime) {
+                        if (r->contract != CONTRACT_NONE) {
+                            REPORT(r, id,
+                                   "a contract cannot call 'runtime.%.*s' (contracts must be pure)",
+                                   STR_ARG(mname));
+                        }
                         if (str_eq_cstr(mname, "print_value")) {
                             r->out->flags[id] |= RESOLVE_F_BUILTIN_PRINT;
                             if (args.len != 1) {

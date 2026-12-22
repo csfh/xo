@@ -1,0 +1,21 @@
+/ std/io
+
+% Ledger {
+  ~ from
+  ~ to
+}
+
+$ transfer = (l, amount)
+  ? amount > 0
+  ? l.from >= 0
+  ^ .from == l.from - amount && .to == l.to + amount
+  ^ .from >= 0
+  ! l.from < amount
+{
+  ? amount > l.from {
+    ! 'insufficient funds'
+  }
+  ^ Ledger { from: l.from - amount, to: l.to + amount }
+}
+
+io.print(transfer(Ledger { from: 100, to: 5 }, 30))

@@ -241,6 +241,7 @@ static void resolve_stmt(resolver_t *r, node_id_t id) {
             } else {
                 sc_resolve_expr(r, node->b);
             }
+            sc_resolve_loop_invariants(r, id);
             node_id_t outer_loop = r->fn->loop;
             r->fn->loops++;
             r->fn->loop = id;
@@ -258,6 +259,7 @@ static void resolve_stmt(resolver_t *r, node_id_t id) {
             break;
         }
         sc_resolve_expr(r, node->b);
+        sc_resolve_loop_invariants(r, id);
         node_id_t outer_loop = r->fn->loop;
         r->fn->loops++;
         r->fn->loop = id;

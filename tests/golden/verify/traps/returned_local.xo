@@ -1,0 +1,18 @@
+/ std/io
+
+$ same = (v)
+  ^ .len == v.len
+{
+  ^ v
+}
+
+$ f = ()
+  ^ . == 0
+{
+  ~ a = [0]
+  ~ b = same(a)
+  ~ b[0] = 5
+  ^ a[0]
+}
+
+io.print(f())

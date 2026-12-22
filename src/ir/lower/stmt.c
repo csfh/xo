@@ -155,6 +155,7 @@ static void lower_return(lower_t *l, const ast_node_t *node) {
             }
             payload = lw_maybe_wrap_sum(l, payload, expr_ty, rs->ok);
         }
+        payload = lw_lower_postconditions(l, payload, pty, false);
         ir_val_t wrapped = lw_emit_union_wrap(l, payload, pty, ret_ty, 0);
         lw_emit_unwind_scopes(l, 0);
         lw_emit_ret(l, wrapped);
@@ -164,6 +165,7 @@ static void lower_return(lower_t *l, const ast_node_t *node) {
         if (node->a != NODE_NONE) {
             (void)lw_lower_expr(l, node->a);
         }
+        (void)lw_lower_postconditions(l, IR_VAL_NONE, TYPE_UNIT, false);
         lw_emit_unwind_scopes(l, 0);
         lw_emit_ret(l, IR_VAL_NONE);
         return;
@@ -174,6 +176,7 @@ static void lower_return(lower_t *l, const ast_node_t *node) {
         return;
     }
     val = lw_maybe_wrap_sum(l, val, expr_ty, ret_ty);
+    val = lw_lower_postconditions(l, val, ret_ty, false);
     lw_emit_unwind_scopes(l, 0);
     lw_emit_ret(l, val);
 }
@@ -199,6 +202,7 @@ static void lower_err_return(lower_t *l, const ast_node_t *node) {
         return;
     }
     val = lw_maybe_wrap_sum(l, val, expr_ty, rs->err);
+    val = lw_lower_postconditions(l, val, rs->err, true);
     ir_val_t wrapped = lw_emit_union_wrap(l, val, rs->err, ret_ty, 1);
     lw_emit_unwind_scopes(l, 0);
     lw_emit_ret(l, wrapped);
@@ -221,6 +225,7 @@ void lw_lower_stmts(lower_t *l, node_id_t container_id) {
             i++;
             continue;
         }
+        l->node = id;
         switch (node->kind) {
         case AST_IMPORT:
         case AST_EXPORT:

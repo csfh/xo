@@ -1,0 +1,3 @@
+ok      main: 1 obligation
+ok      argmax([i64]): 5 obligations
+2 ok, 0 failed, 0 unknown

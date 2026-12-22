@@ -1,0 +1,15 @@
+; A loop invariant that an iteration breaks.
+
+/ std/io
+
+$ build = (n) {
+  ~ out = ['']
+  ~ out = []
+  * i: 1..n ? out.len <= 2 {
+    ~ out[] = "item {i}"
+    io.print(out)
+  }
+  ^ out
+}
+
+io.print(build(5))

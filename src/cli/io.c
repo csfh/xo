@@ -42,6 +42,8 @@ void xo_cli_print_usage(FILE *out) {
           "  build [-o <out>] [-p|--profile] [--json] [--no-cache] <file>           compile a program to a native executable\n"
           "  hash <file>                                                            print per-function BLAKE3 content hashes\n"
           "  cache <stats|clear>                                                    inspect or clear the BLAKE3 compile cache\n"
+          "  verify [--emit-smt] [--no-cache] [--timeout <ms>] <file>\n"
+          "                                                                         prove contracts and runtime safety\n"
           "  ir <file>                                                              print verified typed xo IR for a program\n"
           "  lex <file>                                                             print tokens for a source file\n"
           "  parse <file>                                                           print the syntax tree of a source file\n"

@@ -97,7 +97,21 @@ typedef enum : uint8_t {
     IR_SCOPE_EXIT,
     IR_REGION_ENTER,
     IR_REGION_EXIT,
+    /*
+     * A contract check: traps with the clause's message when the bool value
+     * is false. `check.clause` indexes `ir_module_t.clauses`.
+     */
+    IR_CHECK,
 } ir_op_t;
+
+/* What a contract clause, and each IR_CHECK of it, states. */
+typedef enum : uint8_t {
+    IR_CLAUSE_REQUIRES,    /* a function's `?`, on entry */
+    IR_CLAUSE_ENSURES,     /* a function's `^`, before a return */
+    IR_CLAUSE_ENSURES_ERR, /* a function's `!`, before an error return */
+    IR_CLAUSE_LOOP,        /* a loop's `?`, on entry and after each iteration */
+    IR_CLAUSE_SHAPE,       /* a shape's `?`, after construction or a field write */
+} ir_clause_kind_t;
 
 /* Terminator opcodes. Every basic block ends with exactly one. */
 typedef enum : uint8_t {

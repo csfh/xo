@@ -68,6 +68,14 @@ typedef struct later_name_t {
     uint32_t from;
 } later_name_t;
 
+/* The contract clause the walk is inside. */
+typedef enum : uint8_t {
+    CONTRACT_NONE,     /* ordinary code */
+    CONTRACT_FUNCTION, /* a function's `?`, `^` or `!` */
+    CONTRACT_SHAPE,    /* a shape's `?` invariant */
+    CONTRACT_LOOP,     /* a loop's `?` invariant */
+} contract_site_t;
+
 /* Per-function state of the walk. */
 typedef struct fn_ctx_t {
     /* Enclosing function frame (NULL for <main>). */
@@ -171,6 +179,15 @@ typedef struct resolver_t {
 
     /* Scratch stack for subtree_range(). */
     array_t(node_id_t) stack;
+
+    /* The clause being resolved: what it may name and call depends on it. */
+    contract_site_t contract;
+
+    /* True in a `^` or `!` clause, where `.` is the returned value. */
+    bool result_receiver;
+
+    /* In a loop invariant, the loop's variable, which it cannot use; else empty. */
+    str_t loop_var;
 
     /* Current recursion depth. */
     uint32_t depth;
@@ -279,6 +296,14 @@ void sc_resolve_named_struct(resolver_t *r, node_id_t id, const ast_node_t *node
 void sc_collect_shapes(resolver_t *r, node_id_t file_block);
 void sc_resolve_shape_block(resolver_t *r, node_id_t stmt_id, const ast_node_t *stmt);
 void sc_resolve_field_assign(resolver_t *r, const ast_node_t *node);
+
+/* scope_contracts.c */
+void sc_resolve_clause(resolver_t *r, node_id_t id, contract_site_t site);
+void sc_resolve_fn_contracts(resolver_t *r, node_id_t contracts);
+void sc_report_err_clauses(resolver_t *r, node_id_t contracts);
+void sc_resolve_loop_invariants(resolver_t *r, node_id_t loop);
+void sc_resolve_shape_invariants(resolver_t *r, node_id_t contracts, shape_id_t sid);
+symbol_id_t sc_declare_receiver(resolver_t *r, node_id_t at, uint32_t scope);
 
 
 constexpr uint32_t RESOLVE_MAX_DEPTH = 2000;

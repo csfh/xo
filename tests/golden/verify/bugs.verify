@@ -1,0 +1,24 @@
+ok      main: 1 obligation
+FAIL    bad_pre(i64)
+  bugs.xo:4: precondition of 'half' failed: ? n >= 0, called at bugs.xo:10
+    counterexample: <values>
+ok      half(i64): 2 obligations
+FAIL    bad_post(i64)
+  bugs.xo:14: postcondition of 'bad_post' failed: ^ . > n, at bugs.xo:16
+    counterexample: <values>
+FAIL    oob([i64], i64)
+  bugs.xo:22: index out of bounds
+    counterexample: <values>
+FAIL    div(i64, i64)
+  bugs.xo:26: division by zero
+    counterexample: <values>
+  bugs.xo:26: signed division overflow
+    counterexample: <values>
+FAIL    rem_set([i64], i64, i64)
+  bugs.xo:30: division by zero
+    counterexample: <values>
+  bugs.xo:30: signed division overflow
+    counterexample: <values>
+  bugs.xo:30: index out of bounds
+    counterexample: <values>
+2 ok, 5 failed, 0 unknown

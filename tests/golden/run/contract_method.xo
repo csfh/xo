@@ -1,0 +1,17 @@
+; A method's postcondition that fails.
+
+/ std/io
+
+% Range {
+  ~ lo
+  ~ hi
+  $ grow = (n)
+    ^ .hi >= .lo
+  {
+    ~ .hi = .hi + n
+  }
+}
+
+~ r = Range { lo: 1, hi: 2 }
+io.print(r.grow(1))
+io.print(r.grow(-2))

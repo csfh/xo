@@ -1,0 +1,99 @@
+; Every named function with a postcondition that is false. None may be
+; proven: a proof here would mean the assumptions contradict each other.
+
+/ std/io
+
+$ clamp = (x, lo, hi)
+  ? lo <= hi
+  ^ _
+  ^ . >= lo && . <= hi
+{
+  ? x < lo {
+    ^ lo
+  }
+  ? x > hi {
+    ^ hi
+  }
+  ^ x
+}
+
+% Ledger {
+  ~ from
+  ~ to
+}
+
+$ transfer = (l, amount)
+  ? amount > 0
+  ? l.from >= 0
+  ^ _
+  ! _
+  ^ .from == l.from - amount && .to == l.to + amount
+  ^ .from >= 0
+  ! l.from < amount
+{
+  ? amount > l.from {
+    ! 'insufficient funds'
+  }
+  ^ Ledger { from: l.from - amount, to: l.to + amount }
+}
+
+$ parse_port = (n)
+  ^ _
+  ! _
+  ^ . >= 1 && . <= 65535
+  ! . == 'port out of range'
+{
+  ? n < 1 || n > 65535 {
+    ! 'port out of range'
+  }
+  ^ n
+}
+
+$ ring_get = (xs, i)
+  ? xs.len > 0
+  ? i >= 0
+  ^ _
+{
+  ^ xs[i % xs.len]
+}
+
+% Range {
+  ~ lo
+  ~ hi
+  $ merge = (other)
+    ^ .lo <= .hi
+    ^ _
+  {
+    ~ lo = .lo
+    ? other.lo < lo {
+      ~ lo = other.lo
+    }
+    ~ hi = .hi
+    ? other.hi > hi {
+      ~ hi = other.hi
+    }
+    ^ Range { lo: lo, hi: hi }
+  }
+} ? .lo <= .hi
+
+$ argmax = (xs)
+  ? xs.len > 0
+  ^ _
+  ^ . >= 0 && . < xs.len
+{
+  ~ best = 0
+  * i: 0..xs.len - 1 ? best >= 0 && best < xs.len {
+    ? xs[i] > xs[best] {
+      ~ best = i
+    }
+  }
+  ^ best
+}
+
+io.print(clamp(5, 0, 10))
+io.print(transfer(Ledger { from: 100, to: 5 }, 30))
+io.print(parse_port(8080))
+io.print(ring_get([1, 2, 3], 7))
+~ a = Range { lo: 1, hi: 4 }
+io.print(a.merge(Range { lo: 3, hi: 9 }))
+io.print(argmax([3, 9, 2]))

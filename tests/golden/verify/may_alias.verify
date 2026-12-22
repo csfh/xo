@@ -1,0 +1,8 @@
+ok      main: 1 obligation
+unknown through_field()
+  may_alias.xo:15: postcondition of 'through_field': ^ . == 1, at may_alias.xo:20: cannot be proven; it depends on what 'noop_box' does, which no postcondition states
+ok      noop_box(Box): 1 obligation
+unknown two_params([i64], [i64])
+  may_alias.xo:32: postcondition of 'two_params': ^ . == 1, at may_alias.xo:35: cannot be proven; it depends on what 'set_any' does, which no postcondition states
+ok      set_any([i64]): 1 obligation
+3 ok, 0 failed, 2 unknown

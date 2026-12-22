@@ -1,0 +1,16 @@
+/ std/io
+
+$ set0 = (xs) {
+  ~ xs[0] = 5
+}
+
+$ f = (ys)
+  ? ys.len > 0
+  ^ . == 0
+{
+  ~ ys[0] = 0
+  set0(ys)
+  ^ ys[0]
+}
+
+io.print(f([0]))

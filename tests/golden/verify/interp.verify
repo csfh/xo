@@ -1,0 +1,6 @@
+ok      main: 1 obligation
+ok      tag(i64, bool): 1 obligation
+FAIL    tag_bad(i64)
+  interp.xo:11: postcondition of 'tag_bad' failed: ^ . != 'p-5', at interp.xo:13
+    counterexample: <values>
+2 ok, 1 failed, 0 unknown

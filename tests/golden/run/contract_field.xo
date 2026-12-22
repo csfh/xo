@@ -1,0 +1,13 @@
+; A field write that breaks an invariant of the enclosing shape.
+
+/ std/io
+
+% Box {
+  ~ items
+  ~ count
+} ? .count == .items.len
+
+~ b = Box { items: ["x{1}"], count: 1 }
+io.print(b)
+~ b.count = 2
+io.print(b)

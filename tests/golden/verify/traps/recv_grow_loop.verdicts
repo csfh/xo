@@ -1,0 +1,4 @@
+unproven f()
+ok C.grow()
+unproven C.bump_to
+unproven C.poke

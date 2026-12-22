@@ -1,0 +1,2 @@
+unproven f([i64])
+ok rec([i64], i64)

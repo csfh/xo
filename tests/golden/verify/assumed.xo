@@ -1,0 +1,50 @@
+/ std/io
+
+% S {
+  ~ a
+  ~ b
+} ? .a == .b
+
+$ required = (a, b)
+  ? a == b
+  ^ a.len == b.len
+{
+  ^ 0
+}
+
+$ built = (s)
+  ^ s.a.len == s.b.len
+{
+  ^ 0
+}
+
+$ joined = (a, b, k)
+  ? a == b
+  ^ a.len == b.len
+{
+  ~ r = 0
+  ? k > 0 {
+    ~ r = 1
+  }
+  ^ r
+}
+
+$ positive = (n) {
+  ~ yes = |
+  * i: 0..0 {
+    ~ yes = n > 0
+  }
+  ^ yes
+}
+
+$ computed = (n)
+  ? positive(n)
+  ^ . != 0
+{
+  ^ n
+}
+
+io.print(required([1], [1]))
+io.print(built(S { a: [1], b: [1] }))
+io.print(joined([1], [1], 1))
+io.print(computed(1))

@@ -1,0 +1,1 @@
+xo runtime: contract_err.xo:6: error postcondition of 'pick' failed: ! . != "bad index 9"

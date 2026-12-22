@@ -1,0 +1,28 @@
+ok      main: 8 obligations
+FAIL    clamp(i64, i64, i64)
+  vacuity.xo:8: postcondition of 'clamp' failed: ^ _, at vacuity.xo:17
+    counterexample: <values>
+  vacuity.xo:8: postcondition of 'clamp' failed: ^ _, at vacuity.xo:15
+    counterexample: <values>
+  vacuity.xo:8: postcondition of 'clamp' failed: ^ _, at vacuity.xo:12
+    counterexample: <values>
+FAIL    transfer(Ledger, i64)
+  vacuity.xo:28: postcondition of 'transfer' failed: ^ _, at vacuity.xo:37
+    counterexample: <values>
+  vacuity.xo:29: error postcondition of 'transfer' failed: ! _, at vacuity.xo:35
+    counterexample: <values>
+FAIL    parse_port(i64)
+  vacuity.xo:41: postcondition of 'parse_port' failed: ^ _, at vacuity.xo:49
+    counterexample: <values>
+  vacuity.xo:42: error postcondition of 'parse_port' failed: ! _, at vacuity.xo:47
+    counterexample: <values>
+FAIL    ring_get([i64], i64)
+  vacuity.xo:55: postcondition of 'ring_get' failed: ^ _, at vacuity.xo:57
+    counterexample: <values>
+FAIL    Range.merge(Range)
+  vacuity.xo:65: postcondition of 'Range.merge' failed: ^ _, at vacuity.xo:75
+    counterexample: <values>
+FAIL    argmax([i64])
+  vacuity.xo:81: postcondition of 'argmax' failed: ^ _, at vacuity.xo:90
+    counterexample: <values>
+1 ok, 6 failed, 0 unknown

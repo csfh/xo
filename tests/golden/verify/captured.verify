@@ -1,0 +1,4 @@
+unknown first()
+  captured.xo:10: index is in bounds: cannot be proven; it depends on a captured value, which no contract can describe
+  captured.xo:6: postcondition of 'first': ^ . == 42, at captured.xo:10: cannot be proven; it depends on a captured value, which no contract can describe
+0 ok, 0 failed, 1 unknown

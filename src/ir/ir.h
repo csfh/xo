@@ -70,6 +70,7 @@
  *       %<val> = cast <src_type> -> <dst_type> %<operand>
  *       %<val> = call fn <fn_id>(%<a0>, ...)
  *       print <type> %<val>
+ *       check %<cond>, str <msg_id>
  *       region.exit <scope_id>
  *       scope.exit <scope_id>
  *       br block <target>

@@ -164,12 +164,14 @@ $(TEST_BINS): $(BUILD)/debug/tests/unit/%: $(BUILD)/debug/tests/unit/%.o $(TEST_
 # Runs every unit-test binary, the CLI/cache/watch tests, and the golden
 # test suites (tests/golden/*.sh), all at once (tests/run_suites.sh),
 # then prints each suite's output in this order. Golden tests use the
-# sanitized binary.
-test: $(TEST_BINS) $(BUILD)/debug/xo $(RT_OBJ)
+# sanitized binary; `xo verify` is tested on the release one too.
+test: $(TEST_BINS) $(BUILD)/debug/xo $(BUILD)/xo $(RT_OBJ)
 	@./tests/run_suites.sh $(TEST_BINS) \
 		'./tests/cli.sh $(BUILD)/debug/xo' \
 		'./tests/cache.sh $(BUILD)/debug/xo' \
 		'./tests/watch.sh $(BUILD)/debug/xo' \
+		'./tests/verify.sh $(BUILD)/debug/xo' \
+		'./tests/verify.sh $(BUILD)/xo' \
 		'./tests/golden/lex.sh $(BUILD)/debug/xo' \
 		'./tests/golden/parse.sh $(BUILD)/debug/xo' \
 		'./tests/golden/check.sh $(BUILD)/debug/xo' \

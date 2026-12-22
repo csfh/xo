@@ -1,0 +1,10 @@
+/ std/io
+
+$ ring_get = (xs, i)
+  ? xs.len > 0
+  ? i >= 0
+{
+  ^ xs[i % xs.len]
+}
+
+io.print(ring_get([1, 2, 3], 7))

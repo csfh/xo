@@ -1,0 +1,33 @@
+instance 0 <main>() -> unit
+  #7 bind_item: fn#9 $ sym 4 is_small slot 2:1
+  #9 function: fn#9
+  #17 bind_item: fn#19 $ sym 5 label slot 2:2
+  #19 function: fn#19
+  #39 field: fn#52
+  #41 call: unit -> instance 3
+  #42 ident: fn#19 sym 5 label
+  #43 call: str -> instance 1
+  #44 number: i64
+  #50 bind_item: fn#52 $ sym 1 print slot 0:0
+  #52 function: fn#52
+instance 1 label(i64) -> str
+  #20 ident: i64 param sym 7 x slot 4:0
+  #23 ident: fn#9 sym 4 is_small
+  #24 call: bool -> instance 2
+  #25 ident: i64 sym 7 x
+  #27 string: str
+  #28 string: str
+  #29 binary: bool
+  #31 receiver: str
+  #32 string: str
+  #33 binary: bool
+  #36 string: str
+instance 2 is_small(i64) -> bool
+  #10 ident: i64 param sym 6 n slot 3:0
+  #13 ident: i64 sym 6 n
+  #14 number: i64
+  #15 binary: bool
+instance 3 print(str) -> unit
+  #53 ident: str param sym 2 x slot 1:0
+  #59 call: unit
+  #60 ident: str sym 2 x

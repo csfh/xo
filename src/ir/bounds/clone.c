@@ -268,6 +268,9 @@ bool bounds_clone_loop_unchecked(arena_t *arena, ir_fn_t *fn,
                 in.list_set.index = RM(in.list_set.index);
                 in.list_set.val = RM(in.list_set.val);
                 break;
+            case IR_CHECK:
+                in.check.operand = RM(in.check.operand);
+                break;
             case IR_STORE_SLOT:
                 in.slot_op.val = RM(in.slot_op.val);
                 break;

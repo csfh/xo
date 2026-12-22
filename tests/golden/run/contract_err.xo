@@ -1,0 +1,16 @@
+; An error postcondition that fails.
+
+/ std/io
+
+$ pick = (xs, i)
+  ! . != "bad index 9"
+{
+  ? i >= xs.len {
+    ! "bad index {i}"
+  }
+  ^ xs[i]
+}
+
+$ xs = ["a{1}", "b{2}"]
+io.print(pick(xs, 5))
+io.print(pick(xs, 9))
