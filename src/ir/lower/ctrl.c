@@ -214,9 +214,9 @@ void lw_lower_for_in(lower_t *l, const ast_node_t *node) {
         return;
     }
 
-    /* List `[T]` or string `str` iterable. */
+    /* List `[T]`, `str`, or `bytes` iterable. */
     type_id_t list_ty = check_type_of(l->check, l->inst->id, node->b);
-    bool is_str = list_ty == TYPE_STR;
+    bool is_str = list_ty == TYPE_STR || list_ty == TYPE_BYTES;
     ir_val_t list_val = lw_lower_expr(l, node->b);
     if (l->oom || l->error != nullptr) {
         return;

@@ -89,6 +89,14 @@ literal_status_t type_eval_literal(const ast_t *ast, node_id_t id, bool negated,
  */
 bool type_literal_range_deferred(const ast_t *ast, node_id_t id, bool negated);
 
+/*
+ * Parses an AST_DURATION literal (units us, ms, s, m, h; decimal, 0x, 0b, 0o,
+ * with '_' separators) into an i64 nanosecond count. Returns false when the
+ * literal is malformed or its nanosecond value does not fit in i64 (respecting
+ * `negated` for unary `-` so the minimum i64 magnitude is representable).
+ */
+bool type_parse_duration(const ast_t *ast, node_id_t id, bool negated, int64_t *out_ns);
+
 /* Outcome of type_decode_string(). */
 typedef enum : uint8_t {
     STRING_OK,            /* decoded cleanly into *out (when non-NULL) */

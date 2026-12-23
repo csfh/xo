@@ -452,7 +452,7 @@ LLVMValueRef lg_emit_eq(gen_t *g, LLVMValueRef lhs, LLVMValueRef rhs, type_id_t 
                                      LLVMConstInt(LLVMInt1TypeInContext(g->ctx), 1, 0), "tne")
                       : acc;
     }
-    if (ty == TYPE_STR) {
+    if (type_is_str_like(ty)) {
         LLVMTypeRef ptr_ty = LLVMPointerTypeInContext(g->ctx, 0);
         LLVMTypeRef i64_ty = LLVMInt64TypeInContext(g->ctx);
         LLVMTypeRef i8_ty = LLVMInt8TypeInContext(g->ctx);
@@ -539,7 +539,7 @@ static LLVMValueRef emit_shift(gen_t *g, LLVMValueRef lhs, LLVMValueRef rhs, typ
 LLVMValueRef lg_emit_binary_op(gen_t *g, token_kind_t op, LLVMValueRef lhs, LLVMValueRef rhs,
                                    type_id_t op_ty) {
     bool is_flt = type_is_float(op_ty);
-    bool is_sig = type_is_signed_int(op_ty);
+    bool is_sig = type_is_signed_int(op_ty) || op_ty == TYPE_DURATION;
     switch (op) {
     case TOK_PLUS:
         return is_flt ? LLVMBuildFAdd(g->builder, lhs, rhs, "fadd")
@@ -569,7 +569,7 @@ LLVMValueRef lg_emit_binary_op(gen_t *g, token_kind_t op, LLVMValueRef lhs, LLVM
     case TOK_LT_EQ:
     case TOK_GT:
     case TOK_GT_EQ:
-        if (op_ty == TYPE_STR) {
+        if (type_is_str_like(op_ty)) {
             LLVMTypeRef ptr_ty = LLVMPointerTypeInContext(g->ctx, 0);
             LLVMTypeRef i64_ty = LLVMInt64TypeInContext(g->ctx);
             LLVMTypeRef i32_ty = LLVMInt32TypeInContext(g->ctx);

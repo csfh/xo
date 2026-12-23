@@ -1,0 +1,51 @@
+instance 0 <main>() -> unit
+  #2 bind_item: str $ sym 0 s slot 0:0
+  #4 string: str
+  #6 bind_item: bytes $ sym 1 b slot 0:1
+  #8 bytes: bytes
+  #10 bind_item: locator $ sym 2 p slot 0:2
+  #12 locator: locator
+  #14 bind_item: <error> $ sym 3 e1 slot 0:3
+  #16 ident: str sym 0 s
+  #17 ident: bytes sym 1 b
+  #18 binary: <error>
+  #20 bind_item: bool $ sym 4 e2 slot 0:4
+  #22 ident: str sym 0 s
+  #23 ident: bytes sym 1 b
+  #24 binary: bool
+  #26 bind_item: bool $ sym 5 e3 slot 0:5
+  #28 ident: str sym 0 s
+  #29 ident: locator sym 2 p
+  #30 binary: bool
+  #32 bind_item: <error> $ sym 6 e4 slot 0:6
+  #34 ident: locator sym 2 p
+  #35 ident: locator sym 2 p
+  #36 binary: <error>
+  #38 bind_item: <error> $ sym 7 e5 slot 0:7
+  #40 ident: locator sym 2 p
+  #41 index: <error>
+  #42 number: i64
+  #44 bind_item: bytes ~ sym 8 mb slot 0:8
+  #46 bytes: bytes
+  #48 ident: bytes sym 8 mb
+  #50 number: i64
+  #52 tagged: ui8
+  #54 bind_item: <error> $ sym 9 d1 slot 0:9
+  #56 duration: duration
+  #57 number: i64
+  #58 binary: <error>
+  #60 bind_item: bool $ sym 10 d2 slot 0:10
+  #62 duration: duration
+  #63 number: i64
+  #64 binary: bool
+  #66 bind_item: [i64] $ sym 11 xs slot 0:11
+  #68 list: [i64]
+  #69 number: i64
+  #70 number: i64
+  #71 number: i64
+  #73 bind_item: i64 $ sym 12 d3 slot 0:12
+  #75 ident: [i64] sym 11 xs
+  #76 index: i64
+  #77 duration: duration
+  #79 bind_item: <error> $ sym 13 d4 slot 0:13
+  #81 duration: <error>

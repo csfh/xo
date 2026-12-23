@@ -46,6 +46,9 @@ void xo_fprint_bool(FILE *out, uint8_t val);
 void xo_write_str(const char *s);
 void xo_write_bytes(const char *ptr, int64_t len);
 void xo_write_str_quoted(const char *ptr, int64_t len);
+void xo_write_bytes_lit(const char *ptr, int64_t len);
+void xo_write_locator_lit(const char *ptr, int64_t len);
+void xo_write_duration(int64_t ns);
 void xo_write_i64(int64_t val);
 void xo_write_ui64(uint64_t val);
 void xo_write_f32(float val);
@@ -62,6 +65,9 @@ void xo_print_f32(float val);
 void xo_print_f64(double val);
 void xo_print_bool(uint8_t val);
 void xo_print_bytes(const char *ptr, int64_t len);
+void xo_print_bytes_lit(const char *ptr, int64_t len);
+void xo_print_locator_lit(const char *ptr, int64_t len);
+void xo_print_duration(int64_t ns);
 
 /* Fat string slice ABI matching LLVM `{ ptr, i64 len, ptr owner }`. */
 typedef struct xo_str_t {
@@ -304,6 +310,9 @@ void xo_strbuf_init(xo_strbuf_t *sb);
 void xo_strbuf_str(xo_strbuf_t *sb, const char *s);
 void xo_strbuf_bytes(xo_strbuf_t *sb, const char *ptr, int64_t len);
 void xo_strbuf_str_quoted(xo_strbuf_t *sb, const char *ptr, int64_t len);
+void xo_strbuf_bytes_lit(xo_strbuf_t *sb, const char *ptr, int64_t len);
+void xo_strbuf_locator_lit(xo_strbuf_t *sb, const char *ptr, int64_t len);
+void xo_strbuf_duration(xo_strbuf_t *sb, int64_t ns);
 void xo_strbuf_i64(xo_strbuf_t *sb, int64_t val);
 void xo_strbuf_ui64(xo_strbuf_t *sb, uint64_t val);
 void xo_strbuf_f32(xo_strbuf_t *sb, float val);

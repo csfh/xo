@@ -14,7 +14,7 @@ bool ir_verify_inst(const ir_module_t *mod, const ir_fn_t *fn, ir_block_id_t b,
     bool produces_val = true;
     switch (in->op) {
     case IR_CONST_INT:
-        if (!type_is_int(in->type)) {
+        if (!type_is_int(in->type) && in->type != TYPE_DURATION) {
             ir_verify_report(mod->arena, diags, "ir verify: fn %" PRIu32
                       " const.int has non-integer type", fn->id);
             ok = false;
@@ -35,7 +35,7 @@ bool ir_verify_inst(const ir_module_t *mod, const ir_fn_t *fn, ir_block_id_t b,
         }
         break;
     case IR_CONST_STR:
-        if (in->type != TYPE_STR || in->str_id >= mod->strings.len) {
+        if (!type_is_str_like(in->type) || in->str_id >= mod->strings.len) {
             ir_verify_report(mod->arena, diags, "ir verify: fn %" PRIu32
                       " const.str invalid type or pool id %" PRIu32, fn->id, in->str_id);
             ok = false;
@@ -316,7 +316,8 @@ bool ir_verify_inst(const ir_module_t *mod, const ir_fn_t *fn, ir_block_id_t b,
     }
     case IR_UNOP: {
         bool valid_op = (in->tok_op == TOK_MINUS &&
-                         (type_is_signed_int(in->type) || type_is_float(in->type))) ||
+                         (type_is_signed_int(in->type) || type_is_float(in->type) ||
+                          in->type == TYPE_DURATION)) ||
                         (in->tok_op == TOK_BANG && in->type == TYPE_BOOL) ||
                         (in->tok_op == TOK_TILDE && type_is_int(in->type));
         if (!valid_op) {

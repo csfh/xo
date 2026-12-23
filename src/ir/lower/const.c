@@ -16,6 +16,12 @@ static type_id_t const_expr_type(lower_t *l, node_id_t id, type_id_t int_hint) {
         return TYPE_BOOL;
     case AST_STRING:
         return TYPE_STR;
+    case AST_BYTES:
+        return TYPE_BYTES;
+    case AST_LOCATOR:
+        return TYPE_LOCATOR;
+    case AST_DURATION:
+        return TYPE_DURATION;
     case AST_NUMBER:
     case AST_TAGGED: {
         if (node->kind == AST_NUMBER && type_is_int_literal(ast, id) && type_is_int(int_hint)) {
@@ -158,10 +164,32 @@ ir_val_t lw_lower_const_expr(lower_t *l, node_id_t id, type_id_t int_hint, type_
         }
         return lw_emit_const_bool(l, false);
     case AST_STRING:
+    case AST_BYTES:
+    case AST_LOCATOR:
         if (ty_out != nullptr) {
-            *ty_out = TYPE_STR;
+            *ty_out = node->kind == AST_BYTES
+                          ? TYPE_BYTES
+                          : (node->kind == AST_LOCATOR ? TYPE_LOCATOR : TYPE_STR);
         }
         return lw_lower_str_literal(l, id);
+    case AST_DURATION: {
+        int64_t ns = 0;
+        if (!type_parse_duration(ast, id, false, &ns)) {
+            lw_fail(l, "invalid constant duration at node #%" PRIu32, id);
+            return IR_VAL_NONE;
+        }
+        if (ty_out != nullptr) {
+            *ty_out = TYPE_DURATION;
+        }
+        ir_inst_t in = {
+            .op = IR_CONST_INT,
+            .tok_op = TOK_EOF,
+            .type = TYPE_DURATION,
+            .aux_type = TYPE_NONE,
+            .ival = (uint64_t)ns,
+        };
+        return lw_emit_inst(l, in, true);
+    }
     case AST_NUMBER:
     case AST_TAGGED: {
         type_id_t ty = const_expr_type(l, id, int_hint);

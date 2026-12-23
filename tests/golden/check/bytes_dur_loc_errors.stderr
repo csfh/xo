@@ -1,0 +1,10 @@
+tests/golden/check/bytes_dur_loc_errors.xo:7:8: error: mismatched operand types for '+': str and bytes (no implicit conversion)
+tests/golden/check/bytes_dur_loc_errors.xo:8:8: error: mismatched operand types for '==': str and bytes (no implicit conversion)
+tests/golden/check/bytes_dur_loc_errors.xo:9:8: error: mismatched operand types for '==': str and locator (no implicit conversion)
+tests/golden/check/bytes_dur_loc_errors.xo:10:8: error: operator '+' needs numeric operands, found locator
+tests/golden/check/bytes_dur_loc_errors.xo:11:8: error: cannot index a value of type locator
+tests/golden/check/bytes_dur_loc_errors.xo:14:3: error: cannot assign to element of bytes: bytes are immutable
+tests/golden/check/bytes_dur_loc_errors.xo:16:8: error: mismatched operand types for '+': duration and i64 (no implicit conversion)
+tests/golden/check/bytes_dur_loc_errors.xo:17:8: error: mismatched operand types for '<': duration and i64 (no implicit conversion)
+tests/golden/check/bytes_dur_loc_errors.xo:19:11: error: list index must be an integer, found duration
+tests/golden/check/bytes_dur_loc_errors.xo:20:8: error: duration literal '9999999999h' is out of range

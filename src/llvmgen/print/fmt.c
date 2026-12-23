@@ -224,10 +224,14 @@ void lg_emit_fmt_value(arena_t *arena, LLVMContextRef ctx, LLVMModuleRef mod,
         LLVMValueRef fn = lg_get_rt_helper(mod, ctx, "xo_strbuf_f64", params, 2, &fn_ty);
         LLVMValueRef args[2] = {sb, val};
         LLVMBuildCall2(builder, fn_ty, fn, args, 2, "");
-    } else if (ty == TYPE_STR) {
+    } else if (type_is_str_like(ty)) {
         LLVMTypeRef params[3] = {ptr_ty, ptr_ty, i64_ty};
         LLVMTypeRef fn_ty = nullptr;
-        const char *hname = quote_str ? "xo_strbuf_str_quoted" : "xo_strbuf_bytes";
+        const char *hname = ty == TYPE_BYTES
+                                ? "xo_strbuf_bytes_lit"
+                                : (ty == TYPE_LOCATOR
+                                       ? "xo_strbuf_locator_lit"
+                                       : (quote_str ? "xo_strbuf_str_quoted" : "xo_strbuf_bytes"));
         LLVMValueRef fn = lg_get_rt_helper(mod, ctx, hname, params, 3, &fn_ty);
         LLVMValueRef args[3] = {
             sb,
@@ -235,6 +239,12 @@ void lg_emit_fmt_value(arena_t *arena, LLVMContextRef ctx, LLVMModuleRef mod,
             LLVMBuildExtractValue(builder, val, 1, "slen"),
         };
         LLVMBuildCall2(builder, fn_ty, fn, args, 3, "");
+    } else if (ty == TYPE_DURATION) {
+        LLVMTypeRef params[2] = {ptr_ty, i64_ty};
+        LLVMTypeRef fn_ty = nullptr;
+        LLVMValueRef fn = lg_get_rt_helper(mod, ctx, "xo_strbuf_duration", params, 2, &fn_ty);
+        LLVMValueRef args[2] = {sb, val};
+        LLVMBuildCall2(builder, fn_ty, fn, args, 2, "");
     } else if (type_is_shape(types, ty)) {
         LLVMValueRef ffn = lg_pf_shape_fmt_raw(arena, ctx, mod, types, shapes, nshapes,
                                               type_shape_id(types, ty), err_out, oom_out);
@@ -546,17 +556,25 @@ void lg_emit_print_value(arena_t *arena, LLVMContextRef ctx, LLVMModuleRef mod,
         LLVMTypeRef fn_ty = nullptr;
         LLVMValueRef fn = lg_get_rt_helper(mod, ctx, "xo_print_f64", &f64_ty, 1, &fn_ty);
         LLVMBuildCall2(builder, fn_ty, fn, &val, 1, "");
-    } else if (ty == TYPE_STR) {
+    } else if (type_is_str_like(ty)) {
         LLVMTypeRef ptr_ty = LLVMPointerTypeInContext(ctx, 0);
         LLVMTypeRef i64_ty = LLVMInt64TypeInContext(ctx);
         LLVMTypeRef params[2] = {ptr_ty, i64_ty};
         LLVMTypeRef fn_ty = nullptr;
-        LLVMValueRef fn = lg_get_rt_helper(mod, ctx, "xo_print_bytes", params, 2, &fn_ty);
+        const char *pname = ty == TYPE_BYTES
+                                ? "xo_print_bytes_lit"
+                                : (ty == TYPE_LOCATOR ? "xo_print_locator_lit" : "xo_print_bytes");
+        LLVMValueRef fn = lg_get_rt_helper(mod, ctx, pname, params, 2, &fn_ty);
         LLVMValueRef args[2] = {
             LLVMBuildExtractValue(builder, val, 0, "sptr"),
             LLVMBuildExtractValue(builder, val, 1, "slen"),
         };
         LLVMBuildCall2(builder, fn_ty, fn, args, 2, "");
+    } else if (ty == TYPE_DURATION) {
+        LLVMTypeRef i64_ty = LLVMInt64TypeInContext(ctx);
+        LLVMTypeRef fn_ty = nullptr;
+        LLVMValueRef fn = lg_get_rt_helper(mod, ctx, "xo_print_duration", &i64_ty, 1, &fn_ty);
+        LLVMBuildCall2(builder, fn_ty, fn, &val, 1, "");
     } else if (type_is_sum(types, ty)) {
         LLVMValueRef spfn = lg_pf_sum_printer_raw(arena, ctx, mod, types, shapes, nshapes,
                                                   ty, err_out, oom_out);

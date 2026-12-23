@@ -63,7 +63,8 @@ type_id_t ck_check_binary(checker_t *k, node_id_t id, const ast_node_t *node) {
     type_id_t sides[2] = {left, right};
     for (int i = 0; i < 2; i++) {
         if (sides[i] != TYPE_UNKNOWN && sides[i] != TYPE_ERROR &&
-            !(node->op == TOK_PLUS && sides[i] == TYPE_STR) &&
+            !(node->op == TOK_PLUS && (sides[i] == TYPE_STR || sides[i] == TYPE_BYTES)) &&
+            !((node->op == TOK_PLUS || node->op == TOK_MINUS) && sides[i] == TYPE_DURATION) &&
             !ck_class_accepts(&k->c->types, cls, sides[i])) {
             if (sides[i] == TYPE_STR) {
                 REPORT(k, id, "operator '%.*s' needs %s, found str", STR_ARG(op),
@@ -146,6 +147,11 @@ type_id_t ck_check_unary(checker_t *k, node_id_t id, const ast_node_t *node) {
             operand = type;
         }
         ck_set_type(k, node->a, operand);
+    } else if (node->op == TOK_MINUS && literal != nullptr &&
+               literal->kind == AST_DURATION) {
+        operand = type_parse_duration(k->c->ast, node->a, true, nullptr) ? TYPE_DURATION
+                                                                         : TYPE_ERROR;
+        ck_set_type(k, node->a, operand);
     } else {
         operand = ck_check_expr(k, node->a);
     }
@@ -167,7 +173,7 @@ type_id_t ck_check_unary(checker_t *k, node_id_t id, const ast_node_t *node) {
         return TYPE_UNKNOWN;
     }
     if (node->op == TOK_MINUS) {
-        if (type_is_signed_int(operand) || type_is_float(operand)) {
+        if (type_is_signed_int(operand) || type_is_float(operand) || operand == TYPE_DURATION) {
             return operand;
         }
         if (type_is_unsigned_int(operand)) {

@@ -274,10 +274,27 @@ static ir_val_t lower_expr(lower_t *l, node_id_t id) {
     case AST_FALSE:
         return lw_emit_const_bool(l, false);
     case AST_STRING:
+    case AST_BYTES:
+    case AST_LOCATOR:
         if (l->hole_ast == nullptr && check_interp_of(l->check, id) != nullptr) {
             return lw_lower_interp_string(l, id);
         }
         return lw_lower_str_literal(l, id);
+    case AST_DURATION: {
+        int64_t ns = 0;
+        if (!type_parse_duration(ast, id, false, &ns)) {
+            lw_fail(l, "invalid duration literal at node #%" PRIu32, id);
+            return IR_VAL_NONE;
+        }
+        ir_inst_t in = {
+            .op = IR_CONST_INT,
+            .tok_op = TOK_EOF,
+            .type = TYPE_DURATION,
+            .aux_type = TYPE_NONE,
+            .ival = (uint64_t)ns,
+        };
+        return lw_emit_inst(l, in, true);
+    }
     case AST_LIST: {
         node_list_t elems = ast_kids(ast, id);
         ir_val_t *vals = elems.len > 0 ? arena_alloc(l->arena, elems.len * sizeof *vals) : nullptr;
@@ -324,7 +341,7 @@ static ir_val_t lower_expr(lower_t *l, node_id_t id) {
         type_id_t base_ty = lw_cur_type_of(l, node->a);
         type_id_t idx_ty = lw_cur_type_of(l, node->b);
         ir_inst_t in = {
-            .op = base_ty == TYPE_STR ? IR_STR_GET : IR_LIST_GET,
+            .op = (base_ty == TYPE_STR || base_ty == TYPE_BYTES) ? IR_STR_GET : IR_LIST_GET,
             .tok_op = TOK_EOF,
             .type = ty,
             .aux_type = idx_ty,
@@ -374,10 +391,10 @@ static ir_val_t lower_expr(lower_t *l, node_id_t id) {
             return IR_VAL_NONE;
         }
         type_id_t op_ty = lw_cur_type_of(l, node->a);
-        if (op == TOK_PLUS && op_ty == TYPE_STR) {
+        if (op == TOK_PLUS && (op_ty == TYPE_STR || op_ty == TYPE_BYTES)) {
             uint32_t part_start = (uint32_t)l->fn->str_parts.len;
-            ir_str_part_t p0 = {.is_hole = true, .val = lhs, .type = TYPE_STR};
-            ir_str_part_t p1 = {.is_hole = true, .val = rhs, .type = TYPE_STR};
+            ir_str_part_t p0 = {.is_hole = true, .val = lhs, .type = op_ty};
+            ir_str_part_t p1 = {.is_hole = true, .val = rhs, .type = op_ty};
             if (!array_push(l->arena, &l->fn->str_parts, p0) ||
                 !array_push(l->arena, &l->fn->str_parts, p1)) {
                 l->oom = true;
@@ -386,7 +403,7 @@ static ir_val_t lower_expr(lower_t *l, node_id_t id) {
             ir_inst_t in = {
                 .op = IR_STR_BUILD,
                 .tok_op = TOK_EOF,
-                .type = TYPE_STR,
+                .type = op_ty,
                 .aux_type = TYPE_NONE,
                 .str_build = {
                     .part_start = part_start,
@@ -428,10 +445,10 @@ static ir_val_t lower_expr(lower_t *l, node_id_t id) {
         }
         type_id_t base_ty = lw_cur_type_of(l, node->a);
         str_t fname = ast_node_text(ast, node->b);
-        if ((type_is_list(&l->check->types, base_ty) || base_ty == TYPE_STR) &&
+        if ((type_is_list(&l->check->types, base_ty) || type_is_str_like(base_ty)) &&
             str_eq_cstr(fname, "len")) {
             ir_inst_t in = {
-                .op = base_ty == TYPE_STR ? IR_STR_LEN : IR_LIST_LEN,
+                .op = type_is_str_like(base_ty) ? IR_STR_LEN : IR_LIST_LEN,
                 .tok_op = TOK_EOF,
                 .type = TYPE_I64,
                 .aux_type = base_ty,

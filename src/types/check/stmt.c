@@ -946,7 +946,8 @@ static void check_match(checker_t *k, node_id_t id, const ast_node_t *node) {
     bool is_opt = type_is_option(&k->c->types, subject);
     bool is_uni = type_is_union(&k->c->types, subject);
     bool is_shp = type_is_shape(&k->c->types, subject);
-    if (!type_is_sentinel(subject) && !type_is_primitive(subject) && subject != TYPE_STR &&
+    if (!type_is_sentinel(subject) && !type_is_primitive(subject) &&
+        !type_is_str_like(subject) && subject != TYPE_DURATION &&
         !is_res && !is_opt && !is_uni && !is_shp) {
         REPORT(k, node->a, "cannot match on a value of type %s", ck_tname(k, subject, a));
         subject = TYPE_ERROR;
@@ -1634,7 +1635,7 @@ static void check_loop(checker_t *k, node_id_t id, const ast_node_t *node) {
                 }
             } else if (type_is_list(&k->c->types, ity)) {
                 elem_ty = type_list_elem(&k->c->types, ity);
-            } else if (ity == TYPE_STR) {
+            } else if (ity == TYPE_STR || ity == TYPE_BYTES) {
                 elem_ty = TYPE_UI8;
             } else {
                 char a[32];

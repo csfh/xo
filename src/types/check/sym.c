@@ -355,7 +355,8 @@ static bool sum_eq_rec(const checker_t *k, type_id_t ty, uint32_t depth) {
         return true;
     }
     const type_table_t *types = &k->c->types;
-    if (ty == TYPE_UNIT || type_is_primitive(ty) || ty == TYPE_STR) {
+    if (ty == TYPE_UNIT || type_is_primitive(ty) || type_is_str_like(ty) ||
+        ty == TYPE_DURATION) {
         return true;
     }
     if (type_is_list(types, ty)) {
@@ -482,15 +483,16 @@ bool ck_class_accepts(const type_table_t *types, op_class_t cls, type_id_t type)
     case OPS_ARITH:
         return type_is_numeric(type);
     case OPS_ORDER:
-        return type_is_numeric(type) || type == TYPE_STR;
+        return type_is_numeric(type) || type_is_str_like(type) || type == TYPE_DURATION;
     case OPS_INT:
         return type_is_int(type);
     case OPS_LOGIC:
         return type == TYPE_BOOL;
     case OPS_EQUALITY:
-        return type_is_primitive(type) || type == TYPE_STR || type_is_list(types, type) ||
-               ck_is_map_like(types, type) || type_is_tuple(types, type) ||
-               type_is_sum(types, type) || type_is_shape(types, type);
+        return type_is_primitive(type) || type_is_str_like(type) || type == TYPE_DURATION ||
+               type_is_list(types, type) || ck_is_map_like(types, type) ||
+               type_is_tuple(types, type) || type_is_sum(types, type) ||
+               type_is_shape(types, type);
     }
     return false;
 }

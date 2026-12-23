@@ -254,7 +254,7 @@ bool ir_verify_inst_mem(const ir_module_t *mod, const ir_fn_t *fn, ir_block_id_t
         break;
     }
     case IR_STR_BUILD: {
-        if (in->type != TYPE_STR ||
+        if (!type_is_str_like(in->type) ||
             !ir_verify_alloc_placement(in->str_build.kind, in->str_build.scope_id) ||
             in->str_build.part_start > fn->str_parts.len ||
             in->str_build.part_count > fn->str_parts.len - in->str_build.part_start) {
@@ -281,16 +281,18 @@ bool ir_verify_inst_mem(const ir_module_t *mod, const ir_fn_t *fn, ir_block_id_t
         break;
     }
     case IR_STR_LEN: {
-        if (in->type != TYPE_I64 || in->aux_type != TYPE_STR ||
-            !ir_verify_check_val_use(mod, fn, b, def_bb, val_ty, in->unop.operand, TYPE_STR, diags,
-                                     "str.len")) {
+        if (in->type != TYPE_I64 || !type_is_str_like(in->aux_type) ||
+            !ir_verify_check_val_use(mod, fn, b, def_bb, val_ty, in->unop.operand, in->aux_type,
+                                     diags, "str.len")) {
             *ok = false;
         }
         break;
     }
     case IR_STR_GET: {
+        type_id_t lhs_ty = in->binop.lhs < fn->nvalues ? val_ty[in->binop.lhs] : TYPE_NONE;
         if (in->type != TYPE_UI8 || !type_is_int(in->aux_type) ||
-            !ir_verify_check_val_use(mod, fn, b, def_bb, val_ty, in->binop.lhs, TYPE_STR, diags,
+            (lhs_ty != TYPE_STR && lhs_ty != TYPE_BYTES) ||
+            !ir_verify_check_val_use(mod, fn, b, def_bb, val_ty, in->binop.lhs, lhs_ty, diags,
                                      "str.get str") ||
             !ir_verify_check_val_use(mod, fn, b, def_bb, val_ty, in->binop.rhs, in->aux_type,
                                      diags, "str.get idx")) {

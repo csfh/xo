@@ -117,6 +117,9 @@ bool type_table_init(type_table_t *table, arena_t *arena) {
         {.kind = TYPE_KIND_FLOAT, .bits = 64, .fn_node = NODE_NONE},
         {.kind = TYPE_KIND_STR, .fn_node = NODE_NONE},
         {.kind = TYPE_KIND_NEVER, .fn_node = NODE_NONE},
+        {.kind = TYPE_KIND_BYTES, .fn_node = NODE_NONE},
+        {.kind = TYPE_KIND_LOCATOR, .fn_node = NODE_NONE},
+        {.kind = TYPE_KIND_DURATION, .fn_node = NODE_NONE},
     };
     static_assert(sizeof fixed / sizeof fixed[0] == TYPE_FIRST_FN,
                   "every fixed type id needs an entry");
@@ -731,7 +734,7 @@ const char *type_name(const type_table_t *table, type_id_t id, char *buf, size_t
     static const char *const fixed[] = {
         "<error>", "<unknown>", "unit", "bool", "i8",   "i16", "i32",
         "i64",     "ui8",       "ui16", "ui32", "ui64", "f32", "f64",
-        "str",     "never",
+        "str",     "never",     "bytes", "locator", "duration",
     };
     static_assert(sizeof fixed / sizeof fixed[0] == TYPE_FIRST_FN,
                   "every fixed type id needs a name");

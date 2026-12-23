@@ -24,10 +24,18 @@ static int digit_value(char c) {
 
 string_status_t type_decode_string(arena_t *arena, const ast_t *ast, node_id_t id, str_t *out) {
     const ast_node_t *node = ast_get(ast, id);
-    if (node == nullptr || node->kind != AST_STRING) {
+    if (node == nullptr ||
+        (node->kind != AST_STRING && node->kind != AST_BYTES && node->kind != AST_LOCATOR)) {
         return STRING_NOT_STRING;
     }
     str_t text = ast_token_text(ast, node->first_token);
+    if (node->kind == AST_BYTES || node->kind == AST_LOCATOR) {
+        if (text.len < 3) {
+            return STRING_NOT_STRING;
+        }
+        text.ptr++;
+        text.len--;
+    }
     if (text.len < 2) {
         return STRING_NOT_STRING;
     }
@@ -120,20 +128,23 @@ interp_status_t type_scan_interp(arena_t *arena, const ast_t *ast, node_id_t id,
                                  str_interp_piece_array_t *out,
                                  size_t *err_offset, uint32_t *err_line, uint32_t *err_col) {
     const ast_node_t *node = ast_get(ast, id);
-    if (node == nullptr || node->kind != AST_STRING) {
+    if (node == nullptr ||
+        (node->kind != AST_STRING && node->kind != AST_BYTES && node->kind != AST_LOCATOR)) {
         return INTERP_NOT_STRING;
     }
     const token_t *tok = ast_token(ast, node->first_token);
-    if (tok == nullptr || tok->kind != TOK_STRING) {
+    if (tok == nullptr ||
+        (tok->kind != TOK_STRING && tok->kind != TOK_BYTES && tok->kind != TOK_LOCATOR)) {
         return INTERP_NOT_STRING;
     }
     str_t text = token_text(ast->src, tok);
-    if (text.len < 2 || text.ptr[0] != '"' || text.ptr[text.len - 1] != '"') {
+    size_t prefix = (node->kind == AST_BYTES || node->kind == AST_LOCATOR) ? 1 : 0;
+    if (text.len < prefix + 2 || text.ptr[prefix] != '"' || text.ptr[text.len - 1] != '"') {
         return INTERP_NOT_STRING;
     }
 
-    size_t body_len = text.len - 2;
-    const char *body = text.ptr + 1;
+    size_t body_len = text.len - prefix - 2;
+    const char *body = text.ptr + prefix + 1;
     char *lit_buf = body_len > 0 ? arena_alloc(arena, body_len) : nullptr;
     if (body_len > 0 && lit_buf == nullptr) {
         return INTERP_OOM;

@@ -1,0 +1,100 @@
+; Runtime tests for bytes, duration, and locator types under JIT, AOT, and sanitizers.
+
+/ std/io
+/ std/collections/map
+
+; --- bytes ---
+# B_CONST = b'const'
+$ bp = b'raw\n'
+$ br = b"hi\n\x00\xff\"\\"
+io.print(bp)
+io.print(br)
+io.print("{bp.len}|{br.len}|{br[0]}|{br[2]}|{br[3]}|{br[4]}")
+
+; bytes interpolation (str, bytes, locator copy payload bytes; int formats)
+$ s_part = "ok"
+$ b_part = b'AB'
+$ p_part = p'/x'
+$ bi = b"{s_part}:{b_part}:{p_part}:{42}"
+io.print(bi)
+
+; bytes concat, comparison, iteration, match, region escape
+$ bc = b'ab' + b'cd'
+io.print("{bc == b'abcd'}|{bc != b'abce'}|{b'ab' < b'ac'}|{b'a' < b'ab'}|{b'\x7f' < b'\x80'}")
+~ bsum = 0
+* x: b'ABC' {
+  ~ bsum = bsum + <i64> x
+}
+io.print(bsum)
+| bc {
+  B_CONST {
+    io.print("const")
+  }
+  b'abcd' {
+    io.print("matched-bytes")
+  }
+  : {
+    io.print("miss")
+  }
+}
+$ make_bytes = () {
+  ~ out = b''
+  ? | {
+    $ tmp = b'esc-' + b'ok'
+    ~ out = tmp
+  }
+  ^ out
+}
+io.print(make_bytes())
+
+; --- duration ---
+# D1 = 5s + 10ms
+# D2 = 1h - 30m
+io.print(0s)
+io.print(100us)
+io.print(5010ms)
+io.print(5s)
+io.print(120s)
+io.print(3600s)
+io.print(-500ms)
+io.print("{D1}|{D2}|{1_000s}|{0x10s}|{0b1ms}")
+io.print("{D1 == 5010ms}|{D1 != 5s}|{500ms < 1s}|{0s - 1s < 0s}|{1h > 59m}")
+| D1 {
+  5s {
+    io.print("5s")
+  }
+  5010ms {
+    io.print("matched-dur")
+  }
+  : {
+    io.print("miss")
+  }
+}
+
+; --- locator ---
+# P_CONST = p'/etc/hosts'
+$ pp = p'a\b'
+$ name = "data"
+$ pr = p"/var/{name}/file.txt"
+io.print(pp)
+io.print(pr)
+$ eq_p = pp == p'a\b'
+io.print("{pp.len}|{pr.len}|{eq_p}|{p'a' < p'b'}")
+| P_CONST {
+  p'/etc/hosts' {
+    io.print("matched-loc")
+  }
+  : {
+    io.print("miss")
+  }
+}
+
+; --- compounds, maps, and interpolation ---
+$ rec = { b: b'xy', d: 2m, p: p'/a' }
+io.print(rec)
+io.print("{b'xy'}|{2m}|{p'/a'}")
+$ m = map.make()
+m.put(b'k1', 1)
+m.put(p'/k2', 2)
+m.put(5s, 3)
+io.print("{m.len()}|{m.has(b'k1')}|{m.has(p'/k2')}|{m.has(5000ms)}")

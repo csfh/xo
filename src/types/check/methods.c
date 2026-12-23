@@ -492,6 +492,11 @@ void ck_check_field_assign(checker_t *k, const ast_node_t *node) {
                 (void)ck_check_expr(k, node->b);
                 return;
             }
+            if (cur_ty == TYPE_BYTES) {
+                REPORT(k, step_id, "cannot assign to element of bytes: bytes are immutable");
+                (void)ck_check_expr(k, node->b);
+                return;
+            }
             if (!type_is_list(&k->c->types, cur_ty)) {
                 char a[32];
                 REPORT(k, step_id, "cannot index a value of type %s", ck_tname(k, cur_ty, a));

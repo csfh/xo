@@ -65,10 +65,15 @@ ir_val_t lw_lower_interp_string(lower_t *l, node_id_t id) {
             return IR_VAL_NONE;
         }
     }
+    const ast_node_t *snode = ast_get(l->check->ast, id);
+    type_id_t res_ty = (snode != nullptr && snode->kind == AST_BYTES)
+                           ? TYPE_BYTES
+                           : ((snode != nullptr && snode->kind == AST_LOCATOR) ? TYPE_LOCATOR
+                                                                               : TYPE_STR);
     ir_inst_t in = {
         .op = IR_STR_BUILD,
         .tok_op = TOK_EOF,
-        .type = TYPE_STR,
+        .type = res_ty,
         .aux_type = TYPE_NONE,
         .str_build = {
             .part_start = start,

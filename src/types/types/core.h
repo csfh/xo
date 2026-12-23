@@ -54,7 +54,10 @@ constexpr type_id_t TYPE_F32 = 12;
 constexpr type_id_t TYPE_F64 = 13;
 constexpr type_id_t TYPE_STR = 14;
 constexpr type_id_t TYPE_NEVER = 15;
-constexpr type_id_t TYPE_FIRST_FN = 16;
+constexpr type_id_t TYPE_BYTES = 16;
+constexpr type_id_t TYPE_LOCATOR = 17;
+constexpr type_id_t TYPE_DURATION = 18;
+constexpr type_id_t TYPE_FIRST_FN = 19;
 
 /* What a type is. The underlying type keeps type_t small. */
 typedef enum : uint8_t {
@@ -64,8 +67,11 @@ typedef enum : uint8_t {
     TYPE_KIND_BOOL,    /* `|` and `_` */
     TYPE_KIND_INT,     /* signed or unsigned integer; see `is_signed`, `bits` */
     TYPE_KIND_FLOAT,   /* f32 or f64; see `bits` */
-    TYPE_KIND_STR,     /* immutable UTF-8 slice `{ ptr, i64, ptr }` */
-    TYPE_KIND_NEVER,   /* TYPE_NEVER only (uninhabited ok/err slot in task(Ok, Err)) */
+    TYPE_KIND_STR,      /* immutable UTF-8 slice `{ ptr, i64, ptr }` */
+    TYPE_KIND_NEVER,    /* TYPE_NEVER only (uninhabited ok/err slot in task(Ok, Err)) */
+    TYPE_KIND_BYTES,    /* immutable byte slice `{ ptr, i64, ptr }` */
+    TYPE_KIND_LOCATOR,  /* immutable locator slice `{ ptr, i64, ptr }` */
+    TYPE_KIND_DURATION, /* i64 nanosecond duration */
     TYPE_KIND_FN,      /* a function value; see `fn_node` */
     TYPE_KIND_SHAPE,   /* a named shape value type; see `shape_id` */
     TYPE_KIND_LIST,       /* heap list reference `[T]`; see `elem_type` */
@@ -410,6 +416,9 @@ bool type_is_numeric(type_id_t id);
 
 /* True for the types `==` can compare: integers, floats, and bool. */
 bool type_is_primitive(type_id_t id);
+static inline bool type_is_str_like(type_id_t id) {
+    return id == TYPE_STR || id == TYPE_BYTES || id == TYPE_LOCATOR;
+}
 
 /* True when `id` is TYPE_ERROR or TYPE_UNKNOWN, the two sentinels. */
 bool type_is_sentinel(type_id_t id);

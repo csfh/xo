@@ -66,6 +66,60 @@ void xo_write_str_quoted(const char *ptr, int64_t len) {
     fputc('"', stdout);
 }
 
+static void write_prefixed_escaped(char prefix, const char *ptr, int64_t len) {
+    fputc(prefix, stdout);
+    fputc('"', stdout);
+    if (ptr != nullptr && len > 0) {
+        for (int64_t i = 0; i < len; i++) {
+            unsigned char c = (unsigned char)ptr[i];
+            if (c == '"' || c == '\\') {
+                fputc('\\', stdout);
+                fputc((int)c, stdout);
+            } else if (c < 0x20 || c > 0x7e) {
+                fprintf(stdout, "\\x%02x", (unsigned int)c);
+            } else {
+                fputc((int)c, stdout);
+            }
+        }
+    }
+    fputc('"', stdout);
+}
+
+void xo_write_bytes_lit(const char *ptr, int64_t len) {
+    write_prefixed_escaped('b', ptr, len);
+}
+
+void xo_write_locator_lit(const char *ptr, int64_t len) {
+    write_prefixed_escaped('p', ptr, len);
+}
+
+void xo_write_duration(int64_t ns) {
+    if (ns == 0) {
+        fputs("0s", stdout);
+        return;
+    }
+    uint64_t mag = 0;
+    if (ns < 0) {
+        fputc('-', stdout);
+        mag = (uint64_t)(-(ns + 1)) + 1u;
+    } else {
+        mag = (uint64_t)ns;
+    }
+    if (mag % UINT64_C(3600000000000) == 0) {
+        printf("%" PRIu64 "h", mag / UINT64_C(3600000000000));
+    } else if (mag % UINT64_C(60000000000) == 0) {
+        printf("%" PRIu64 "m", mag / UINT64_C(60000000000));
+    } else if (mag % UINT64_C(1000000000) == 0) {
+        printf("%" PRIu64 "s", mag / UINT64_C(1000000000));
+    } else if (mag % UINT64_C(1000000) == 0) {
+        printf("%" PRIu64 "ms", mag / UINT64_C(1000000));
+    } else if (mag % UINT64_C(1000) == 0) {
+        printf("%" PRIu64 "us", mag / UINT64_C(1000));
+    } else {
+        printf("%" PRIu64 "ns", mag);
+    }
+}
+
 void xo_write_i64(int64_t val) {
     printf("%" PRId64, val);
 }
@@ -123,6 +177,27 @@ void xo_print_bool(uint8_t val) {
 void xo_print_bytes(const char *ptr, int64_t len) {
     xo_print_lock();
     xo_write_bytes(ptr, len);
+    xo_write_nl();
+    xo_print_unlock();
+}
+
+void xo_print_bytes_lit(const char *ptr, int64_t len) {
+    xo_print_lock();
+    xo_write_bytes_lit(ptr, len);
+    xo_write_nl();
+    xo_print_unlock();
+}
+
+void xo_print_locator_lit(const char *ptr, int64_t len) {
+    xo_print_lock();
+    xo_write_locator_lit(ptr, len);
+    xo_write_nl();
+    xo_print_unlock();
+}
+
+void xo_print_duration(int64_t ns) {
+    xo_print_lock();
+    xo_write_duration(ns);
     xo_write_nl();
     xo_print_unlock();
 }

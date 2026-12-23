@@ -184,8 +184,11 @@ const char *smt_sort(smt_enc_t *e, type_id_t type) {
     if (type == TYPE_BOOL || type == TYPE_UNIT) {
         return "Bool";
     }
-    if (type == TYPE_STR) {
+    if (type_is_str_like(type)) {
         return "String";
+    }
+    if (type == TYPE_DURATION) {
+        return "Int";
     }
     const type_t *t = type_get(mod->types, type);
     if (t == nullptr || (t->kind != TYPE_KIND_SHAPE && t->kind != TYPE_KIND_TUPLE &&

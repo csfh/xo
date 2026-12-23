@@ -231,7 +231,7 @@ static type_id_t check_index(checker_t *k, node_id_t id, const ast_node_t *node)
         }
         return base;
     }
-    if (base == TYPE_STR) {
+    if (base == TYPE_STR || base == TYPE_BYTES) {
         return TYPE_UI8;
     }
     if (!type_is_list(&k->c->types, base)) {
@@ -262,7 +262,11 @@ static type_id_t expr_type(checker_t *k, node_id_t id, const ast_node_t *node, t
     case AST_FALSE:
         return TYPE_BOOL;
     case AST_STRING:
+    case AST_BYTES:
+    case AST_LOCATOR:
         return ck_check_interp_string(k, id);
+    case AST_DURATION:
+        return type_parse_duration(k->c->ast, id, false, nullptr) ? TYPE_DURATION : TYPE_ERROR;
     case AST_LIST:
         return check_list(k, id, hint);
     case AST_TUPLE:

@@ -1,0 +1,25 @@
+b"raw\\n"
+b"hi\x0a\x00\xff\"\\"
+5|7|104|10|0|255
+b"ok:AB:/x:42"
+|||||||||
+198
+matched-bytes
+b"esc-ok"
+0s
+100us
+5010ms
+5s
+2m
+1h
+-500ms
+5010ms|30m|1000s|16s|1ms
+|||||||||
+matched-dur
+p"a\\b"
+p"/var/data/file.txt"
+3|18||||
+matched-loc
+{ b: b"xy", d: 2m, p: p"/a" }
+b"xy"|2m|p"/a"
+3||||||

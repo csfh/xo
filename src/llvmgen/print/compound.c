@@ -164,17 +164,26 @@ LLVMValueRef lg_pf_shape_printer_raw(arena_t *arena, LLVMContextRef ctx, LLVMMod
             LLVMTypeRef wty = nullptr;
             LLVMValueRef wfn = lg_get_rt_helper(mod, ctx, "xo_write_f64", &f64_ty, 1, &wty);
             LLVMBuildCall2(builder, wty, wfn, &fval, 1, "");
-        } else if (fty == TYPE_STR) {
+        } else if (type_is_str_like(fty)) {
             LLVMTypeRef ptr_ty = LLVMPointerTypeInContext(ctx, 0);
             LLVMTypeRef i64_ty = LLVMInt64TypeInContext(ctx);
             LLVMTypeRef wparams[2] = {ptr_ty, i64_ty};
             LLVMTypeRef wty = nullptr;
-            LLVMValueRef wfn = lg_get_rt_helper(mod, ctx, "xo_write_str_quoted", wparams, 2, &wty);
+            const char *wname = fty == TYPE_BYTES
+                                    ? "xo_write_bytes_lit"
+                                    : (fty == TYPE_LOCATOR ? "xo_write_locator_lit"
+                                                           : "xo_write_str_quoted");
+            LLVMValueRef wfn = lg_get_rt_helper(mod, ctx, wname, wparams, 2, &wty);
             LLVMValueRef wargs[2] = {
                 LLVMBuildExtractValue(builder, fval, 0, "sptr"),
                 LLVMBuildExtractValue(builder, fval, 1, "slen"),
             };
             LLVMBuildCall2(builder, wty, wfn, wargs, 2, "");
+        } else if (fty == TYPE_DURATION) {
+            LLVMTypeRef i64_ty = LLVMInt64TypeInContext(ctx);
+            LLVMTypeRef wty = nullptr;
+            LLVMValueRef wfn = lg_get_rt_helper(mod, ctx, "xo_write_duration", &i64_ty, 1, &wty);
+            LLVMBuildCall2(builder, wty, wfn, &fval, 1, "");
         }
     }
 
@@ -280,15 +289,23 @@ static void pf_write_value(arena_t *arena, LLVMContextRef ctx, LLVMModuleRef mod
         LLVMTypeRef wty = nullptr;
         LLVMValueRef wfn = lg_get_rt_helper(mod, ctx, "xo_write_f64", &f64_ty, 1, &wty);
         LLVMBuildCall2(builder, wty, wfn, &val, 1, "");
-    } else if (ty == TYPE_STR) {
+    } else if (type_is_str_like(ty)) {
         LLVMTypeRef wparams[2] = {ptr_ty, i64_ty};
         LLVMTypeRef wty = nullptr;
-        LLVMValueRef wfn = lg_get_rt_helper(mod, ctx, "xo_write_str_quoted", wparams, 2, &wty);
+        const char *wname = ty == TYPE_BYTES
+                                ? "xo_write_bytes_lit"
+                                : (ty == TYPE_LOCATOR ? "xo_write_locator_lit"
+                                                      : "xo_write_str_quoted");
+        LLVMValueRef wfn = lg_get_rt_helper(mod, ctx, wname, wparams, 2, &wty);
         LLVMValueRef wargs[2] = {
             LLVMBuildExtractValue(builder, val, 0, "sptr"),
             LLVMBuildExtractValue(builder, val, 1, "slen"),
         };
         LLVMBuildCall2(builder, wty, wfn, wargs, 2, "");
+    } else if (ty == TYPE_DURATION) {
+        LLVMTypeRef wty = nullptr;
+        LLVMValueRef wfn = lg_get_rt_helper(mod, ctx, "xo_write_duration", &i64_ty, 1, &wty);
+        LLVMBuildCall2(builder, wty, wfn, &val, 1, "");
     }
 }
 
@@ -497,15 +514,23 @@ LLVMValueRef lg_pf_list_printer_raw(arena_t *arena, LLVMContextRef ctx, LLVMModu
         LLVMTypeRef wty = nullptr;
         LLVMValueRef wfn = lg_get_rt_helper(mod, ctx, "xo_write_f64", &f64_ty, 1, &wty);
         LLVMBuildCall2(builder, wty, wfn, &ev, 1, "");
-    } else if (elem_ty == TYPE_STR) {
+    } else if (type_is_str_like(elem_ty)) {
         LLVMTypeRef wparams[2] = {ptr_ty, i64_ty};
         LLVMTypeRef wty = nullptr;
-        LLVMValueRef wfn = lg_get_rt_helper(mod, ctx, "xo_write_str_quoted", wparams, 2, &wty);
+        const char *wname = elem_ty == TYPE_BYTES
+                                ? "xo_write_bytes_lit"
+                                : (elem_ty == TYPE_LOCATOR ? "xo_write_locator_lit"
+                                                           : "xo_write_str_quoted");
+        LLVMValueRef wfn = lg_get_rt_helper(mod, ctx, wname, wparams, 2, &wty);
         LLVMValueRef wargs[2] = {
             LLVMBuildExtractValue(builder, ev, 0, "sptr"),
             LLVMBuildExtractValue(builder, ev, 1, "slen"),
         };
         LLVMBuildCall2(builder, wty, wfn, wargs, 2, "");
+    } else if (elem_ty == TYPE_DURATION) {
+        LLVMTypeRef wty = nullptr;
+        LLVMValueRef wfn = lg_get_rt_helper(mod, ctx, "xo_write_duration", &i64_ty, 1, &wty);
+        LLVMBuildCall2(builder, wty, wfn, &ev, 1, "");
     }
     LLVMBuildStore(builder, LLVMBuildAdd(builder, ci, LLVMConstInt(i64_ty, 1, 0), "ni"), idx_slot);
     LLVMBuildBr(builder, cond);

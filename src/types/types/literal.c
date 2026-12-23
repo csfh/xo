@@ -344,3 +344,86 @@ bool type_literal_range_deferred(const ast_t *ast, node_id_t id, bool negated) {
            check_literal(ast, id, false, TYPE_UI64, nullptr, nullptr) == LITERAL_OK;
 }
 
+bool type_parse_duration(const ast_t *ast, node_id_t id, bool negated, int64_t *out_ns) {
+    const ast_node_t *node = ast_get(ast, id);
+    if (node == nullptr || node->kind != AST_DURATION) {
+        return false;
+    }
+    str_t text = ast_token_text(ast, node->first_token);
+    if (text.len < 2) {
+        return false;
+    }
+    uint64_t scale = 0;
+    size_t unit_len = 0;
+    if (text.len >= 3 && text.ptr[text.len - 2] == 'u' && text.ptr[text.len - 1] == 's') {
+        scale = UINT64_C(1000);
+        unit_len = 2;
+    } else if (text.len >= 3 && text.ptr[text.len - 2] == 'm' && text.ptr[text.len - 1] == 's') {
+        scale = UINT64_C(1000000);
+        unit_len = 2;
+    } else if (text.ptr[text.len - 1] == 's') {
+        scale = UINT64_C(1000000000);
+        unit_len = 1;
+    } else if (text.ptr[text.len - 1] == 'm') {
+        scale = UINT64_C(60000000000);
+        unit_len = 1;
+    } else if (text.ptr[text.len - 1] == 'h') {
+        scale = UINT64_C(3600000000000);
+        unit_len = 1;
+    } else {
+        return false;
+    }
+
+    size_t body_len = text.len - unit_len;
+    const char *p = text.ptr;
+    uint64_t base = 10;
+    if (body_len >= 2 && p[0] == '0' && (p[1] == 'x' || p[1] == 'X')) {
+        base = 16;
+        p += 2;
+        body_len -= 2;
+    } else if (body_len >= 2 && p[0] == '0' && (p[1] == 'b' || p[1] == 'B')) {
+        base = 2;
+        p += 2;
+        body_len -= 2;
+    } else if (body_len >= 2 && p[0] == '0' && (p[1] == 'o' || p[1] == 'O')) {
+        base = 8;
+        p += 2;
+        body_len -= 2;
+    }
+
+    uint64_t limit = negated ? ((uint64_t)INT64_MAX + 1u) : (uint64_t)INT64_MAX;
+    uint64_t max_mag = limit / scale;
+    uint64_t val = 0;
+    bool saw_digit = false;
+    for (size_t i = 0; i < body_len; i++) {
+        char c = p[i];
+        if (c == '_') {
+            continue;
+        }
+        int d = digit_value(c);
+        if (d < 0 || (uint64_t)d >= base) {
+            return false;
+        }
+        saw_digit = true;
+        if (val > (max_mag - (uint64_t)d) / base) {
+            return false;
+        }
+        val = val * base + (uint64_t)d;
+    }
+    if (!saw_digit) {
+        return false;
+    }
+    uint64_t ns = val * scale;
+    if (ns > limit) {
+        return false;
+    }
+    if (out_ns != nullptr) {
+        if (negated) {
+            *out_ns = ns == (uint64_t)INT64_MAX + 1u ? INT64_MIN : -(int64_t)ns;
+        } else {
+            *out_ns = (int64_t)ns;
+        }
+    }
+    return true;
+}
+

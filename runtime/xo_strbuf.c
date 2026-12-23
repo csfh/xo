@@ -96,6 +96,75 @@ void xo_strbuf_str_quoted(xo_strbuf_t *sb, const char *ptr, int64_t len) {
     xo_strbuf_bytes(sb, "\"", 1);
 }
 
+static void strbuf_prefixed_escaped(xo_strbuf_t *sb, char prefix, const char *ptr, int64_t len) {
+    if (sb == nullptr) {
+        return;
+    }
+    char head[2] = {prefix, '"'};
+    xo_strbuf_bytes(sb, head, 2);
+    if (ptr != nullptr && len > 0) {
+        for (int64_t i = 0; i < len; i++) {
+            unsigned char c = (unsigned char)ptr[i];
+            if (c == '"' || c == '\\') {
+                char esc[2] = {'\\', (char)c};
+                xo_strbuf_bytes(sb, esc, 2);
+            } else if (c < 0x20 || c > 0x7e) {
+                char hex[5];
+                snprintf(hex, sizeof hex, "\\x%02x", (unsigned int)c);
+                xo_strbuf_bytes(sb, hex, 4);
+            } else {
+                char ch = (char)c;
+                xo_strbuf_bytes(sb, &ch, 1);
+            }
+        }
+    }
+    xo_strbuf_bytes(sb, "\"", 1);
+}
+
+void xo_strbuf_bytes_lit(xo_strbuf_t *sb, const char *ptr, int64_t len) {
+    strbuf_prefixed_escaped(sb, 'b', ptr, len);
+}
+
+void xo_strbuf_locator_lit(xo_strbuf_t *sb, const char *ptr, int64_t len) {
+    strbuf_prefixed_escaped(sb, 'p', ptr, len);
+}
+
+void xo_strbuf_duration(xo_strbuf_t *sb, int64_t ns) {
+    if (sb == nullptr) {
+        return;
+    }
+    if (ns == 0) {
+        xo_strbuf_bytes(sb, "0s", 2);
+        return;
+    }
+    char buf[48];
+    uint64_t mag = 0;
+    const char *sign = "";
+    if (ns < 0) {
+        sign = "-";
+        mag = (uint64_t)(-(ns + 1)) + 1u;
+    } else {
+        mag = (uint64_t)ns;
+    }
+    int n = 0;
+    if (mag % UINT64_C(3600000000000) == 0) {
+        n = snprintf(buf, sizeof buf, "%s%" PRIu64 "h", sign, mag / UINT64_C(3600000000000));
+    } else if (mag % UINT64_C(60000000000) == 0) {
+        n = snprintf(buf, sizeof buf, "%s%" PRIu64 "m", sign, mag / UINT64_C(60000000000));
+    } else if (mag % UINT64_C(1000000000) == 0) {
+        n = snprintf(buf, sizeof buf, "%s%" PRIu64 "s", sign, mag / UINT64_C(1000000000));
+    } else if (mag % UINT64_C(1000000) == 0) {
+        n = snprintf(buf, sizeof buf, "%s%" PRIu64 "ms", sign, mag / UINT64_C(1000000));
+    } else if (mag % UINT64_C(1000) == 0) {
+        n = snprintf(buf, sizeof buf, "%s%" PRIu64 "us", sign, mag / UINT64_C(1000));
+    } else {
+        n = snprintf(buf, sizeof buf, "%s%" PRIu64 "ns", sign, mag);
+    }
+    if (n > 0) {
+        xo_strbuf_bytes(sb, buf, n);
+    }
+}
+
 void xo_strbuf_i64(xo_strbuf_t *sb, int64_t val) {
     char buf[32];
     int n = snprintf(buf, sizeof buf, "%" PRId64, val);

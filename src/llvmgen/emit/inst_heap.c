@@ -251,7 +251,8 @@ bool lg_emit_heap_inst(gen_t *g, const ir_fn_t *fn, const ir_inst_t *in, LLVMVal
         if (in->str_build.part_count == 2) {
             ir_str_part_t p0 = fn->str_parts.items[in->str_build.part_start];
             ir_str_part_t p1 = fn->str_parts.items[in->str_build.part_start + 1];
-            if (p0.is_hole && p1.is_hole && p0.type == TYPE_STR && p1.type == TYPE_STR) {
+            if (p0.is_hole && p1.is_hole && type_is_str_like(p0.type) && p0.type == p1.type &&
+                p0.type == in->type) {
                 LLVMValueRef sa = g->vals[p0.val];
                 LLVMValueRef sbv = g->vals[p1.val];
                 LLVMValueRef aptr = LLVMBuildExtractValue(g->builder, sa, 0, "aptr");
@@ -318,9 +319,30 @@ bool lg_emit_heap_inst(gen_t *g, const ir_fn_t *fn, const ir_inst_t *in, LLVMVal
                 };
                 LLVMBuildCall2(g->builder, fn_ty, bfn, args, 3, "");
             } else {
-                lg_emit_fmt_value(g->arena, g->ctx, g->mod, g->builder, sb, g->ir->types,
-                               g->shape_descs, g->nshape_descs, p.type, g->vals[p.val],
-                               false, &g->error, &g->oom);
+                /*
+                 * In `b"..."` interpolation, `str`, `bytes`, and `locator`
+                 * holes copy their raw payload bytes directly; in `p"..."`
+                 * interpolation, `str` and `locator` copy raw payload bytes.
+                 */
+                bool raw_bytes = (in->type == TYPE_BYTES && type_is_str_like(p.type)) ||
+                                 (in->type == TYPE_LOCATOR &&
+                                  (p.type == TYPE_STR || p.type == TYPE_LOCATOR));
+                if (raw_bytes) {
+                    LLVMTypeRef params[3] = {ptr_ty, ptr_ty, i64_ty};
+                    LLVMTypeRef fn_ty = nullptr;
+                    LLVMValueRef bfn = lg_get_rt_helper(g->mod, g->ctx, "xo_strbuf_bytes", params,
+                                                        3, &fn_ty);
+                    LLVMValueRef args[3] = {
+                        sb,
+                        LLVMBuildExtractValue(g->builder, g->vals[p.val], 0, "hptr"),
+                        LLVMBuildExtractValue(g->builder, g->vals[p.val], 1, "hlen"),
+                    };
+                    LLVMBuildCall2(g->builder, fn_ty, bfn, args, 3, "");
+                } else {
+                    lg_emit_fmt_value(g->arena, g->ctx, g->mod, g->builder, sb, g->ir->types,
+                                      g->shape_descs, g->nshape_descs, p.type, g->vals[p.val],
+                                      false, &g->error, &g->oom);
+                }
             }
         }
 

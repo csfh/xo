@@ -434,10 +434,15 @@ ir_val_t lw_lower_str_literal(lower_t *l, node_id_t id) {
     if (l->oom) {
         return IR_VAL_NONE;
     }
+    const ast_node_t *snode = ast_get(lw_cur_ast(l), id);
+    type_id_t sty = (snode != nullptr && snode->kind == AST_BYTES)
+                        ? TYPE_BYTES
+                        : ((snode != nullptr && snode->kind == AST_LOCATOR) ? TYPE_LOCATOR
+                                                                            : TYPE_STR);
     ir_inst_t in = {
         .op = IR_CONST_STR,
         .tok_op = TOK_EOF,
-        .type = TYPE_STR,
+        .type = sty,
         .aux_type = TYPE_NONE,
         .str_id = str_id,
     };

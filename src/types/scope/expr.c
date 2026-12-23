@@ -256,13 +256,21 @@ void sc_resolve_expr(resolver_t *r, node_id_t id) {
     case AST_TAGGED:
         resolve_literal(r, id, false);
         break;
-    case AST_STRING: {
+    case AST_STRING:
+    case AST_BYTES:
+    case AST_LOCATOR: {
         string_status_t st = type_decode_string(r->arena, r->ast, id, nullptr);
         if (st == STRING_INTERPOLATION) {
             sc_resolve_interp_string(r, id);
         }
         break;
     }
+    case AST_DURATION:
+        if (!type_parse_duration(r->ast, id, false, nullptr)) {
+            str_t text = ast_token_text(r->ast, node->first_token);
+            REPORT(r, id, "duration literal '%.*s' is out of range", STR_ARG(text));
+        }
+        break;
     case AST_TUPLE:
     case AST_LIST: {
         node_list_t elems = ast_kids(r->ast, id);
@@ -317,6 +325,11 @@ void sc_resolve_expr(resolver_t *r, node_id_t id) {
         } else if (node->op == TOK_MINUS && operand != nullptr && operand->kind == AST_NUMBER) {
             /* `-` on a literal is part of the literal's range: -9223372036854775808. */
             resolve_literal(r, node->a, true);
+        } else if (node->op == TOK_MINUS && operand != nullptr && operand->kind == AST_DURATION) {
+            if (!type_parse_duration(r->ast, node->a, true, nullptr)) {
+                str_t text = ast_token_text(r->ast, operand->first_token);
+                REPORT(r, node->a, "duration literal '%.*s' is out of range", STR_ARG(text));
+            }
         } else {
             sc_resolve_expr(r, node->a);
         }

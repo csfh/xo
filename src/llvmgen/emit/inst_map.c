@@ -68,10 +68,19 @@ LLVMValueRef lg_get_map_key_hash_fn(gen_t *g, type_id_t key_ty) {
     LLVMValueRef k1 = LLVMGetParam(fn, 1);
     LLVMValueRef kval = LLVMGetParam(fn, 2);
 
-    if (key_ty == TYPE_STR) {
+    if (type_is_str_like(key_ty)) {
         LLVMValueRef sptr = LLVMBuildExtractValue(b, kval, 0, "sptr");
         LLVMValueRef slen = LLVMBuildExtractValue(b, kval, 1, "slen");
-        LLVMValueRef h = emit_siphash_call(g, b, k0, k1, 3, sptr, slen);
+        uint8_t tag = key_ty == TYPE_STR ? 3 : (key_ty == TYPE_BYTES ? 4 : 5);
+        LLVMValueRef h = emit_siphash_call(g, b, k0, k1, tag, sptr, slen);
+        LLVMBuildRet(b, h);
+        LLVMDisposeBuilder(b);
+        return fn;
+    }
+    if (key_ty == TYPE_DURATION) {
+        LLVMValueRef tmp = LLVMBuildAlloca(b, i64_ty, "ktmp");
+        LLVMBuildStore(b, kval, tmp);
+        LLVMValueRef h = emit_siphash_call(g, b, k0, k1, 6, tmp, LLVMConstInt(i64_ty, 8, 0));
         LLVMBuildRet(b, h);
         LLVMDisposeBuilder(b);
         return fn;

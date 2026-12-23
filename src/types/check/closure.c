@@ -76,7 +76,7 @@ bool ck_is_valid_map_key(const type_table_t *types, type_id_t ty, uint32_t depth
     if (depth > 32) {
         return false;
     }
-    if (type_is_int(ty) || ty == TYPE_BOOL || ty == TYPE_STR) {
+    if (type_is_int(ty) || ty == TYPE_BOOL || type_is_str_like(ty) || ty == TYPE_DURATION) {
         return true;
     }
     if (type_is_tuple(types, ty)) {

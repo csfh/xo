@@ -179,7 +179,7 @@ bool xo_hotswap_run_main(xo_hotswap_t *hs, int *exit_code_out,
     }
     default: {
         /* For str/list/shape return types, release any RC-owned return value via glue or skip. */
-        if (ty == TYPE_STR) {
+        if (type_is_str_like(ty)) {
             typedef struct xo_str_abi_t { const char *ptr; int64_t len; void *owner; } xo_str_abi_t;
             xo_str_abi_t (*fn)(void) = (xo_str_abi_t (*)(void))(uintptr_t)fn_ptr;
             xo_str_abi_t s = fn();

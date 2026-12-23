@@ -161,7 +161,7 @@ bool llvmgen_emit_glue_object(arena_t *arena, const ir_module_t *mod_ir,
     type_id_t main_ret = main_fn->return_type;
     bool main_is_shape = type_is_shape(mod_ir->types, main_ret);
     bool main_is_list = type_is_list(mod_ir->types, main_ret);
-    bool uses_wrapper = main_is_shape || main_ret == TYPE_STR || main_is_list ||
+    bool uses_wrapper = main_is_shape || type_is_str_like(main_ret) || main_is_list ||
                         type_is_closure(mod_ir->types, main_ret) ||
                         type_is_sum(mod_ir->types, main_ret) ||
                         type_is_task(mod_ir->types, main_ret);

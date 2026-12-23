@@ -47,12 +47,15 @@ node_id_t sc_non_constant(const resolver_t *r, node_id_t id) {
     switch (node->kind) {
     case AST_NUMBER:
     case AST_TAGGED:
+    case AST_DURATION:
     case AST_TRUE:
     case AST_FALSE:
     case AST_FUNCTION:
     case AST_ERROR:
         return NODE_NONE;
     case AST_STRING:
+    case AST_BYTES:
+    case AST_LOCATOR:
         return (r->out->interp_of != nullptr && r->out->interp_of[id] != nullptr) ? id : NODE_NONE;
     case AST_GROUP:
     case AST_UNARY:

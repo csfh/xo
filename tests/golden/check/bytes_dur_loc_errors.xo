@@ -1,0 +1,20 @@
+; Type errors for bytes, duration, and locator.
+
+$ s = 'abc'
+$ b = b'abc'
+$ p = p'abc'
+
+$ e1 = s + b
+$ e2 = s == b
+$ e3 = s == p
+$ e4 = p + p
+$ e5 = p[0]
+
+~ mb = b'hi'
+~ mb[0] = <ui8> 65
+
+$ d1 = 5s + 1
+$ d2 = 5s < 10
+$ xs = [1, 2, 3]
+$ d3 = xs[1s]
+$ d4 = 9999999999h

@@ -361,7 +361,7 @@ bool hs_load_generation(xo_hotswap_t *hs, str_t entry_src, bool is_initial,
     LLVMOrcExecutorAddress main_wrapper_addr = 0;
     if (ok && is_initial) {
         bool need_wrap = type_is_shape(ir.types, ir.fns.items[0].return_type) ||
-                         ir.fns.items[0].return_type == TYPE_STR ||
+                         type_is_str_like(ir.fns.items[0].return_type) ||
                          type_is_list(ir.types, ir.fns.items[0].return_type) ||
                          type_is_closure(ir.types, ir.fns.items[0].return_type) ||
                          type_is_sum(ir.types, ir.fns.items[0].return_type) ||

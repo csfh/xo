@@ -155,6 +155,9 @@ static void append_type_sig(str_builder_t *sb, const ir_module_t *ir, type_id_t 
     case TYPE_F32: hs_sb_cstr(sb, "f32"); return;
     case TYPE_F64: hs_sb_cstr(sb, "f64"); return;
     case TYPE_STR: hs_sb_cstr(sb, "str"); return;
+    case TYPE_BYTES: hs_sb_cstr(sb, "bytes"); return;
+    case TYPE_LOCATOR: hs_sb_cstr(sb, "locator"); return;
+    case TYPE_DURATION: hs_sb_cstr(sb, "duration"); return;
     default: break;
     }
     if (type_is_list(ir->types, tid)) {

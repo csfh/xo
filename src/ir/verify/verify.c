@@ -38,6 +38,11 @@ bool ir_verify_binop_types(const ir_module_t *mod, token_kind_t op, type_id_t op
     switch (op) {
     case TOK_PLUS:
     case TOK_MINUS:
+        if (!type_is_numeric(op_ty) && op_ty != TYPE_DURATION) {
+            return false;
+        }
+        *res_ty = op_ty;
+        return true;
     case TOK_STAR:
     case TOK_SLASH:
         if (!type_is_numeric(op_ty)) {
@@ -60,7 +65,7 @@ bool ir_verify_binop_types(const ir_module_t *mod, token_kind_t op, type_id_t op
     case TOK_LT_EQ:
     case TOK_GT:
     case TOK_GT_EQ:
-        if (!type_is_numeric(op_ty) && op_ty != TYPE_STR) {
+        if (!type_is_numeric(op_ty) && !type_is_str_like(op_ty) && op_ty != TYPE_DURATION) {
             return false;
         }
         *res_ty = TYPE_BOOL;
@@ -69,7 +74,7 @@ bool ir_verify_binop_types(const ir_module_t *mod, token_kind_t op, type_id_t op
     case TOK_BANG_EQ:
     case TOK_EQ_EQ_EQ:
     case TOK_BANG_EQ_EQ:
-        if (!type_is_primitive(op_ty) && op_ty != TYPE_STR &&
+        if (!type_is_primitive(op_ty) && !type_is_str_like(op_ty) && op_ty != TYPE_DURATION &&
             !type_is_list(mod->types, op_ty) && !type_is_map(mod->types, op_ty) &&
             !type_is_tuple(mod->types, op_ty) && !type_is_sum(mod->types, op_ty) &&
             !type_is_shape(mod->types, op_ty)) {

@@ -126,6 +126,7 @@ for name in \
     shapes_eq_const \
     assign_paths \
     objects \
+    bytes_dur_loc \
     strings \
     str_match \
     str_shapes \
@@ -275,6 +276,7 @@ for name in \
     shapes_eq_const \
     assign_paths \
     objects \
+    bytes_dur_loc \
     closure_result \
     option \
     map \

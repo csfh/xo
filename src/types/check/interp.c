@@ -8,23 +8,28 @@
 
 /* Type-checks an interpolated rich string's holes against the current instance. */
 type_id_t ck_check_interp_string(checker_t *k, node_id_t id) {
+    const ast_node_t *snode = ast_get(k->c->ast, id);
+    type_id_t res_ty = (snode != nullptr && snode->kind == AST_BYTES)
+                           ? TYPE_BYTES
+                           : ((snode != nullptr && snode->kind == AST_LOCATOR) ? TYPE_LOCATOR
+                                                                               : TYPE_STR);
     const interp_info_t *info = k->c->names.interp_of != nullptr
                                     ? k->c->names.interp_of[id]
                                     : nullptr;
     if (info == nullptr) {
-        return TYPE_STR;
+        return res_ty;
     }
     interp_instance_t *inst_info = arena_new(k->c->arena, interp_instance_t);
     if (inst_info == nullptr) {
         ck_set_oom(k);
-        return TYPE_STR;
+        return res_ty;
     }
     inst_info->nholes = info->npieces;
     if (info->npieces > 0) {
         inst_info->holes = arena_alloc_zeroed(k->c->arena, info->npieces * sizeof *inst_info->holes);
         if (inst_info->holes == nullptr) {
             ck_set_oom(k);
-            return TYPE_STR;
+            return res_ty;
         }
     }
     fn_instance_t *inst = k->inst;
@@ -33,7 +38,7 @@ type_id_t ck_check_interp_string(checker_t *k, node_id_t id) {
                                                 inst->count * sizeof *inst->interp_types);
         if (inst->interp_types == nullptr) {
             ck_set_oom(k);
-            return TYPE_STR;
+            return res_ty;
         }
     }
     if (id >= inst->lo && id - inst->lo < inst->count) {
@@ -52,7 +57,7 @@ type_id_t ck_check_interp_string(checker_t *k, node_id_t id) {
         ht->targets = ck_alloc_u32(k->c->arena, hn);
         if (ht->types == nullptr || ht->targets == nullptr) {
             ck_set_oom(k);
-            return TYPE_STR;
+            return res_ty;
         }
         ck_fill_u32(ht->types, hn, TYPE_NONE);
         ck_fill_u32(ht->targets, hn, INSTANCE_NONE);
@@ -140,11 +145,11 @@ type_id_t ck_check_interp_string(checker_t *k, node_id_t id) {
             dg.line += p->line > 0 ? p->line - 1 : 0;
             if (!array_push(k->c->arena, &inst->diags, dg)) {
                 ck_set_oom(k);
-                return TYPE_STR;
+                return res_ty;
             }
         }
     }
-    return TYPE_STR;
+    return res_ty;
 }
 
 /* The type of expression `id`, without recording it. */

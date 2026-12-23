@@ -133,7 +133,7 @@ bool lg_emit_module_to_bytes(arena_t *arena, llvmgen_result_t *res,
 }
 
 static bool emit_c_main(arena_t *arena, llvmgen_result_t *res) {
-    if (res->main_shape_id != UINT32_MAX || res->main_return_type == TYPE_STR ||
+    if (res->main_shape_id != UINT32_MAX || type_is_str_like(res->main_return_type) ||
         res->main_is_list || type_is_closure(res->types, res->main_return_type) ||
         type_is_sum(res->types, res->main_return_type) ||
         type_is_task(res->types, res->main_return_type)) {

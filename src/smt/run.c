@@ -316,10 +316,11 @@ static bool default_val(run_ctx_t *ctx, type_id_t type, uint32_t depth, run_val_
         return false;
     }
     *out = (run_val_t){0};
-    if (type == TYPE_UNIT || type == TYPE_BOOL || type_is_int(type) || type_is_float(type)) {
+    if (type == TYPE_UNIT || type == TYPE_BOOL || type_is_int(type) || type_is_float(type) ||
+        type == TYPE_DURATION) {
         return true;
     }
-    if (type == TYPE_STR) {
+    if (type_is_str_like(type)) {
         out->str.ptr = "";
         out->str.len = 0;
         return true;
@@ -396,10 +397,10 @@ static const char *run_key_sort(run_ctx_t *ctx, type_id_t type) {
     if (type == TYPE_BOOL || type == TYPE_UNIT) {
         return "Bool";
     }
-    if (type == TYPE_STR) {
+    if (type_is_str_like(type)) {
         return "String";
     }
-    if (type_is_int(type)) {
+    if (type_is_int(type) || type == TYPE_DURATION) {
         return "Int";
     }
     return type < ctx->mod->types->types.len ? ctx->script->sorts[type] : nullptr;
@@ -486,7 +487,7 @@ static bool decode_term(run_ctx_t *ctx, const char *term, type_id_t type, uint32
         out->f = 0.0;
         return true;
     }
-    if (type == TYPE_STR) {
+    if (type_is_str_like(type)) {
         return parse_smt_string(ctx->arena, smt_eval(ctx->arena, ctx->z3, term), out);
     }
     if (type_is_shape(mod->types, type)) {
@@ -763,7 +764,7 @@ static bool values_equal(const ir_module_t *mod, type_id_t ty, run_val_t a, run_
     if (ty == TYPE_F64) {
         return a.f == b.f;
     }
-    if (ty == TYPE_STR) {
+    if (type_is_str_like(ty)) {
         return a.str.len == b.str.len &&
                (a.str.len == 0 || memcmp(a.str.ptr, b.str.ptr, a.str.len) == 0);
     }
@@ -869,7 +870,7 @@ static bool eval_binop(run_ctx_t *ctx, bool active, uint32_t fn_id, uint32_t ins
         out->b = !values_equal(ctx->mod, ty, lhs, rhs);
         return true;
     }
-    if (ty == TYPE_STR) {
+    if (type_is_str_like(ty)) {
         int32_t cmp = xo_str_cmp(lhs.str.ptr, (int64_t)lhs.str.len, rhs.str.ptr,
                                  (int64_t)rhs.str.len);
         switch (op) {
@@ -1091,12 +1092,18 @@ static void fmt_value(const ir_module_t *mod, xo_strbuf_t *sb, type_id_t ty, run
         xo_strbuf_f32(sb, (float)v.f);
     } else if (ty == TYPE_F64) {
         xo_strbuf_f64(sb, v.f);
-    } else if (ty == TYPE_STR) {
-        if (quote_str) {
+    } else if (type_is_str_like(ty)) {
+        if (ty == TYPE_BYTES) {
+            xo_strbuf_bytes_lit(sb, v.str.ptr, (int64_t)v.str.len);
+        } else if (ty == TYPE_LOCATOR) {
+            xo_strbuf_locator_lit(sb, v.str.ptr, (int64_t)v.str.len);
+        } else if (quote_str) {
             xo_strbuf_str_quoted(sb, v.str.ptr, (int64_t)v.str.len);
         } else if (v.str.len > 0) {
             xo_strbuf_bytes(sb, v.str.ptr, (int64_t)v.str.len);
         }
+    } else if (ty == TYPE_DURATION) {
+        xo_strbuf_duration(sb, (int64_t)v.u);
     } else if (type_is_shape(mod->types, ty)) {
         shape_id_t sid = type_shape_id(mod->types, ty);
         const shape_info_t *sh = &mod->shapes->items[sid];

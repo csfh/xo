@@ -107,6 +107,7 @@ unsigned lg_type_bits(type_id_t id) {
     case TYPE_I64:
     case TYPE_UI64:
     case TYPE_F64:
+    case TYPE_DURATION:
         return 64;
     case TYPE_BOOL:
         return 1;
@@ -338,7 +339,11 @@ LLVMTypeRef lg_llvm_type_of_raw(LLVMContextRef ctx, const type_table_t *types,
     case TYPE_F64:
         return LLVMDoubleTypeInContext(ctx);
     case TYPE_STR:
+    case TYPE_BYTES:
+    case TYPE_LOCATOR:
         return lg_llvm_str_type(ctx);
+    case TYPE_DURATION:
+        return LLVMInt64TypeInContext(ctx);
     default: {
         const type_t *t = type_get(types, id);
         if (t != nullptr && (t->kind == TYPE_KIND_FN || t->kind == TYPE_KIND_LIST ||
@@ -508,7 +513,7 @@ bool lg_type_is_rc_cap_raw(const type_table_t *types, const shape_info_array_t *
     if (depth > 64) {
         return false;
     }
-    if (tid == TYPE_STR || type_is_list(types, tid) || type_is_map(types, tid) ||
+    if (type_is_str_like(tid) || type_is_list(types, tid) || type_is_map(types, tid) ||
         type_is_closure(types, tid) || type_is_task(types, tid) ||
         is_capturing_fn_type_raw(types, cap_fn_nodes, n_cap_fn_nodes, tid)) {
         return true;
@@ -614,7 +619,7 @@ void lg_emit_rc_op_raw(LLVMContextRef ctx, LLVMModuleRef mod, LLVMBuilderRef bui
                        bool is_retain) {
     const char *fn_name = is_retain ? "xo_rc_retain" : "xo_rc_release";
     LLVMTypeRef ptr_ty = LLVMPointerTypeInContext(ctx, 0);
-    if (ty == TYPE_STR) {
+    if (type_is_str_like(ty)) {
         LLVMValueRef owner = LLVMBuildExtractValue(builder, val, 2, "owner");
         LLVMTypeRef fn_ty = nullptr;
         LLVMValueRef fn = lg_get_rt_helper(mod, ctx, fn_name, &ptr_ty, 1, &fn_ty);

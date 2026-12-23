@@ -177,7 +177,7 @@ static void exec_binop(smt_frame_t *f, const ir_inst_t *in) {
                smt_fmt(e->arena, "(%s %s %s)", ne ? "distinct" : "=", x.term, y.term), doubt);
         return;
     }
-    if (type == TYPE_STR) {
+    if (type_is_str_like(type)) {
         const char *term = nullptr;
         switch (op) {
         case TOK_LT:
