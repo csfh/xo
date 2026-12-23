@@ -86,7 +86,7 @@ collide at link or JIT time. A small uncached per-invocation glue object emits
 `xo.main_print`/`xo.main_bench` (JIT, only when `<main>` returns `str`, `[T]`,
 or a shape) or C `main()` (AOT).
 
-Entries live at `$XO_CACHE_DIR/v15/fn/<hh>/<64-hex>.o` (default
+Entries live at `$XO_CACHE_DIR/v16/fn/<hh>/<64-hex>.o` (default
 `$XDG_CACHE_HOME/xo` or `$HOME/.cache/xo`). Pass `--no-cache` or set
 `XO_NO_CACHE=1` to bypass the cache. `xo cache stats` reports both new `.o`
 entries and any leftover legacy `v1/*.xoc` files; `xo cache clear` deletes
@@ -145,13 +145,16 @@ literal and interpolated strings (`str`), tuples (`(T0, T1, ...)`, `.0`/`.1`
 projection, destructuring), lists (`[T]`, indexing, `[]` append, `.len`,
 structural equality), hash maps (`/ std/collections/map`), inclusive integer
 ranges (`a..b` as `for-in` iterables), `for-in` loops, `/ std/io`
-(`io.print(x)`), named shapes (`%`, `@`, `name{ ... }`, field
-access/assignment, methods, `.`), bindings, conditionals, loops,
-value/option/result/union matches, `option(T)` functions, `&` effect blocks
-(`& { ... }` and `& name = { ... }`), `+` spawn and `-` join tasks, and
-direct/method calls, with no implicit conversions. Other constructs (byte
-strings, locators, anonymous `{ k: v }` objects, indexing `str`, and so on) are
-reported as not supported yet.
+(`io.print(x)`), named shapes (`%`, `@`, `name{ ... }`, field access/assignment, methods, `.`,
+structural equality, match arms, `#` constants), anonymous `{ k: v }` objects,
+`bytes` (`b'...'`/`b"..."`), `duration` (`5s`, `10ms`, `100us`, `2m`, `1h`),
+`locator` (`p'...'`/`p"..."`), indexed-element assignment paths
+(`~ pts[i].x = v`, `~ xss[i][j] = v`, `~ pts[i].tags[] = v`), bindings,
+conditionals, loops, value/option/result/union matches, `option(T)` functions,
+`&` effect blocks (`& { ... }` and `& name = { ... }`), `+` spawn and `-` join
+tasks, and direct/method calls, with no implicit conversions. First-class `..`
+range values and list arithmetic/ordering operators are still reported as not
+supported yet.
 
 The rules it enforces:
 
@@ -206,10 +209,34 @@ The rules it enforces:
   settled to `i64` for untagged integer literals). Methods are closed, take the
   receiver `.` as an implicit first argument (specialized as
   `shape.method(shape, args)`), and a plain method that falls off the end
-  returns `.`. Field writes (`~ x.f = v`, `~ .a.b = v`) require a `~` binding
-  or parameter root and `~` fields along the entire path. Direct or indirect
-  value-containment cycles are rejected. Equality, ordering, arithmetic, match,
-  and `#` constants on shapes are not supported yet.
+  returns `.`. Field writes (`~ x.f = v`, `~ .a.b = v`, `~ pts[i].x = v`,
+  `~ xss[i][j] = v`, `~ pts[i].tags[] = v`) require a `~` binding or parameter
+  root and `~` fields along the entire path. Direct or indirect
+  value-containment cycles are rejected. Shapes support structural
+  `==`/`!=`/`===`/`!==` (including lists of shapes, rejecting shapes that hold
+  functions, closures, or task handles), `match` by `%` and value arms, and `#`
+  constants (including field defaults and field reads on constant shapes).
+  Ordering and arithmetic on shapes are not supported.
+- Anonymous `{ k: v }` objects are structural stack value types with the same
+  copy semantics as named shapes. Field order does not affect the type: fields
+  are sorted byte-wise for layout and printing (`{ a: 1, b: "x" }`, `{}` for
+  empty), and every field is mutable (`~`). They support field access/writes,
+  structural equality, match value arms, and `#` constants, and have no methods
+  or invariants.
+- `bytes` (`b'...'` pure, `b"..."` rich with escapes and `{expr}`
+  interpolation) and `locator` (`p'...'` pure, `p"..."` rich) share the
+  `{ ptr, i64 len, ptr owner }` fat-slice representation and region/RC rules of
+  `str`. Both support `.len`, byte-wise `==`/`!=`/`===`/`!==`, unsigned
+  byte-wise `<`/`<=`/`>`/`>=`, `match`, `#` constants, map keys, and shape
+  fields, printing as `b"..."` and `p"..."` with `"`, `\`, and non-printable
+  bytes escaped as `\xHH`. `bytes` additionally supports `+` concatenation,
+  bounds-checked byte indexing `b[i] -> ui8` (immutable), and `* x: b` byte
+  iteration. Neither converts implicitly to or from `str`.
+- `duration` (`us`, `ms`, `s`, `m`, `h`, e.g. `100us`, `5010ms`, `5s`, `2m`,
+  `1h`, `0x10s`) is an `i64` nanosecond count supporting `+`, `-`, unary `-`,
+  equality, ordering, `match`, `#` constants, map keys, and shape fields,
+  printing with the largest exact unit (`0s`, `5010ms`, `5s`, `2m`, `1h`, or
+  `ns` with a leading `-` when negative). Durations never mix with integers.
 - Strings (`str`) are immutable `{ ptr, i64 len, ptr owner }` UTF-8 fat slices,
   where `len` is the byte length. `owner` is `NULL` for static constant-pool
   literals and region-allocated strings, and points to an `xo_rc_alloc` payload

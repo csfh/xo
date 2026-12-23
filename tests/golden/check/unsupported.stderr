@@ -1,7 +1,3 @@
-tests/golden/check/unsupported.xo:5:8: error: byte strings are not supported yet in check v0
-tests/golden/check/unsupported.xo:6:9: error: locators are not supported yet in check v0
-tests/golden/check/unsupported.xo:7:9: error: durations are not supported yet in check v0
-tests/golden/check/unsupported.xo:9:7: error: objects are not supported yet in check v0
 tests/golden/check/unsupported.xo:10:8: error: unknown shape 'point'
 tests/golden/check/unsupported.xo:13:8: error: '..' ranges are only supported as a for-in iterable
 tests/golden/check/unsupported.xo:14:10: error: mismatched operand types for '+': str and i64 (no implicit conversion)

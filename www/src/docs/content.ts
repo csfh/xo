@@ -459,7 +459,7 @@ xo llvm <file>`,
         blocks: [
           {
             kind: "p",
-            text: "Each specialized function is hashed canonically from its normalized IR, signature (without name), structural types, placement, and callee hashes (Tarjan SCCs handle direct and mutual recursion). Compiled PIC objects live under $XO_CACHE_DIR/v10/fn/<hh>/<64-hex>.o and are shared by run, bench, and build.",
+            text: "Each specialized function is hashed canonically from its normalized IR, signature (without name), structural types, placement, and callee hashes (Tarjan SCCs handle direct and mutual recursion). Compiled PIC objects live under $XO_CACHE_DIR/v16/fn/<hh>/<64-hex>.o and are shared by run, bench, and build.",
           },
           {
             kind: "p",
@@ -472,7 +472,7 @@ xo llvm <file>`,
         blocks: [
           {
             kind: "p",
-            text: "xo run --watch compiles functions with indirect atomic dispatch through @xo.slot.<id> and caches them separately under v10/hs/. Editing a helper swaps only that function in place while preserving loop state. Failed edits report diagnostics and leave the running generation untouched.",
+            text: "xo run --watch compiles functions with indirect atomic dispatch through @xo.slot.<id> and caches them separately under v16/hs/. Editing a helper swaps only that function in place while preserving loop state. Failed edits report diagnostics and leave the running generation untouched.",
           },
         ],
       },

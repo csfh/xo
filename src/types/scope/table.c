@@ -79,9 +79,6 @@ const char *resolve_unsupported(const ast_t *ast, node_id_t id) {
     switch (node->kind) {
     case AST_PATH:
         return sc_unsupported_target(ast, id);
-    case AST_DOT:
-    case AST_DOT_DOT:
-        return "import paths are not supported yet in check v0";
     case AST_BINARY:
         return node->op == TOK_DOT_DOT ? "'..' ranges are only supported as a for-in iterable"
                                        : nullptr;
