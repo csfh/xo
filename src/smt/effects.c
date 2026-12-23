@@ -470,6 +470,57 @@ static bool block_in_set(const uint64_t *set, uint32_t b) {
 }
 
 /*
+ * If `val` (produced at `start_inst` in `start_block`) is immediately stored
+ * into a slot (ignoring RC retain/release instructions) that is never written
+ * anywhere else in `fn`, returns that slot index; otherwise UINT32_MAX.
+ */
+uint32_t smt_single_def_slot(const ir_fn_t *fn, uint32_t start_block, uint32_t start_inst,
+                             ir_val_t val) {
+    if (val == IR_VAL_NONE || start_block >= fn->blocks.len) {
+        return UINT32_MAX;
+    }
+    const ir_block_t *sb = &fn->blocks.items[start_block];
+    uint32_t end = sb->first_inst + sb->inst_count;
+    for (uint32_t idx = start_inst + 1; idx < end; idx++) {
+        const ir_inst_t *nxt = &fn->insts.items[idx];
+        if (nxt->op == IR_RETAIN || nxt->op == IR_RELEASE || nxt->op == IR_RELEASE_SLOT) {
+            continue;
+        }
+        if (nxt->op == IR_STORE_SLOT && nxt->slot_op.val == val) {
+            uint32_t cand = nxt->slot_op.slot;
+            for (size_t i = 0; i < fn->insts.len; i++) {
+                if (i == idx) {
+                    continue;
+                }
+                const ir_inst_t *in = &fn->insts.items[i];
+                if ((in->op == IR_STORE_SLOT && in->slot_op.slot == cand) ||
+                    (in->op == IR_FIELD_SET && in->field_set.slot == cand)) {
+                    return UINT32_MAX;
+                }
+            }
+            return cand;
+        }
+        break;
+    }
+    return UINT32_MAX;
+}
+
+bool smt_val_is_handle(const ir_fn_t *fn, const uint32_t *defs, ir_val_t hv, ir_val_t spawn_val,
+                       uint32_t h_slot) {
+    if (spawn_val == IR_VAL_NONE) {
+        return false;
+    }
+    if (hv == spawn_val) {
+        return true;
+    }
+    if (h_slot != UINT32_MAX && hv < fn->nvalues && defs[hv] != UINT32_MAX) {
+        const ir_inst_t *d = &fn->insts.items[defs[hv]];
+        return d->op == IR_LOAD_SLOT && d->slot_op.slot == h_slot;
+    }
+    return false;
+}
+
+/*
  * True when `IR_SPAWN` at `(start_block, start_inst)` can leave the function
  * (when `loop_body == NULL`) or leave the loop iteration via back-edge, exit,
  * or return (when `loop_body != NULL`) without first hitting an `IR_JOIN` on
@@ -480,29 +531,7 @@ bool smt_spawn_escapes(arena_t *arena, const ir_fn_t *fn, const uint32_t *defs,
                        uint32_t start_inst) {
     uint32_t nb = (uint32_t)fn->blocks.len;
     ir_val_t spawn_val = fn->insts.items[start_inst].result;
-    uint32_t h_slot = UINT32_MAX;
-    const ir_block_t *sb = &fn->blocks.items[start_block];
-    if (spawn_val != IR_VAL_NONE && start_inst + 1 < sb->first_inst + sb->inst_count) {
-        const ir_inst_t *nxt = &fn->insts.items[start_inst + 1];
-        if (nxt->op == IR_STORE_SLOT && nxt->slot_op.val == spawn_val) {
-            uint32_t cand = nxt->slot_op.slot;
-            bool unique = true;
-            for (size_t i = 0; i < fn->insts.len; i++) {
-                if (i == start_inst + 1) {
-                    continue;
-                }
-                const ir_inst_t *in = &fn->insts.items[i];
-                if ((in->op == IR_STORE_SLOT && in->slot_op.slot == cand) ||
-                    (in->op == IR_FIELD_SET && in->field_set.slot == cand)) {
-                    unique = false;
-                    break;
-                }
-            }
-            if (unique) {
-                h_slot = cand;
-            }
-        }
-    }
+    uint32_t h_slot = smt_single_def_slot(fn, start_block, start_inst, spawn_val);
     bool *vis = arena_alloc_zeroed(arena, (size_t)nb + 1);
     uint32_t *work = arena_alloc(arena, ((size_t)nb + 1) * sizeof *work);
     if (vis == nullptr || work == nullptr) {
@@ -519,18 +548,10 @@ bool smt_spawn_escapes(arena_t *arena, const ir_fn_t *fn, const uint32_t *defs,
         bool joined = false;
         for (uint32_t idx = from; idx < end; idx++) {
             const ir_inst_t *in = &fn->insts.items[idx];
-            if (in->op == IR_JOIN && spawn_val != IR_VAL_NONE) {
-                ir_val_t hv = in->unop.operand;
-                bool same = hv == spawn_val;
-                if (!same && h_slot != UINT32_MAX && hv < fn->nvalues &&
-                    defs[hv] != UINT32_MAX) {
-                    const ir_inst_t *d = &fn->insts.items[defs[hv]];
-                    same = d->op == IR_LOAD_SLOT && d->slot_op.slot == h_slot;
-                }
-                if (same) {
-                    joined = true;
-                    break;
-                }
+            if (in->op == IR_JOIN &&
+                smt_val_is_handle(fn, defs, in->unop.operand, spawn_val, h_slot)) {
+                joined = true;
+                break;
             }
         }
         if (!joined) {
@@ -562,6 +583,114 @@ bool smt_spawn_escapes(arena_t *arena, const ir_fn_t *fn, const uint32_t *defs,
         cur_b = work[--top];
     }
     return false;
+}
+
+/*
+ * True when `fn` returns a task handle that is its sole escaping background
+ * spawn (no loops, no indirect calls, no other escaping spawns or calls that
+ * leak spawns, and every return path passes through that sole producer and
+ * returns its handle).
+ */
+static bool fn_returns_only_spawn(const smt_program_t *prog, const ir_fn_t *fn,
+                                  const uint32_t *defs, const uint32_t *fdepths) {
+    const ir_module_t *mod = prog->mod;
+    const smt_fx_t *fx = &prog->fx[fn->id];
+    if (fn->is_task || fx->recursive || fx->indirect || fn->loops.len > 0 ||
+        !type_is_task(mod->types, fn->return_type)) {
+        return false;
+    }
+    size_t nfns = mod->fns.len;
+    uint32_t sole_block = UINT32_MAX;
+    uint32_t sole_inst = UINT32_MAX;
+    ir_val_t sole_val = IR_VAL_NONE;
+    for (uint32_t b = 0; b < fn->blocks.len; b++) {
+        const ir_block_t *blk = &fn->blocks.items[b];
+        uint32_t fdepth = fdepths[b];
+        for (uint32_t k = 0; k < blk->inst_count; k++) {
+            uint32_t idx = blk->first_inst + k;
+            const ir_inst_t *in = &fn->insts.items[idx];
+            if (in->op == IR_JOIN_FRAME_ENTER) {
+                fdepth++;
+            } else if (in->op == IR_JOIN_FRAME_EXIT && fdepth > 0) {
+                fdepth--;
+            }
+            if (fdepth != 0) {
+                continue;
+            }
+            if (in->op == IR_CALL_INDIRECT) {
+                return false;
+            }
+            if (in->op == IR_SPAWN && in->spawn.target < nfns) {
+                if (!smt_spawn_escapes(prog->arena, fn, defs, nullptr, UINT32_MAX, b, idx)) {
+                    continue;
+                }
+                if (sole_inst != UINT32_MAX) {
+                    return false;
+                }
+                sole_block = b;
+                sole_inst = idx;
+                sole_val = in->result;
+            } else if (in->op == IR_CALL && in->call.target < nfns) {
+                const smt_fx_t *callee = &prog->fx[in->call.target];
+                if (callee->spawn_writes.len == 0 && !callee->returns_only_spawn) {
+                    continue;
+                }
+                if (!callee->returns_only_spawn || sole_inst != UINT32_MAX) {
+                    return false;
+                }
+                sole_block = b;
+                sole_inst = idx;
+                sole_val = in->result;
+            }
+        }
+    }
+    if (sole_inst == UINT32_MAX || sole_val == IR_VAL_NONE) {
+        return false;
+    }
+    uint32_t h_slot = smt_single_def_slot(fn, sole_block, sole_inst, sole_val);
+    uint32_t nb = (uint32_t)fn->blocks.len;
+    bool *vis = arena_alloc_zeroed(prog->arena, (size_t)nb + 1);
+    uint32_t *work = arena_alloc(prog->arena, ((size_t)nb + 1) * sizeof *work);
+    if (vis == nullptr || work == nullptr) {
+        return false;
+    }
+    /* Verify no return is reachable without executing `sole_block`. */
+    uint32_t top = 0;
+    if (nb > 0 && sole_block != 0) {
+        vis[0] = true;
+        work[top++] = 0;
+    }
+    while (top > 0) {
+        uint32_t b = work[--top];
+        const ir_term_t *t = &fn->blocks.items[b].term;
+        if (t->kind == IR_TERM_RET) {
+            return false;
+        }
+        uint32_t succs[2] = {
+            (t->kind == IR_TERM_BR || t->kind == IR_TERM_COND_BR) ? t->target : UINT32_MAX,
+            t->kind == IR_TERM_COND_BR ? t->else_bb : UINT32_MAX,
+        };
+        for (int si = 0; si < 2; si++) {
+            uint32_t s = succs[si];
+            if (s < nb && s != sole_block && !vis[s]) {
+                vis[s] = true;
+                work[top++] = s;
+            }
+        }
+    }
+    /* Verify every return in `fn` returns that exact handle. */
+    bool has_ret = false;
+    for (uint32_t b = 0; b < nb; b++) {
+        const ir_term_t *t = &fn->blocks.items[b].term;
+        if (t->kind != IR_TERM_RET) {
+            continue;
+        }
+        has_ret = true;
+        if (!smt_val_is_handle(fn, defs, t->ret_val, sole_val, h_slot)) {
+            return false;
+        }
+    }
+    return has_ret;
 }
 
 bool smt_analyze_effects(smt_program_t *prog) {
@@ -654,11 +783,13 @@ bool smt_analyze_effects(smt_program_t *prog) {
                     }
                 }
             }
+            fx->returns_only_spawn = fn_returns_only_spawn(prog, fn, defs[i], frame_depths[i]);
             changed = changed || fx->writes.len != old_writes ||
                       fx->spawn_writes.len != old_spawn_writes ||
                       fx->reads_len != old.reads_len || fx->reads_data != old.reads_data ||
-                      fx->reads_heap != old.reads_heap || fx->nondet != old.nondet ||
-                      fx->indirect != old.indirect;
+                      fx->reads_heap != old.reads_heap ||
+                      fx->returns_only_spawn != old.returns_only_spawn ||
+                      fx->nondet != old.nondet || fx->indirect != old.indirect;
         }
     }
     return true;

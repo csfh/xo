@@ -786,6 +786,380 @@ $ list_handle_partial_join_race = () [
   ^ v
 }
 
+; Loop-carried handle slot (join-before-overwrite) and list-owned handles joined after loop.
+$ mk_writer_task = (xs) [
+  ? xs.len > 0
+] {
+  + h = {
+    $ ok = set0(xs, 99)
+    ^ 0
+  }
+  ^ h
+}
+
+$ mk_writer_leaks_extra = (xs) [
+  ? xs.len > 0
+] {
+  + {
+    $ ok = set0(xs, 88)
+  }
+  + h = {
+    $ ok = set0(xs, 99)
+    ^ 0
+  }
+  ^ h
+}
+
+$ loop_named_joined_after_ok = () [
+  ^ . == 1
+] {
+  ~ xs = [0, 0, 0]
+  + h0 = {
+    ^ 0
+  }
+  ~ h = h0
+  ~ i = 0
+  * i < 3 {
+    + h1 = {
+      $ ok = set0(xs, 99)
+      ^ 0
+    }
+    - h
+    ~ h = h1
+    ~ i = i + 1
+  }
+  - h
+  ~ xs[0] = 1
+  $ v = xs[0]
+  ^ v
+}
+
+$ loop_named_h0_writer_ok = () [
+  ^ . == 1
+] {
+  ~ xs = [0, 0, 0]
+  + h0 = {
+    $ ok = set0(xs, 77)
+    ^ 0
+  }
+  ~ h = h0
+  ~ i = 0
+  * i < 3 {
+    + h1 = {
+      $ ok = set0(xs, 99)
+      ^ 0
+    }
+    - h
+    ~ h = h1
+    ~ i = i + 1
+  }
+  - h
+  ~ xs[0] = 1
+  $ v = xs[0]
+  ^ v
+}
+
+$ loop_ret_handle_joined_ok = () [
+  ^ . == 1
+] {
+  ~ xs = [0, 0, 0]
+  + h0 = {
+    ^ 0
+  }
+  ~ h = h0
+  ~ i = 0
+  * i < 3 {
+    - h
+    ~ h = mk_writer_task(xs)
+    ~ i = i + 1
+  }
+  - h
+  ~ xs[0] = 1
+  $ v = xs[0]
+  ^ v
+}
+
+$ loop_handles_list_joined_ok = () [
+  ^ . == 1
+] {
+  ~ xs = [0, 0, 0]
+  + h0 = {
+    ^ 0
+  }
+  ~ hs = [h0]
+  ~ i = 0
+  * i < 3 {
+    + h1 = {
+      $ ok = set0(xs, 99)
+      ^ 0
+    }
+    ~ hs[] = h1
+    ~ i = i + 1
+  }
+  * t: hs {
+    - t
+  }
+  ~ xs[0] = 1
+  $ v = xs[0]
+  ^ v
+}
+
+; Adversarial loop-handle races that must remain `unknown`.
+$ loop_named_overwrite_no_join_race = () [
+  ^ . == 1
+] {
+  ~ xs = [0, 0, 0]
+  + h0 = {
+    ^ 0
+  }
+  ~ h = h0
+  ~ i = 0
+  * i < 2 {
+    + h1 = {
+      $ ok = set0(xs, 99)
+      ^ 0
+    }
+    ~ h = h1
+    ~ i = i + 1
+  }
+  - h
+  ~ xs[0] = 1
+  $ v = xs[0]
+  ^ v
+}
+
+$ loop_named_cond_join_in_loop_race = (flag) [
+  ^ . == 1
+] {
+  ~ xs = [0, 0, 0]
+  + h0 = {
+    ^ 0
+  }
+  ~ h = h0
+  ~ i = 0
+  * i < 2 {
+    + h1 = {
+      $ ok = set0(xs, 99)
+      ^ 0
+    }
+    ? flag {
+      - h
+    }
+    ~ h = h1
+    ~ i = i + 1
+  }
+  - h
+  ~ xs[0] = 1
+  $ v = xs[0]
+  ^ v
+}
+
+$ loop_named_cond_join_after_race = (flag) [
+  ^ . == 1
+] {
+  ~ xs = [0, 0, 0]
+  + h0 = {
+    ^ 0
+  }
+  ~ h = h0
+  ~ i = 0
+  * i < 2 {
+    + h1 = {
+      $ ok = set0(xs, 99)
+      ^ 0
+    }
+    - h
+    ~ h = h1
+    ~ i = i + 1
+  }
+  ? flag {
+    - h
+  }
+  ~ xs[0] = 1
+  $ v = xs[0]
+  ^ v
+}
+
+$ loop_named_missing_join_after_race = () [
+  ^ . == 1
+] {
+  ~ xs = [0, 0, 0]
+  + h0 = {
+    ^ 0
+  }
+  ~ h = h0
+  ~ i = 0
+  * i < 2 {
+    + h1 = {
+      $ ok = set0(xs, 99)
+      ^ 0
+    }
+    - h
+    ~ h = h1
+    ~ i = i + 1
+  }
+  ~ xs[0] = 1
+  $ v = xs[0]
+  ^ v
+}
+
+$ loop_ret_helper_leaks_extra_race = () [
+  ^ . == 1
+] {
+  ~ xs = [0, 0, 0]
+  + h0 = {
+    ^ 0
+  }
+  ~ h = h0
+  ~ i = 0
+  * i < 2 {
+    - h
+    ~ h = mk_writer_leaks_extra(xs)
+    ~ i = i + 1
+  }
+  - h
+  ~ xs[0] = 1
+  $ v = xs[0]
+  ^ v
+}
+
+$ loop_list_overwritten_before_join_race = () [
+  ^ . == 1
+] {
+  ~ xs = [0, 0, 0]
+  + h0 = {
+    ^ 0
+  }
+  ~ hs = [h0]
+  ~ i = 0
+  * i < 2 {
+    + h1 = {
+      $ ok = set0(xs, 99)
+      ^ 0
+    }
+    ~ hs[] = h1
+    ~ i = i + 1
+  }
+  ? hs.len > 1 {
+    ~ hs[1] = h0
+  }
+  * t: hs {
+    - t
+  }
+  ~ xs[0] = 1
+  $ v = xs[0]
+  ^ v
+}
+
+$ loop_list_cond_join_race = (flag) [
+  ^ . == 1
+] {
+  ~ xs = [0, 0, 0]
+  + h0 = {
+    ^ 0
+  }
+  ~ hs = [h0]
+  ~ i = 0
+  * i < 2 {
+    + h1 = {
+      $ ok = set0(xs, 99)
+      ^ 0
+    }
+    ~ hs[] = h1
+    ~ i = i + 1
+  }
+  * t: hs {
+    ? flag {
+      - t
+    }
+  }
+  ~ xs[0] = 1
+  $ v = xs[0]
+  ^ v
+}
+
+$ loop_list_break_join_race = (flag) [
+  ^ . == 1
+] {
+  ~ xs = [0, 0, 0]
+  + h0 = {
+    ^ 0
+  }
+  ~ hs = [h0]
+  ~ i = 0
+  * i < 2 {
+    + h1 = {
+      $ ok = set0(xs, 99)
+      ^ 0
+    }
+    ~ hs[] = h1
+    ~ i = i + 1
+  }
+  * t: hs {
+    ? flag {
+      <
+    }
+    - t
+  }
+  ~ xs[0] = 1
+  $ v = xs[0]
+  ^ v
+}
+
+$ loop_list_cond_push_race = (flag) [
+  ^ . == 1
+] {
+  ~ xs = [0, 0, 0]
+  + h0 = {
+    ^ 0
+  }
+  ~ hs = [h0]
+  ~ i = 0
+  * i < 2 {
+    + h1 = {
+      $ ok = set0(xs, 99)
+      ^ 0
+    }
+    ? flag {
+      ~ hs[] = h1
+    }
+    ~ i = i + 1
+  }
+  * t: hs {
+    - t
+  }
+  ~ xs[0] = 1
+  $ v = xs[0]
+  ^ v
+}
+
+$ loop_list_partial_bound_race = () [
+  ^ . == 1
+] {
+  ~ xs = [0, 0, 0]
+  + h0 = {
+    ^ 0
+  }
+  ~ hs = [h0]
+  ~ i = 0
+  * i < 2 {
+    + h1 = {
+      $ ok = set0(xs, 99)
+      ^ 0
+    }
+    ~ hs[] = h1
+    ~ i = i + 1
+  }
+  ~ k = 0
+  * k < hs.len - 1 {
+    - hs[k]
+    ~ k = k + 1
+  }
+  ~ xs[0] = 1
+  $ v = xs[0]
+  ^ v
+}
+
 $ a = positive_work(5)
 $ b = call_task_post(5)
 $ c = fallible_task(3)
@@ -830,3 +1204,17 @@ $ z15 = shape_handle_joined_ok()
 $ z16 = cond_spawn_join_wrong_path_race(|)
 $ z17 = reassigned_handle_dropped_race(|)
 $ z18 = list_handle_partial_join_race()
+$ z19 = loop_named_joined_after_ok()
+$ z20 = loop_named_h0_writer_ok()
+$ z21 = loop_ret_handle_joined_ok()
+$ z22 = loop_handles_list_joined_ok()
+$ z23 = loop_named_overwrite_no_join_race()
+$ z24 = loop_named_cond_join_in_loop_race(|)
+$ z25 = loop_named_cond_join_after_race(|)
+$ z26 = loop_named_missing_join_after_race()
+$ z27 = loop_ret_helper_leaks_extra_race()
+$ z28 = loop_list_overwritten_before_join_race()
+$ z29 = loop_list_cond_join_race(|)
+$ z30 = loop_list_break_join_race(|)
+$ z31 = loop_list_cond_push_race(|)
+$ z32 = loop_list_partial_bound_race()

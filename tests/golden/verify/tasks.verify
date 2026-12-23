@@ -81,4 +81,31 @@ unknown reassigned_handle_dropped_race(bool)
   tasks.xo:751: postcondition of 'reassigned_handle_dropped_race': ^ . == 1, at tasks.xo:768: cannot be proven; it depends on a list concurrently written by a task
 unknown list_handle_partial_join_race()
   tasks.xo:772: postcondition of 'list_handle_partial_join_race': ^ . == 1, at tasks.xo:786: cannot be proven; it depends on a list concurrently written by a task
-31 ok, 0 failed, 24 unknown
+ok      loop_named_joined_after_ok(): 4 obligations
+ok      loop_named_h0_writer_ok(): 5 obligations
+ok      loop_ret_handle_joined_ok(): 4 obligations
+ok      mk_writer_task([i64]): 1 obligation
+ok      loop_handles_list_joined_ok(): 5 obligations
+unknown loop_named_overwrite_no_join_race()
+  tasks.xo:909: postcondition of 'loop_named_overwrite_no_join_race': ^ . == 1, at tasks.xo:928: cannot be proven; it depends on a list concurrently written by a task
+unknown loop_named_cond_join_in_loop_race(bool)
+  tasks.xo:932: postcondition of 'loop_named_cond_join_in_loop_race': ^ . == 1, at tasks.xo:954: cannot be proven; it depends on a list concurrently written by a task
+unknown loop_named_cond_join_after_race(bool)
+  tasks.xo:958: postcondition of 'loop_named_cond_join_after_race': ^ . == 1, at tasks.xo:980: cannot be proven; it depends on a list concurrently written by a task
+unknown loop_named_missing_join_after_race()
+  tasks.xo:984: postcondition of 'loop_named_missing_join_after_race': ^ . == 1, at tasks.xo:1003: cannot be proven; it depends on a list concurrently written by a task
+unknown loop_ret_helper_leaks_extra_race()
+  tasks.xo:1007: postcondition of 'loop_ret_helper_leaks_extra_race': ^ . == 1, at tasks.xo:1023: cannot be proven; it depends on a list concurrently written by a task
+ok      mk_writer_leaks_extra([i64]): 2 obligations
+unknown loop_list_overwritten_before_join_race()
+  tasks.xo:1027: postcondition of 'loop_list_overwritten_before_join_race': ^ . == 1, at tasks.xo:1051: cannot be proven; it depends on a list concurrently written by a task
+unknown loop_list_cond_join_race(bool)
+  tasks.xo:1055: postcondition of 'loop_list_cond_join_race': ^ . == 1, at tasks.xo:1078: cannot be proven; it depends on a list concurrently written by a task
+unknown loop_list_break_join_race(bool)
+  tasks.xo:1082: postcondition of 'loop_list_break_join_race': ^ . == 1, at tasks.xo:1106: cannot be proven; it depends on a list concurrently written by a task
+unknown loop_list_cond_push_race(bool)
+  tasks.xo:1110: postcondition of 'loop_list_cond_push_race': ^ . == 1, at tasks.xo:1133: cannot be proven; it depends on a list concurrently written by a task
+unknown loop_list_partial_bound_race()
+  tasks.xo:1137: postcondition of 'loop_list_partial_bound_race': ^ . == 1, at tasks.xo:1160: cannot be proven; it depends on a list concurrently written by a task
+  tasks.xo:1155: index is in bounds: cannot be proven; it depends on a value a loop changes, which no invariant describes
+37 ok, 0 failed, 34 unknown

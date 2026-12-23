@@ -263,11 +263,30 @@ static bool inline_call(smt_frame_t *f, const ir_fn_t *fn, smt_mode_t mode,
 
 /* Registers any escaped background writers spawned by `fn` on `f->st`. */
 static void register_callee_spawn_writers(smt_frame_t *f, const ir_fn_t *fn,
-                                          const smt_sym_t *args, uint32_t nargs) {
+                                          const smt_sym_t *args, uint32_t nargs,
+                                          const char *ret_term) {
     smt_enc_t *e = f->e;
     const ir_module_t *mod = e->prog->mod;
-    const smt_write_array_t *writes = &e->prog->fx[fn->id].spawn_writes;
+    const smt_fx_t *fx = &e->prog->fx[fn->id];
+    const smt_write_array_t *writes = &fx->spawn_writes;
+    if (writes->len == 0) {
+        return;
+    }
     uint32_t frame_uid = f->st.join_frames != nullptr ? f->st.join_frames->uid : UINT32_MAX;
+    uint32_t task_idx = UINT32_MAX;
+    if (fx->returns_only_spawn && ret_term != nullptr) {
+        task_idx = (uint32_t)e->tasks.len;
+        smt_task_rec_t rec = {
+            .handle_term = ret_term,
+            .target_id = UINT32_MAX,
+            .frame_id = frame_uid,
+            .is_symbolic = true,
+        };
+        if (!array_push(e->arena, &e->tasks, rec)) {
+            e->script->oom = true;
+            task_idx = UINT32_MAX;
+        }
+    }
     const char *why = "depends on a list concurrently written by a task";
     for (size_t k = 0; k < writes->len; k++) {
         const smt_write_t *w = &writes->items[k];
@@ -290,9 +309,9 @@ static void register_callee_spawn_writers(smt_frame_t *f, const ir_fn_t *fn,
             }
         }
         if (w->len) {
-            smt_add_writer(e, &f->st.len[list], UINT32_MAX, frame_uid, ref, f->pc, why);
+            smt_add_writer(e, &f->st.len[list], task_idx, frame_uid, ref, f->pc, why);
         }
-        smt_add_writer(e, &f->st.data[list], UINT32_MAX, frame_uid, ref, f->pc, why);
+        smt_add_writer(e, &f->st.data[list], task_idx, frame_uid, ref, f->pc, why);
     }
 }
 
@@ -353,6 +372,7 @@ static void forget_writes(smt_frame_t *f, const ir_fn_t *fn, const smt_sym_t *ar
                         fresh));
         }
         smt_taint(e, &f->st.data[list], ref, why);
+        smt_detach_owner_list(e, &f->st, list, ref);
         smt_invalidate_tasks(f, list, ref,
                              "depends on a list concurrently written while a task runs");
     }
@@ -736,7 +756,6 @@ void smt_call(smt_frame_t *f, const ir_inst_t *in) {
                                  : smt_fmt(e->arena, "depends on what '%.*s' does, which no "
                                                      "postcondition states", STR_ARG(name));
         forget_writes(f, fn, args, nargs, why);
-        register_callee_spawn_writers(f, fn, args, nargs);
         if (fn->return_type != TYPE_UNIT) {
             if (live_cond == nullptr && is_function(e, fn)) {
                 ret.term = smt_define(e, smt_sort(e, fn->return_type),
@@ -768,6 +787,8 @@ void smt_call(smt_frame_t *f, const ir_inst_t *in) {
                 smt_facts(e, &f->st, ret.term, fn->return_type, SMT_FACT_INVARIANTS, f->pc);
             f->st.doubt = either(f->st.doubt, lossy);
         }
+        register_callee_spawn_writers(f, fn, args, nargs,
+                                      in->result != IR_VAL_NONE ? ret.term : nullptr);
         if (live_cond == nullptr) {
             assume_posts(f, fn, args, nargs, ret);
         } else if (!live_always) {
@@ -1087,6 +1108,7 @@ static void forget_task_writes(smt_frame_t *f, const ir_fn_t *fn, const smt_sym_
         if (register_task != UINT32_MAX) {
             smt_add_writer(e, &f->st.data[list], register_task, frame_uid, ref, f->pc, why);
         }
+        smt_detach_owner_list(e, &f->st, list, ref);
         smt_invalidate_tasks(f, list, ref,
                              "depends on a list concurrently written by a sibling task");
     }
@@ -1261,11 +1283,34 @@ void smt_join(smt_frame_t *f, const ir_inst_t *in) {
         bool has_outcome = rec->has_outcome && rec->outcome.term != nullptr;
         smt_sym_t outcome = rec->outcome;
         const char *inv_why = rec->invalidated_why;
-        const ir_fn_t *target = &mod->fns.items[rec->target_id];
-        smt_remove_task_writers(e, &f->st, task_idx);
-        /* Re-forget any lists the task may have written so post-join reads stay sound. */
-        forget_task_writes(f, target, rec->caps, rec->ncaps, UINT32_MAX, UINT32_MAX,
-                           "depends on a list written by a joined task");
+        bool is_symbolic = rec->is_symbolic;
+        uint32_t target_id = rec->target_id;
+        if (target_id < mod->fns.len) {
+            const ir_fn_t *target = &mod->fns.items[target_id];
+            smt_remove_task_writers(e, &f->st, task_idx);
+            /* Re-forget any lists the task may have written so post-join reads stay sound. */
+            forget_task_writes(f, target, rec->caps, rec->ncaps, UINT32_MAX, UINT32_MAX,
+                               "depends on a list written by a joined task");
+        } else {
+            const char *jwhy = "depends on a list written by a joined task";
+            for (uint32_t list = 0; list < e->prog->nlists; list++) {
+                for (const smt_writer_t *w = f->st.len[list].writers; w != nullptr; w = w->next) {
+                    if (w->task_idx == task_idx) {
+                        smt_forget_arr_ref_if(f, list, true, w->ref, w->active, jwhy);
+                    }
+                }
+                for (const smt_writer_t *w = f->st.data[list].writers; w != nullptr;
+                     w = w->next) {
+                    if (w->task_idx == task_idx) {
+                        smt_forget_arr_ref_if(f, list, false, w->ref, w->active, jwhy);
+                    }
+                }
+            }
+            smt_remove_task_writers(e, &f->st, task_idx);
+        }
+        if (is_symbolic && hterm != nullptr) {
+            smt_narrow_joined_writers(f, hterm, task_idx);
+        }
         if (in->result != IR_VAL_NONE) {
             if (has_outcome) {
                 f->vals[in->result] = outcome;
@@ -1283,7 +1328,7 @@ void smt_join(smt_frame_t *f, const ir_inst_t *in) {
     }
 
     if (hterm != nullptr) {
-        smt_narrow_joined_writers(f, hterm);
+        smt_narrow_joined_writers(f, hterm, UINT32_MAX);
     }
 
     if (in->result != IR_VAL_NONE) {
@@ -1318,11 +1363,14 @@ void smt_join_frame_exit(smt_frame_t *f, const ir_inst_t *in) {
         f->st.join_frames = f->st.join_frames->prev;
     }
 
-    /* Re-forget lists written by opaque callee-spawned writers owned by this join frame. */
+    /* Re-forget lists written by opaque/synthetic writers owned by this join frame. */
     if (frame_uid != UINT32_MAX) {
         for (uint32_t list = 0; list < e->prog->nlists; list++) {
             for (const smt_writer_t *w = f->st.len[list].writers; w != nullptr; w = w->next) {
-                if (w->task_idx == UINT32_MAX && w->frame_uid == frame_uid) {
+                bool synthetic =
+                    w->task_idx == UINT32_MAX ||
+                    (w->task_idx < e->tasks.len && e->tasks.items[w->task_idx].target_id >= mod->fns.len);
+                if (synthetic && w->frame_uid == frame_uid) {
                     smt_forget_arr_ref_if(f, list, true, w->ref, w->active,
                                           "depends on a list written by a task in this join block");
                     smt_invalidate_tasks(f, list, w->ref,
@@ -1330,7 +1378,10 @@ void smt_join_frame_exit(smt_frame_t *f, const ir_inst_t *in) {
                 }
             }
             for (const smt_writer_t *w = f->st.data[list].writers; w != nullptr; w = w->next) {
-                if (w->task_idx == UINT32_MAX && w->frame_uid == frame_uid) {
+                bool synthetic =
+                    w->task_idx == UINT32_MAX ||
+                    (w->task_idx < e->tasks.len && e->tasks.items[w->task_idx].target_id >= mod->fns.len);
+                if (synthetic && w->frame_uid == frame_uid) {
                     smt_forget_arr_ref_if(f, list, false, w->ref, w->active,
                                           "depends on a list written by a task in this join block");
                     smt_invalidate_tasks(f, list, w->ref,
@@ -1350,6 +1401,9 @@ void smt_join_frame_exit(smt_frame_t *f, const ir_inst_t *in) {
             continue;
         }
         rec->joined = true;
+        if (rec->target_id >= mod->fns.len) {
+            continue;
+        }
         const ir_fn_t *target = &mod->fns.items[rec->target_id];
         forget_task_writes(f, target, rec->caps, rec->ncaps, UINT32_MAX, UINT32_MAX,
                            "depends on a list written by a task in this join block");
