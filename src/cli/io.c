@@ -36,7 +36,7 @@ void xo_cli_print_usage(FILE *out) {
     fputs("usage: xo <command> [args]\n"
           "\n"
           "commands:\n"
-          "  run [-p|--profile] [--json] [--no-cache] [--watch] [--mem-limit <limit>] <file>\n"
+          "  run [-p|--profile] [--json] [--no-cache] [--watch] [--mem-limit <limit>] <file> [-- <args>]\n"
           "                                                                         compile and run a program\n"
           "  bench [-n <N>|--iters <N>] [--warmup <W>] [--json] [--no-cache] [--mem-limit <limit>] <file>\n"
           "                                                                         benchmark a program\n"

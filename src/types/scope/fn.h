@@ -171,6 +171,9 @@ enum : uint16_t {
 
     /* Call node: direct call to a privileged `runtime.str_*` intrinsic. */
     RESOLVE_F_STR_INTRINSIC = 1u << 11,
+
+    /* Call node: direct call to a `runtime.<name>` in the table of types/rtcall.h. */
+    RESOLVE_F_RTCALL = 1u << 12,
 };
 
 /*

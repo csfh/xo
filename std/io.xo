@@ -1,8 +1,38 @@
-; std/io - Standard output via the privileged runtime module.
+; std/io - Standard streams via the privileged runtime module.
 / runtime
 
+; Prints any value and a newline to stdout.
 $ print = (x) {
   runtime.print_value(x)
 }
 
-\ print
+; Writes a string to stdout as it is, without a newline.
+$ write = (s) {
+  runtime.io_write(1, s, 0, s.len)
+}
+
+; Writes the bytes s[start..end), clamped to the string. They need not be valid
+; UTF-8, and nothing is copied.
+$ write_range = (s, start, end) {
+  runtime.io_write(1, s, start, end)
+}
+
+; Writes a string and a newline to stderr.
+$ eprint = (s) {
+  runtime.io_write(2, s + "\n", 0, s.len + 1)
+}
+
+; Everything left on stdin: result(str, str).
+$ read = () {
+  ^ runtime.io_read()
+}
+
+$ is_stdin_tty = () {
+  ^ runtime.io_is_tty(0) == 1
+}
+
+$ is_stdout_tty = () {
+  ^ runtime.io_is_tty(1) == 1
+}
+
+\ print, write, write_range, eprint, read, is_stdin_tty, is_stdout_tty

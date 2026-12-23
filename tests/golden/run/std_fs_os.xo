@@ -1,0 +1,72 @@
+; std/fs, std/os, and the parts of std/io and std/str that work on whole files.
+/ std/fs
+/ std/io
+/ std/os
+/ std/str
+
+$ dir = 'tests/fixtures/fs'
+$ show = (r) {
+  | r {
+    $ v {
+      io.print(v)
+    }
+    ! e {
+      io.print("error: {e}")
+    }
+  }
+}
+
+show(fs.read(dir + '/a.txt'))
+show(fs.read_upto(dir + '/a.txt', 3))
+show(fs.read_upto(dir + '/a.txt', 0))
+show(fs.read(dir + '/none'))
+show(fs.read(dir))
+show(fs.list(dir))
+show(fs.list(dir + '/a.txt'))
+* path: ['/a.txt', '/sub', '/link', '/none'] {
+  io.print(fs.kind(dir + path))
+}
+io.print(fs.kind('/dev/null'))
+| fs.real(dir + '/sub/../link') {
+  $ p {
+    io.print(str.ends_with(p, '/' + dir + '/a.txt'))
+  }
+  ! e {
+    io.print(e)
+  }
+}
+show(fs.real(dir + '/none'))
+
+io.print(os.args().len)
+| os.env('XO_NO_SUCH_VARIABLE') {
+  $ v {
+    io.print(v)
+  }
+  : {
+    io.print('unset')
+  }
+}
+
+$ at = (o) {
+  | o {
+    $ i {
+      ^ i
+    }
+    : {
+      ^ -1
+    }
+  }
+}
+
+$ t = 'abcabc'
+io.print([at(str.find(t, 'ca', 0)), at(str.find(t, 'abc', 1)), at(str.find(t, 'x', 0)), at(str.find(t, '', 6)), at(str.find(t, 'a', 9))])
+io.print([at(str.find_byte(t, 99, 0)), at(str.find_byte(t, 99, 3)), at(str.find_byte(t, 1, 0)), at(str.find_byte(t, 97, -5))])
+io.print([str.count_byte(t, 98, 0, 6), str.count_byte(t, 98, 2, 99), str.count_byte(t, 98, 4, 1)])
+
+io.write('no newline')
+io.write("\n")
+io.write_range(t, 2, 5)
+io.write_range(t, 5, 2)
+io.write_range(t, -3, 1)
+io.write_range(t, 5, 99)
+io.write("\n")

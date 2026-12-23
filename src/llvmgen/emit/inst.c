@@ -239,6 +239,7 @@ void lg_emit_ir_inst(gen_t *g, const ir_inst_t *in) {
     case IR_STR_JOIN:
     case IR_STR_PARSE_INT:
     case IR_STR_PARSE_FLOAT:
+    case IR_RTCALL:
         (void)lg_emit_heap_inst(g, fn, in, &out);
         break;
     case IR_RETAIN:

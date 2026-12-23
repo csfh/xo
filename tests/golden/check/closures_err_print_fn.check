@@ -1,12 +1,24 @@
 instance 0 <main>() -> unit
-  #7 bind_item: fn#9 $ sym 4 f slot 2:1
+  #7 bind_item: fn#9 $ sym 15 f slot 8:7
   #9 function: fn#9
   #18 field: fn#29
   #20 call: unit -> instance 1
-  #21 ident: fn#9 sym 4 f
+  #21 ident: fn#9 sym 15 f
   #27 bind_item: fn#29 $ sym 1 print slot 0:0
   #29 function: fn#29
+  #39 bind_item: fn#41 $ sym 2 write slot 0:1
+  #41 function: fn#41
+  #56 bind_item: fn#58 $ sym 3 write_range slot 0:2
+  #58 function: fn#58
+  #73 bind_item: fn#75 $ sym 4 eprint slot 0:3
+  #75 function: fn#75
+  #94 bind_item: fn#96 $ sym 5 read slot 0:4
+  #96 function: fn#96
+  #104 bind_item: fn#106 $ sym 6 is_stdin_tty slot 0:5
+  #106 function: fn#106
+  #117 bind_item: fn#119 $ sym 7 is_stdout_tty slot 0:6
+  #119 function: fn#119
 instance 1 print(fn#9) -> unit
-  #30 ident: fn#9 param sym 2 x slot 1:0
+  #30 ident: fn#9 param sym 8 x slot 1:0
   #36 call: unit
-  #37 ident: fn#9 sym 2 x
+  #37 ident: fn#9 sym 8 x

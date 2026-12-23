@@ -12,6 +12,14 @@ static const uint8_t std_io_src[] = {
 #embed "../../std/io.xo"
 };
 
+static const uint8_t std_os_src[] = {
+#embed "../../std/os.xo"
+};
+
+static const uint8_t std_fs_src[] = {
+#embed "../../std/fs.xo"
+};
+
 static const uint8_t std_str_src[] = {
 #embed "../../std/str.xo"
 };
@@ -30,6 +38,18 @@ static const std_file_t std_files[] = {
         .rel_path = "std/io.xo",
         .data = std_io_src,
         .len = sizeof std_io_src,
+    },
+    {
+        .module_name = "std/os",
+        .rel_path = "std/os.xo",
+        .data = std_os_src,
+        .len = sizeof std_os_src,
+    },
+    {
+        .module_name = "std/fs",
+        .rel_path = "std/fs.xo",
+        .data = std_fs_src,
+        .len = sizeof std_fs_src,
     },
     {
         .module_name = "std/str",

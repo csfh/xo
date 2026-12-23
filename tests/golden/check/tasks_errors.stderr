@@ -18,5 +18,5 @@ tests/golden/check/tasks_errors.xo:104:8: note: in bad_c_handle(task(i64, never)
 tests/golden/check/tasks_errors.xo:114:5: error: incompatible function arities: 1 and 2
 tests/golden/check/tasks_errors.xo:108:3: note: in <fn#211>(), called here
 tests/golden/check/tasks_errors.xo:120:16: note: in make_bad_clos(bool), called here
-std/io.xo:5:23: error: cannot print a task handle
+std/io.xo:6:23: error: cannot print a task handle
 tests/golden/check/tasks_errors.xo:48:1: note: in print(task(i64, never)), called here

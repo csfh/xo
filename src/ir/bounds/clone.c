@@ -256,6 +256,11 @@ bool bounds_clone_loop_unchecked(arena_t *arena, ir_fn_t *fn,
             case IR_JOIN:
                 in.unop.operand = RM(in.unop.operand);
                 break;
+            case IR_RTCALL:
+                for (uint32_t a = 0; a < in.rtcall.nargs; a++) {
+                    in.rtcall.args[a] = RM(in.rtcall.args[a]);
+                }
+                break;
             case IR_NOW_MS:
             case IR_MAP_NEW:
                 break;

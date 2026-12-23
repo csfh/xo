@@ -2,40 +2,52 @@ shape person
   $ field name: str (default)
   ~ field age: i64 (default)
 instance 0 <main>() -> unit
-  #7 bind_item: str # sym 5 GREETING slot 2:2
+  #7 bind_item: str # sym 16 GREETING slot 8:8
   #9 string: str
-  #22 bind_item: fn#24 $ sym 4 greet slot 2:1
+  #22 bind_item: fn#24 $ sym 15 greet slot 8:7
   #24 function: fn#24
-  #39 bind_item: person $ sym 7 p slot 2:3
+  #39 bind_item: person $ sym 18 p slot 8:9
   #44 named_struct: person
-  #46 bind_item: str $ sym 8 msg slot 2:4
-  #48 ident: fn#24 sym 4 greet
+  #46 bind_item: str $ sym 19 msg slot 8:10
+  #48 ident: fn#24 sym 15 greet
   #49 call: str -> instance 1
-  #50 ident: str sym 5 GREETING
-  #52 bind_item: bool $ sym 9 same slot 2:5
-  #54 ident: person sym 7 p
+  #50 ident: str sym 16 GREETING
+  #52 bind_item: bool $ sym 20 same slot 8:11
+  #54 ident: person sym 18 p
   #55 field: str
   #57 string: str
   #58 binary: bool
   #61 field: fn#78
   #63 call: unit -> instance 2
-  #64 ident: str sym 8 msg
+  #64 ident: str sym 19 msg
   #67 field: fn#78
   #69 call: unit -> instance 3
-  #70 ident: person sym 7 p
+  #70 ident: person sym 18 p
   #76 bind_item: fn#78 $ sym 1 print slot 0:0
   #78 function: fn#78
+  #88 bind_item: fn#90 $ sym 2 write slot 0:1
+  #90 function: fn#90
+  #105 bind_item: fn#107 $ sym 3 write_range slot 0:2
+  #107 function: fn#107
+  #122 bind_item: fn#124 $ sym 4 eprint slot 0:3
+  #124 function: fn#124
+  #143 bind_item: fn#145 $ sym 5 read slot 0:4
+  #145 function: fn#145
+  #153 bind_item: fn#155 $ sym 6 is_stdin_tty slot 0:5
+  #155 function: fn#155
+  #166 bind_item: fn#168 $ sym 7 is_stdout_tty slot 0:6
+  #168 function: fn#168
 instance 1 greet(str) -> str
-  #25 ident: str param sym 6 s slot 3:0
-  #28 ident: str sym 6 s
-  #30 ident: str sym 5 GREETING
+  #25 ident: str param sym 17 s slot 9:0
+  #28 ident: str sym 17 s
+  #30 ident: str sym 16 GREETING
   #33 string: str
-  #37 ident: str sym 6 s
+  #37 ident: str sym 17 s
 instance 2 print(str) -> unit
-  #79 ident: str param sym 2 x slot 1:0
+  #79 ident: str param sym 8 x slot 1:0
   #85 call: unit
-  #86 ident: str sym 2 x
+  #86 ident: str sym 8 x
 instance 3 print(person) -> unit
-  #79 ident: person param sym 2 x slot 1:0
+  #79 ident: person param sym 8 x slot 1:0
   #85 call: unit
-  #86 ident: person sym 2 x
+  #86 ident: person sym 8 x

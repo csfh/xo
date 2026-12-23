@@ -480,6 +480,13 @@ void hash_fn_stream(arena_t *arena, xo_blake3_t *h, const ir_module_t *mod,
                 break;
             case IR_NOW_MS:
                 break;
+            case IR_RTCALL:
+                xo_blake3_u32(h, in->rtcall.id);
+                xo_blake3_u32(h, in->rtcall.nargs);
+                for (uint32_t k = 0; k < in->rtcall.nargs; k++) {
+                    xo_blake3_u32(h, canon_id(&vals, in->rtcall.args[k]));
+                }
+                break;
             case IR_LIST_GET:
             case IR_LIST_PUSH:
             case IR_LIST_RESERVE:

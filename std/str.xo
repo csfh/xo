@@ -3,7 +3,7 @@
 ; Public API:
 ;   \ from, len, is_empty, cat, contains, starts_with, ends_with, get, slice,
 ;     trim, to_lower, to_upper, split, replace, join, repeat, parse_int,
-;     parse_float
+;     parse_float, find, find_byte, count_byte
 
 / runtime
 
@@ -162,4 +162,27 @@ $ parse_float = (s) {
   ^ runtime.str_parse_float(s)
 }
 
-\ from, len, is_empty, cat, contains, starts_with, ends_with, get, slice, trim, to_lower, to_upper, split, replace, join, repeat, parse_int, parse_float
+; Offset of the first `needle` at or after `start`, or none.
+$ find = (s, needle, start) {
+  $ i = runtime.str_find(s, needle, start)
+  ? i < 0 {
+    ^
+  }
+  ^ i
+}
+
+; Offset of the first byte equal to `b` (an i64) at or after `start`, or none.
+$ find_byte = (s, b, start) {
+  $ i = runtime.str_find_byte(s, b, start)
+  ? i < 0 {
+    ^
+  }
+  ^ i
+}
+
+; How many bytes in s[start..end) equal `b` (an i64).
+$ count_byte = (s, b, start, end) {
+  ^ runtime.str_count_byte(s, b, start, end)
+}
+
+\ from, len, is_empty, cat, contains, starts_with, ends_with, get, slice, trim, to_lower, to_upper, split, replace, join, repeat, parse_int, parse_float, find, find_byte, count_byte

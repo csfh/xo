@@ -249,15 +249,12 @@ bool llvmgen_emit_glue_object(arena_t *arena, const ir_module_t *mod_ir,
         ok = lg_emit_main_value_printer(arena, &tmp, main_sym, "main", true, false);
     } else {
         LLVMTypeRef i32_ty = LLVMInt32TypeInContext(ctx);
-        LLVMTypeRef c_main_ty = LLVMFunctionType(i32_ty, nullptr, 0, 0);
-        LLVMValueRef c_main = LLVMAddFunction(mod, "main", c_main_ty);
+        LLVMValueRef c_main = LLVMAddFunction(mod, "main", lg_c_main_type(ctx));
         LLVMSetLinkage(c_main, LLVMExternalLinkage);
         LLVMBuilderRef b = LLVMCreateBuilderInContext(ctx);
         LLVMBasicBlockRef entry = LLVMAppendBasicBlockInContext(ctx, c_main, "entry");
         LLVMPositionBuilderAtEnd(b, entry);
-        LLVMTypeRef init_ty = nullptr;
-        LLVMValueRef init_fn = lg_get_rt_helper(mod, ctx, "xo_rt_aot_init", nullptr, 0, &init_ty);
-        LLVMBuildCall2(b, init_ty, init_fn, nullptr, 0, "");
+        lg_emit_aot_init(ctx, mod, b, c_main);
         bool is_unit = main_ret == TYPE_UNIT;
         LLVMValueRef val = LLVMBuildCall2(b, xo_main_ty, xo_main, nullptr, 0,
                                           is_unit ? "" : "res");
@@ -348,6 +345,23 @@ bool llvmgen_print_ir(const llvmgen_result_t *res, FILE *out) {
     return ok;
 }
 
+LLVMTypeRef lg_c_main_type(LLVMContextRef ctx) {
+    LLVMTypeRef params[2] = {LLVMInt32TypeInContext(ctx), LLVMPointerTypeInContext(ctx, 0)};
+    return LLVMFunctionType(params[0], params, 2, 0);
+}
+
+void lg_emit_aot_init(LLVMContextRef ctx, LLVMModuleRef mod, LLVMBuilderRef builder,
+                      LLVMValueRef main_fn) {
+    LLVMTypeRef init_ty = nullptr;
+    LLVMValueRef init_fn = lg_get_rt_helper(mod, ctx, "xo_rt_aot_init", nullptr, 0, &init_ty);
+    LLVMBuildCall2(builder, init_ty, init_fn, nullptr, 0, "");
+    LLVMTypeRef params[2] = {LLVMInt32TypeInContext(ctx), LLVMPointerTypeInContext(ctx, 0)};
+    LLVMValueRef args[2] = {LLVMGetParam(main_fn, 0), LLVMGetParam(main_fn, 1)};
+    LLVMTypeRef args_ty = nullptr;
+    LLVMValueRef args_fn = lg_get_rt_helper(mod, ctx, "xo_rt_set_main_args", params, 2, &args_ty);
+    LLVMBuildCall2(builder, args_ty, args_fn, args, 2, "");
+}
+
 bool lg_emit_main_value_printer(arena_t *arena, llvmgen_result_t *res,
                                 const char *target_fn_name, const char *fn_name,
                                 bool returns_i32, bool print_it) {
@@ -359,7 +373,8 @@ bool lg_emit_main_value_printer(arena_t *arena, llvmgen_result_t *res,
     }
     LLVMTypeRef ret_ty = returns_i32 ? LLVMInt32TypeInContext(res->ctx)
                                      : LLVMVoidTypeInContext(res->ctx);
-    LLVMTypeRef wrap_ty = LLVMFunctionType(ret_ty, nullptr, 0, 0);
+    LLVMTypeRef wrap_ty = returns_i32 ? lg_c_main_type(res->ctx)
+                                      : LLVMFunctionType(ret_ty, nullptr, 0, 0);
     LLVMValueRef wrap = LLVMAddFunction(res->mod, fn_name, wrap_ty);
     LLVMSetLinkage(wrap, LLVMExternalLinkage);
 
@@ -367,10 +382,7 @@ bool lg_emit_main_value_printer(arena_t *arena, llvmgen_result_t *res,
     LLVMBasicBlockRef entry = LLVMAppendBasicBlockInContext(res->ctx, wrap, "entry");
     LLVMPositionBuilderAtEnd(builder, entry);
     if (returns_i32) {
-        LLVMTypeRef init_ty = nullptr;
-        LLVMValueRef init_fn = lg_get_rt_helper(res->mod, res->ctx, "xo_rt_aot_init", nullptr, 0,
-                                                &init_ty);
-        LLVMBuildCall2(builder, init_ty, init_fn, nullptr, 0, "");
+        lg_emit_aot_init(res->ctx, res->mod, builder, wrap);
     }
 
     LLVMValueRef val = LLVMBuildCall2(builder, LLVMGlobalGetValueType(xo_main), xo_main, nullptr,

@@ -2,26 +2,32 @@ str 0 "hi"
 str 1 "a\x00b\n"
 fn 0 <main>() -> unit
   slot 0 scope 0 fn#45 $ print
-  slot 1 scope 2 str $ a
-  slot 2 scope 2 str $ b
-  slot 3 scope 2 str $ c
+  slot 1 scope 0 fn#57 $ write
+  slot 2 scope 0 fn#74 $ write_range
+  slot 3 scope 0 fn#91 $ eprint
+  slot 4 scope 0 fn#112 $ read
+  slot 5 scope 0 fn#122 $ is_stdin_tty
+  slot 6 scope 0 fn#135 $ is_stdout_tty
+  slot 7 scope 8 str $ a
+  slot 8 scope 8 str $ b
+  slot 9 scope 8 str $ c
   block 0 (entry):
-    scope.enter 2
+    scope.enter 8
     %0 = const.str 0
-    store slot 1, %0
+    store slot 7, %0
     %1 = const.str 0
-    store slot 2, %1
+    store slot 8, %1
     %2 = const.str 1
-    store slot 3, %2
-    %3 = load str slot 1
+    store slot 9, %2
+    %3 = load str slot 7
     %4 = call fn 1(%3)
-    %5 = load str slot 2
-    %6 = load str slot 1
+    %5 = load str slot 8
+    %6 = load str slot 7
     %7 = binop == str %5, %6
     %8 = call fn 2(%7)
-    %9 = load str slot 3
+    %9 = load str slot 9
     %10 = call fn 1(%9)
-    scope.exit 2
+    scope.exit 8
     ret
 fn 1 print(str) -> unit
   slot 0 scope 1 str param x

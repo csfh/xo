@@ -538,6 +538,29 @@ static ir_val_t lower_expr(lower_t *l, node_id_t id) {
             };
             return lw_emit_inst(l, in, true);
         }
+        if ((lw_cur_flags_of(l, id) & RESOLVE_F_RTCALL) != 0) {
+            node_list_t arg_nodes = ast_kids(ast, id);
+            uint32_t rid = rtcall_find(ast_node_text(ast, ast_get(ast, node->a)->b));
+            const rtcall_t *call = rtcall_get(rid);
+            if (call == nullptr || arg_nodes.len != call->nargs) {
+                lw_fail(l, "invalid runtime call at node #%" PRIu32, id);
+                return IR_VAL_NONE;
+            }
+            ir_inst_t in = {
+                .op = IR_RTCALL,
+                .tok_op = TOK_EOF,
+                .type = ty,
+                .aux_type = TYPE_NONE,
+                .rtcall = {.id = rid, .nargs = arg_nodes.len},
+            };
+            for (uint32_t i = 0; i < arg_nodes.len; i++) {
+                in.rtcall.args[i] = lw_lower_expr(l, arg_nodes.items[i]);
+                if (l->oom || l->error != nullptr) {
+                    return IR_VAL_NONE;
+                }
+            }
+            return lw_emit_inst(l, in, call->ret != RTCALL_UNIT);
+        }
         if ((lw_cur_flags_of(l, id) & RESOLVE_F_STR_INTRINSIC) != 0) {
             const ast_node_t *scallee = ast_get(ast, node->a);
             str_t mname = scallee != nullptr ? ast_node_text(ast, scallee->b) : STR("");

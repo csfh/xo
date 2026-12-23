@@ -23,6 +23,12 @@ static void test_embedded_std_modules_present(void) {
     CHECK(std_lookup_module(arena, STR("std/collections/map"), &src, &path));
     CHECK(src.len > 0 && strstr(src.ptr, "from_indexed") != nullptr);
 
+    CHECK(std_lookup_module(arena, STR("std/os"), &src, &path));
+    CHECK(src.len > 0 && strstr(src.ptr, "args") != nullptr);
+
+    CHECK(std_lookup_module(arena, STR("std/fs"), &src, &path));
+    CHECK(src.len > 0 && strstr(src.ptr, "read_upto") != nullptr);
+
     CHECK(!std_lookup_module(arena, STR("std/does_not_exist"), &src, &path));
     arena_destroy(arena);
 }

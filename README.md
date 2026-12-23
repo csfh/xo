@@ -36,7 +36,7 @@ node id), typed CFG IR (`xo ir`), and LLVM code generator/ORC LLJIT runner
 ## Usage
 
 ```sh
-xo run [-p|--profile] [--json] [--no-cache] [--watch] [--mem-limit <limit>] <file>
+xo run [-p|--profile] [--json] [--no-cache] [--watch] [--mem-limit <limit>] <file> [-- <args>]
 xo bench [-n <N>|--iters <N>] [--warmup <W>] [--json] [--no-cache] [--mem-limit <limit>] <file>
 xo llvm <file>                                               # print verified LLVM IR for a program
 xo build [-o <out>] [-p|--profile] [--json] [--no-cache] <file> # compile a program to a native executable
@@ -294,11 +294,16 @@ The rules it enforces:
   `<path>.xo` or a directory module (sorted `*.xo` files with unioned exports).
   Private names stay module-local; only `\ name` / `\ a, b` exports are visible
   via `mod.name` (or `mod.shape{ ... }`). Standard library modules (`std/io`,
-  `std/str`, `std/time`, `std/collections/map`) are versioned with the compiler
+  `std/str`, `std/os`, `std/fs`, `std/time`, `std/collections/map`) are versioned with the compiler
   and embedded via C23 `#embed` (override with `XO_STD_DIR`). `std/str` exports
   `from`, `len`, `is_empty`, `cat`, `contains`, `starts_with`, `ends_with`,
   `get`, `slice`, `trim`, `to_lower`, `to_upper`, `split`, `replace`, `join`,
-  `repeat`, `parse_int`, and `parse_float`. `/ runtime` is restricted to
+  `repeat`, `parse_int`, `parse_float`, `find`, `find_byte`, and `count_byte`.
+  `std/io` also writes without a newline (`write`, `write_range`), writes to
+  stderr (`eprint`), and reads stdin (`read`); `std/os` has `args` and `env`;
+  `std/fs` has `read`, `read_upto`, `list`, `kind`, and `real`, whose failures
+  are `result` errors. These are rows of one table of runtime calls
+  (`src/types/rtcall.c`) that share one IR instruction. `/ runtime` is restricted to
   embedded `std/` sources. There is no free `print`; import `/ std/io` and call
   `io.print(x)`.
 - `&` effect blocks (`& { ... }` and `& name = { ... }`) create a nested scope
@@ -525,12 +530,12 @@ src/base/      arena allocator, string slices, growable arrays, hash map, BLAKE3
 src/cache/     per-function content-addressed on-disk `.o` cache, and proven verdicts (`cache`)
 src/smt/       SMT-LIB2 verifier behind `xo verify`: `sorts`, `effects`, `encode`, `inst`, `calls`, `run`, `solver`
 src/modules/   module loader (`loader/{io,resolve,loader}`), and C23 `#embed` stdlib (`std_embed`)
-std/           versioned xo standard library (`std/io.xo`, `std/str.xo`, `std/time.xo`, `std/collections/map.xo`)
+std/           versioned xo standard library (`std/io.xo`, `std/str.xo`, `std/os.xo`, `std/fs.xo`, `std/time.xo`, `std/collections/map.xo`)
 src/syntax/    `lexer/{lexer,scan}`, `parser/{parser,nodes,expr,stmt}`, and `ast`
-src/types/     `types/{types,literal,string}`, `scope/{table,expr,const,stmt,scope,interp,reach,shapes}`, `check/{sym,expr,expr_list,stmt,specialize,diag,interp,print,shapes,methods,check}` (umbrella headers stay at `src/types/{types,scope,check}.h`)
+src/types/     `types/{types,literal,string}`, `rtcall`, `scope/{table,expr,const,stmt,scope,interp,reach,shapes}`, `check/{sym,expr,expr_list,stmt,specialize,diag,interp,print,shapes,methods,check}` (umbrella headers stay at `src/types/{types,scope,check}.h`)
 src/ir/        `ir/{types,inst,module}.h` (re-exported by `ir.h`), `lower/`, `region/`, `rc/`, `borrow`, `presize`, `inline/`, `bounds/`, `hash/`, `verify/`, and `print`
 src/llvmgen/   `emit/{types,inst,inst_heap,inst_map,fn,object}`, `ops`, `print/{fmt,compound}`, `inline_list`, `inline_rc`, `jit/{jit,exec}`, `hotswap/{slots,reload,hotswap}`, and `aot`
-runtime/       standalone C23 runtime (`xo_print`, `xo_alloc`, `xo_list`, `xo_map`, `xo_strbuf`, `xo_mem`, `xo_rt_hotswap`, `xo_task`, public `xo_rt.h`)
+runtime/       standalone C23 runtime (`xo_print`, `xo_alloc`, `xo_list`, `xo_map`, `xo_strbuf`, `xo_mem`, `xo_rt_hotswap`, `xo_task`, `xo_sys`, public `xo_rt.h`)
 tests/unit/    unit tests mirroring every `.c` file under `src/` and `runtime/` (`tests/unit/<dir>/<name>.c`)
 tests/golden/  golden test suites and fixtures (`lex`, `parse`, `check`, `ir`, `emit`, `run`, `verify`, `*.sh`)
 tests/         shared harness (`test.h`, `run_suites.sh`) and CLI/cache/watch/mem_limit/verify integration tests (`{cli,cache,watch,mem_limit,verify}.sh`); the verify ones that need a solver are skipped without `z3`

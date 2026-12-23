@@ -422,8 +422,10 @@ $ area = (s) {
           {
             kind: "list",
             items: [
-              { term: "std/io", text: "io.print(x) prints values through the runtime module." },
+              { term: "std/io", text: "io.print(x) prints any value; io.write, io.eprint, and io.read cover the standard streams." },
               { term: "std/str", text: "str.from(x) converts printable values to str." },
+              { term: "std/os", text: "os.args() lists the arguments after --, and os.env(name) reads a variable." },
+              { term: "std/fs", text: "fs.read(path), fs.list(path), and fs.kind(path) read files and directories." },
               { term: "std/time", text: "time.sleep_ms(ms) (interruptible) and time.now_ms() (monotonic)." },
             ],
           },

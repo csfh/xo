@@ -86,6 +86,7 @@ bool inline_analyze_leaf(arena_t *arena, const ir_fn_t *fn, leaf_info_t *out, bo
         case IR_PRINT:
         case IR_SLEEP_MS:
         case IR_NOW_MS:
+        case IR_RTCALL:
         case IR_RETAIN:
         case IR_RELEASE:
         case IR_RELEASE_SLOT:
@@ -186,6 +187,11 @@ static bool compact_values(arena_t *arena, ir_fn_t *fn, bool *oom) {
             case IR_SLEEP_MS:
             case IR_JOIN:
                 in->unop.operand = RM(in->unop.operand);
+                break;
+            case IR_RTCALL:
+                for (uint32_t a = 0; a < in->rtcall.nargs; a++) {
+                    in->rtcall.args[a] = RM(in->rtcall.args[a]);
+                }
                 break;
             case IR_NOW_MS:
             case IR_MAP_NEW:

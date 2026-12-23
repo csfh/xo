@@ -18,6 +18,108 @@
 
 #include "base/blake3.h"
 #include "llvmgen/inline_list.h"
+
+/* A stack slot of type `ty` in the current function's entry block. */
+static LLVMValueRef entry_alloca(gen_t *g, LLVMTypeRef ty, const char *name) {
+    LLVMBasicBlockRef entry = LLVMGetEntryBasicBlock(g->cur_fn);
+    LLVMValueRef first = LLVMGetFirstInstruction(entry);
+    LLVMBuilderRef eb = LLVMCreateBuilderInContext(g->ctx);
+    if (first != nullptr) {
+        LLVMPositionBuilderBefore(eb, first);
+    } else {
+        LLVMPositionBuilderAtEnd(eb, entry);
+    }
+    LLVMValueRef slot = LLVMBuildAlloca(eb, ty, name);
+    LLVMDisposeBuilder(eb);
+    return slot;
+}
+
+/* Emits a call in the convention of types/rtcall.h and returns its xo value. */
+static LLVMValueRef emit_rtcall(gen_t *g, const ir_inst_t *in) {
+    const rtcall_t *call = rtcall_get(in->rtcall.id);
+    LLVMTypeRef ptr_ty = LLVMPointerTypeInContext(g->ctx, 0);
+    LLVMTypeRef i8_ty = LLVMInt8TypeInContext(g->ctx);
+    LLVMTypeRef i64_ty = LLVMInt64TypeInContext(g->ctx);
+    LLVMTypeRef str_ty = lg_llvm_str_type(g->ctx);
+
+    LLVMTypeRef params[2 * RTCALL_MAX_ARGS + 3];
+    LLVMValueRef args[2 * RTCALL_MAX_ARGS + 3];
+    unsigned n = 0;
+    for (uint32_t i = 0; i < call->nargs; i++) {
+        LLVMValueRef v = g->vals[in->rtcall.args[i]];
+        if (call->args[i] == TYPE_STR) {
+            params[n] = ptr_ty;
+            args[n++] = LLVMBuildExtractValue(g->builder, v, 0, "rtp");
+            v = LLVMBuildExtractValue(g->builder, v, 1, "rtl");
+        }
+        params[n] = i64_ty;
+        args[n++] = v;
+    }
+
+    LLVMTypeRef ret_ty = i8_ty;
+    LLVMValueRef list_slot = nullptr;
+    LLVMValueRef str_slot = nullptr;
+    if (call->ret == RTCALL_UNIT) {
+        ret_ty = LLVMVoidTypeInContext(g->ctx);
+    } else if (call->ret == RTCALL_I64) {
+        ret_ty = i64_ty;
+    } else if (call->ret == RTCALL_LIST) {
+        ret_ty = ptr_ty;
+        params[n] = ptr_ty;
+        args[n++] = lg_get_list_drop_fn(g, in->type);
+    } else {
+        if (call->ret == RTCALL_RES_LIST) {
+            list_slot = entry_alloca(g, ptr_ty, "rtlist");
+            params[n] = ptr_ty;
+            args[n++] = lg_get_list_drop_fn(g, type_result_sig(g->ir->types, in->type)->ok);
+            params[n] = ptr_ty;
+            args[n++] = list_slot;
+        }
+        str_slot = entry_alloca(g, str_ty, "rtstr");
+        params[n] = ptr_ty;
+        args[n++] = str_slot;
+    }
+
+    LLVMTypeRef fn_ty = nullptr;
+    LLVMValueRef fn = lg_get_rt_fn(g->mod, g->ctx, call->symbol, ret_ty, params, n, &fn_ty);
+    LLVMValueRef ret = LLVMBuildCall2(g->builder, fn_ty, fn, args, n,
+                                      call->ret == RTCALL_UNIT ? "" : "rt");
+    if (str_slot == nullptr) {
+        return call->ret == RTCALL_UNIT ? nullptr : ret;
+    }
+
+    LLVMTypeRef res_ty = lg_llvm_type_of(g, in->type);
+    if (res_ty == nullptr) {
+        return nullptr;
+    }
+    LLVMValueRef res = entry_alloca(g, res_ty, "rtres");
+    LLVMBuildStore(g->builder, LLVMConstNull(res_ty), res);
+    LLVMValueRef failed =
+        LLVMBuildICmp(g->builder, LLVMIntEQ, ret, LLVMConstInt(i8_ty, 0, 0), "rterr");
+    LLVMBuildStore(g->builder, LLVMBuildZExt(g->builder, failed, i8_ty, "rttag"),
+                   LLVMBuildStructGEP2(g->builder, res_ty, res, 0, "rttagp"));
+    LLVMValueRef payload = LLVMBuildStructGEP2(g->builder, res_ty, res, 1, "rtpay");
+
+    LLVMBasicBlockRef ok_bb = nullptr;
+    LLVMBasicBlockRef done_bb = nullptr;
+    if (list_slot != nullptr) {
+        LLVMBasicBlockRef err_bb = LLVMAppendBasicBlockInContext(g->ctx, g->cur_fn, "rt.err");
+        ok_bb = LLVMAppendBasicBlockInContext(g->ctx, g->cur_fn, "rt.ok");
+        done_bb = LLVMAppendBasicBlockInContext(g->ctx, g->cur_fn, "rt.done");
+        LLVMBuildCondBr(g->builder, failed, err_bb, ok_bb);
+        LLVMPositionBuilderAtEnd(g->builder, err_bb);
+    }
+    LLVMBuildStore(g->builder, LLVMBuildLoad2(g->builder, str_ty, str_slot, "rtsv"), payload);
+    if (list_slot != nullptr) {
+        LLVMBuildBr(g->builder, done_bb);
+        LLVMPositionBuilderAtEnd(g->builder, ok_bb);
+        LLVMBuildStore(g->builder, LLVMBuildLoad2(g->builder, ptr_ty, list_slot, "rtlv"), payload);
+        LLVMBuildBr(g->builder, done_bb);
+        LLVMPositionBuilderAtEnd(g->builder, done_bb);
+    }
+    return LLVMBuildLoad2(g->builder, res_ty, res, "rtval");
+}
+
 bool lg_emit_heap_inst(gen_t *g, const ir_fn_t *fn, const ir_inst_t *in, LLVMValueRef *out_val) {
     LLVMValueRef out = nullptr;
     switch (in->op) {
@@ -690,6 +792,9 @@ bool lg_emit_heap_inst(gen_t *g, const ir_fn_t *fn, const ir_inst_t *in, LLVMVal
         out = LLVMBuildLoad2(g->builder, res_ty, rslot, "pvalres");
         break;
     }
+    case IR_RTCALL:
+        out = emit_rtcall(g, in);
+        break;
     default:
         return false;
     }

@@ -352,6 +352,13 @@ bool region_solve_points_to(fn_ctx_t *ctx, const call_summary_t *summaries, regi
                         }
                     }
                     break;
+                case IR_RTCALL:
+                    if (in->result < fn->nvalues && ir_type_is_rc_capable(mod, in->type) &&
+                        !is_rc_val[in->result]) {
+                        is_rc_val[in->result] = true;
+                        changed = true;
+                    }
+                    break;
                 case IR_MAP_KEYS:
                 case IR_MAP_VALUES:
                 case IR_MAP_ENTRIES:
