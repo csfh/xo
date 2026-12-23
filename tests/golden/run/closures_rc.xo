@@ -2,6 +2,7 @@
 ; strings in loops, lists captured by nested closures, and closures in shape lists.
 
 / std/io
+/ std/collections/map
 
 ; RC string closure created and discarded in a loop
 $ make_greeter = (prefix) {
@@ -73,3 +74,51 @@ $ make_reassigned = (flag) {
 $ c1 = make_reassigned(|)
 $ c2 = make_reassigned(_)
 io.print("{c1(7)}|{c2(7)}")
+
+; Bug 1: mutable closure in a list, called, reassigned to a literal, then appended.
+$ mk1 = (s) {
+  ^ (t) {
+    ^ "{s}{t}"
+  }
+}
+~ cb1 = mk1("a")
+~ fns1 = [cb1]
+$ r1 = cb1("2")
+~ cb1 = (t) {
+  ^ "lit{t}"
+}
+~ fns1[] = cb1
+io.print("{r1}|{fns1[0]('1')}|{fns1[1]('3')}")
+
+; Bug 2: mutable `~` binding holding a function literal stored in a list and a map.
+~ cb2 = (t) {
+  ^ "lit{t}"
+}
+~ fns2 = [cb2]
+$ fmap = map.make()
+fmap.put("k", cb2)
+~ mres = ""
+| fmap.get("k") {
+  $ f {
+    ~ mres = f("m")
+  }
+  : {
+    ~ mres = "miss"
+  }
+}
+io.print("{fns2[0]('1')}|{mres}")
+
+; Bug 3: reassigning a parameter that holds a named function (before/after call, conditional).
+$ inc = (x) {
+  ^ x + 1
+}
+$ apply_reassign = (cb, flag) {
+  $ first = cb(10)
+  ? flag {
+    ~ cb = (x) {
+      ^ x + 2
+    }
+  }
+  ^ first + cb(10)
+}
+io.print("{apply_reassign(inc, |)}|{apply_reassign(inc, _)}")

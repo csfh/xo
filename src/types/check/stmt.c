@@ -29,6 +29,27 @@ void ck_check_block(checker_t *k, node_id_t id) {
     }
 }
 
+/* Records a widened type hint for a slot in the active instance and schedules a re-check. */
+static void record_slot_hint(checker_t *k, symbol_id_t symbol, type_id_t hint) {
+    const symbol_t *sym = &k->c->names.symbols.items[symbol];
+    if (sym->fn != k->inst->key.fn.node || sym->slot.index >= k->inst->nslots) {
+        return;
+    }
+    if (k->inst->slot_hints == nullptr) {
+        k->inst->slot_hints = ck_alloc_u32(k->c->arena, k->inst->nslots);
+        if (k->inst->slot_hints == nullptr) {
+            ck_set_oom(k);
+            return;
+        }
+        ck_fill_u32(k->inst->slot_hints, k->inst->nslots, TYPE_NONE);
+    }
+    if (k->inst->slot_hints[sym->slot.index] != hint) {
+        k->inst->slot_hints[sym->slot.index] = hint;
+        k->field_progress = true;
+        ck_saw_unknown(k);
+    }
+}
+
 /* Reports at `at` when a value of type `value` cannot be stored in `target`. */
 void ck_check_assign_types(checker_t *k, node_id_t at, symbol_id_t symbol, type_id_t target,
                                type_id_t value) {
@@ -41,19 +62,7 @@ void ck_check_assign_types(checker_t *k, node_id_t at, symbol_id_t symbol, type_
         if (sym->fn == k->inst->key.fn.node) {
             k->inst->slot_types[sym->slot.index] = sunified;
         }
-        if (k->sym_hints == nullptr) {
-            k->sym_hints = ck_alloc_u32(k->c->arena, k->c->names.symbols.len);
-            if (k->sym_hints == nullptr) {
-                ck_set_oom(k);
-                return;
-            }
-            ck_fill_u32(k->sym_hints, k->c->names.symbols.len, TYPE_NONE);
-        }
-        if (k->sym_hints[symbol] != sunified) {
-            k->sym_hints[symbol] = sunified;
-            k->field_progress = true;
-            ck_saw_unknown(k);
-        }
+        record_slot_hint(k, symbol, sunified);
         return;
     }
     if (sunified == TYPE_ERROR) {
@@ -76,21 +85,8 @@ void ck_check_assign_types(checker_t *k, node_id_t at, symbol_id_t symbol, type_
             if (sym->fn == k->inst->key.fn.node) {
                 k->inst->slot_types[sym->slot.index] = unified;
             }
-            if (k->sym_hints == nullptr) {
-                k->sym_hints = ck_alloc_u32(k->c->arena, k->c->names.symbols.len);
-                if (k->sym_hints == nullptr) {
-                    ck_set_oom(k);
-                    return;
-                }
-                ck_fill_u32(k->sym_hints, k->c->names.symbols.len, TYPE_NONE);
-            }
-            type_id_t prev_hint = k->sym_hints[symbol];
             type_id_t unwrapped = ck_unwrap_pending(k, unified);
-            if (prev_hint != unwrapped) {
-                k->sym_hints[symbol] = unwrapped;
-                k->field_progress = true;
-                ck_saw_unknown(k);
-            }
+            record_slot_hint(k, symbol, unwrapped);
             if (type_is_closure(&k->c->types, unwrapped)) {
                 const ast_node_t *stmt = ast_get(k->c->ast, at);
                 node_id_t rhs = stmt != nullptr ? stmt->b : NODE_NONE;
@@ -700,9 +696,13 @@ static void check_bind_item(checker_t *k, ast_kind_t stmt_kind, node_id_t id) {
         ck_clear_joined_sym(k, symbol);
         return;
     }
-    type_id_t shint = (k->sym_hints != nullptr && symbol != SYMBOL_NONE)
-                          ? ck_unwrap_pending(k, k->sym_hints[symbol])
-                          : TYPE_NONE;
+    type_id_t shint = TYPE_NONE;
+    if (k->inst->slot_hints != nullptr && symbol != SYMBOL_NONE) {
+        const symbol_t *sym = &k->c->names.symbols.items[symbol];
+        if (sym->fn == k->inst->key.fn.node && sym->slot.index < k->inst->nslots) {
+            shint = ck_unwrap_pending(k, k->inst->slot_hints[sym->slot.index]);
+        }
+    }
     type_id_t type = TYPE_ERROR;
     if (item->b != NODE_NONE) {
         type = stmt_kind == AST_HASH_BIND ? ck_check_expr_hint(k, item->b, shint)

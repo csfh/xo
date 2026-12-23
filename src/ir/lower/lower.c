@@ -196,7 +196,28 @@ static void lower_fn(lower_t *l, const fn_instance_t *inst, ir_fn_t *fn) {
         }
     }
 
-    /* Record parameter slots in ABI order (receiver first for methods). */
+    /*
+     * Record parameter slots in ABI order (receiver first for methods).
+     * When a parameter's local slot was widened by a reassignment in the body
+     * (e.g. `fn#N` -> `TYPE_KIND_CLOSURE`, or shape -> `TYPE_KIND_UNION`),
+     * keep the ABI parameter slot at `inst->key.args[p]` and initialize the
+     * widened local slot at function entry.
+     */
+    typedef struct widened_param_t {
+        ir_slot_id_t abi_slot;
+        ir_slot_id_t local_slot;
+        node_id_t pnode;
+        type_id_t abi_ty;
+        type_id_t local_ty;
+    } widened_param_t;
+    widened_param_t *widened = nullptr;
+    uint32_t nwidened = 0;
+
+    node_id_t body_id = l->is_main ? 0 : info->body;
+    uint32_t body_scope = body_id < l->check->ast->nodes.len
+                              ? l->check->names.scope_of[body_id]
+                              : UINT32_MAX;
+
     if (!l->is_main && inst->key.nargs > 0) {
         fn->params = arena_alloc(l->arena, inst->key.nargs * sizeof *fn->params);
         if (fn->params == nullptr) {
@@ -213,7 +234,44 @@ static void lower_fn(lower_t *l, const fn_instance_t *inst, ir_fn_t *fn) {
             if (sym_id == SYMBOL_NONE) {
                 continue;
             }
-            fn->params[p++] = l->check->names.symbols.items[sym_id].slot.index;
+            ir_slot_id_t local_slot = l->check->names.symbols.items[sym_id].slot.index;
+            type_id_t abi_ty = inst->key.args[p];
+            type_id_t local_ty =
+                local_slot < inst->nslots ? inst->slot_types[local_slot] : abi_ty;
+            if (abi_ty != local_ty &&
+                (type_is_closure(&l->check->types, local_ty) ||
+                 type_is_union(&l->check->types, local_ty))) {
+                ir_slot_t abi_sl = {
+                    .type = abi_ty,
+                    .scope_id = body_scope,
+                    .kind = BIND_PARAM,
+                    .alloc_kind = IR_ALLOC_NONE,
+                    .alloc_scope = UINT32_MAX,
+                };
+                ir_slot_id_t abi_slot = (ir_slot_id_t)fn->slots.len;
+                if (!array_push(l->arena, &fn->slots, abi_sl)) {
+                    l->oom = true;
+                    return;
+                }
+                fn->slots.items[local_slot].kind = BIND_TILDE;
+                fn->params[p++] = abi_slot;
+                if (widened == nullptr) {
+                    widened = arena_alloc(l->arena, inst->key.nargs * sizeof *widened);
+                    if (widened == nullptr) {
+                        l->oom = true;
+                        return;
+                    }
+                }
+                widened[nwidened++] = (widened_param_t){
+                    .abi_slot = abi_slot,
+                    .local_slot = local_slot,
+                    .pnode = pnodes.items[i],
+                    .abi_ty = abi_ty,
+                    .local_ty = local_ty,
+                };
+            } else {
+                fn->params[p++] = local_slot;
+            }
         }
         fn->nparams = p;
     }
@@ -232,10 +290,6 @@ static void lower_fn(lower_t *l, const fn_instance_t *inst, ir_fn_t *fn) {
     }
 
     l->cur_bb = lw_new_block(l, "entry");
-    node_id_t body_id = l->is_main ? 0 : info->body;
-    uint32_t body_scope = body_id < l->check->ast->nodes.len
-                              ? l->check->names.scope_of[body_id]
-                              : UINT32_MAX;
     bool pushed = false;
     if (body_scope != UINT32_MAX) {
         if (!array_push(l->arena, &l->scope_stack, body_scope)) {
@@ -244,6 +298,26 @@ static void lower_fn(lower_t *l, const fn_instance_t *inst, ir_fn_t *fn) {
         }
         lw_emit_scope_enter(l, body_scope);
         pushed = true;
+    }
+    for (uint32_t w = 0; w < nwidened; w++) {
+        widened_param_t wp = widened[w];
+        l->node = wp.pnode;
+        if (type_is_closure(&l->check->types, wp.local_ty) &&
+            type_fn_node(&l->check->types, wp.abi_ty) != NODE_NONE) {
+            instance_id_t target = lw_cur_call_target(l, wp.pnode);
+            if (target == INSTANCE_NONE || target >= l->check->instances.len) {
+                lw_fail(l, "missing closure target for parameter node #%" PRIu32
+                           " in instance %" PRIu32,
+                        wp.pnode, inst->id);
+                return;
+            }
+            ir_val_t cv = lw_emit_closure_new_for(l, target, wp.local_ty);
+            lw_emit_store_slot(l, wp.local_slot, cv);
+        } else if (type_is_union(&l->check->types, wp.local_ty)) {
+            ir_val_t raw = lw_emit_load_slot(l, wp.abi_slot, wp.abi_ty);
+            ir_val_t wrapped = lw_maybe_wrap_sum(l, raw, wp.abi_ty, wp.local_ty);
+            lw_emit_store_slot(l, wp.local_slot, wrapped);
+        }
     }
     const ast_node_t *self_node = ast_get(l->check->ast, info->node);
     if (!l->is_main && self_node != nullptr && self_node->kind == AST_CONTRACT) {

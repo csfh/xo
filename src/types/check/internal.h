@@ -162,7 +162,7 @@ typedef struct checker_t {
     closure_spawn_array_t closure_spawns;
 
     /* Per-symbol callable/union type hint (for `~` promotion across re-checks). */
-    type_id_t *sym_hints;
+    /* Per-symbol widened type hints now live per-instance on `fn_instance_t.slot_hints`. */
 
     /* Active `% Shape` match-arm subject narrowings (innermost last). */
     narrow_array_t narrow_stack;

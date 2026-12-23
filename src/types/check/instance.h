@@ -162,6 +162,13 @@ typedef struct fn_instance_t {
     /* Per frame slot of the function: the type of the binding in it. */
     type_id_t *slot_types;
 
+    /*
+     * Per frame slot: widened type hint (union or closure) recorded by a later
+     * reassignment in this instance, applied on re-check so earlier uses and
+     * parameter slots agree on the widened type. Allocated lazily; NULL until needed.
+     */
+    type_id_t *slot_hints;
+
     /* Number of entries in `slot_types`. */
     uint32_t nslots;
 

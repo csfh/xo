@@ -297,6 +297,21 @@ static check_t check_common(arena_t *arena, const ast_t *ast,
     ck_check_purity(&k);
     check_shape_cycles(&k);
 
+    /*
+     * Transient errors from an earlier fixpoint pass are cleared when an
+     * instance is re-checked (`inst->diags.len = 0`). Recompute `has_errors`
+     * from the surviving diagnostics so a resolved program cannot exit 1
+     * silently with no messages.
+     */
+    bool has_diags = c.names.has_errors || k.persist.len > 0;
+    for (size_t i = 0; i < c.instances.len && !has_diags; i++) {
+        const fn_instance_t *inst = c.instances.items[i];
+        if (inst->kept.len > 0 || inst->diags.len > 0) {
+            has_diags = true;
+        }
+    }
+    c.has_errors = has_diags;
+
     if (diags != nullptr && !c.oom) {
         map_t seen;
         map_init(&seen, arena);

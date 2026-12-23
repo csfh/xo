@@ -103,11 +103,32 @@ static void check_pass(checker_t *k, fn_instance_t *inst) {
             if (ck_type_has_pending(&k->c->types, pty)) {
                 ck_saw_unknown(k);
             }
+            type_id_t slot_ty = pty;
             symbol_id_t symbol = names->symbol_of[params.items[i]];
             if (symbol != SYMBOL_NONE && names->symbols.items[symbol].decl == params.items[i]) {
-                inst->slot_types[names->symbols.items[symbol].slot.index] = pty;
+                uint32_t slot = names->symbols.items[symbol].slot.index;
+                type_id_t shint = (inst->slot_hints != nullptr && slot < inst->nslots)
+                                      ? ck_unwrap_pending(k, inst->slot_hints[slot])
+                                      : TYPE_NONE;
+                if (shint != TYPE_NONE && shint != pty) {
+                    if (type_is_closure(&k->c->types, shint) &&
+                        (type_fn_node(&k->c->types, pty) != NODE_NONE ||
+                         type_is_fn_pending(&k->c->types, pty))) {
+                        type_id_t coerced =
+                            ck_coerce_expr_to_closure(k, params.items[i], pty, shint);
+                        if (coerced == shint) {
+                            slot_ty = shint;
+                        }
+                    } else if (type_is_union(&k->c->types, shint)) {
+                        type_id_t sunified = ck_unify_shape_types(k, shint, pty);
+                        if (sunified == shint) {
+                            slot_ty = shint;
+                        }
+                    }
+                }
+                inst->slot_types[slot] = slot_ty;
             }
-            ck_set_type(k, params.items[i], pty);
+            ck_set_type(k, params.items[i], slot_ty);
         }
         for (uint32_t i = 0; i < info->captures.len && i < inst->key.ncaps; i++) {
             type_id_t cty = ck_unwrap_pending(k, inst->key.cap_types[i]);

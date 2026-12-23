@@ -175,6 +175,18 @@ static ir_val_t lower_symbol_ref(lower_t *l, node_id_t id, symbol_id_t sym_id, t
         }
         return lw_emit_const_fn(l, ty, INSTANCE_NONE);
     }
+    if (type_is_closure(&l->check->types, ty) &&
+        sym->fn == l->inst->key.fn.node && sym->slot.index < l->inst->nslots &&
+        is_fn_type(l, l->inst->slot_types[sym->slot.index])) {
+        /*
+         * A mutable `~` binding or parameter whose slot holds a static
+         * `TYPE_KIND_FN` was coerced at this use site to an erased
+         * `TYPE_KIND_CLOSURE` (e.g. `~ cb = (t) { ... }; ~ xs = [cb]`).
+         * Materialize the closure value from the coerced target instead of
+         * emitting a mismatched `load` of the `fn#N` slot.
+         */
+        return lower_fn_value(l, id, ty);
+    }
     if (is_fn_type(l, ty)) {
         /* Parameter or binding holding a capturing TYPE_KIND_FN closure struct. */
         node_id_t fn_node = type_fn_node(&l->check->types, ty);

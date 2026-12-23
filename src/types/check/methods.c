@@ -548,11 +548,27 @@ void ck_check_field_assign(checker_t *k, const ast_node_t *node) {
     }
 
     if (last_is_index) {
+        cur_ty = ck_unwrap_pending(k, cur_ty);
         type_id_t val_ty = ck_check_effect_assigned(k, node->b, cur_ty);
+        val_ty = ck_unwrap_pending(k, val_ty);
         if (type_is_closure(&k->c->types, cur_ty) &&
             (type_fn_node(&k->c->types, val_ty) != NODE_NONE ||
              type_is_fn_pending(&k->c->types, val_ty))) {
             val_ty = ck_coerce_expr_to_closure(k, node->b, val_ty, cur_ty);
+        } else if (ck_is_callable_type(&k->c->types, cur_ty) &&
+                   ck_is_callable_type(&k->c->types, val_ty) &&
+                   cur_ty != val_ty) {
+            type_id_t unified = ck_unify_callable(k, node->b, cur_ty, val_ty);
+            if (unified == TYPE_ERROR) {
+                val_ty = TYPE_ERROR;
+            } else if (unified == TYPE_UNKNOWN) {
+                val_ty = TYPE_UNKNOWN;
+            } else {
+                val_ty = cur_ty;
+                if (type_is_closure(&k->c->types, unified)) {
+                    ck_saw_unknown(k);
+                }
+            }
         }
         if (!type_is_sentinel(cur_ty) && !type_is_sentinel(val_ty) && val_ty != cur_ty) {
             char a[32];
