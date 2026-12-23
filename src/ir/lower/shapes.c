@@ -5,7 +5,11 @@
 #include "ir/lower/internal.h"
 
 ir_val_t lw_lower_named_struct(lower_t *l, node_id_t id, const ast_node_t *node, type_id_t ty) {
-    shape_id_t sid = l->check->names.shape_of[id];
+    const ast_t *ast = lw_cur_ast(l);
+    shape_id_t sid = type_shape_id(&l->check->types, ty);
+    if (sid == SHAPE_NONE && l->hole_ast == nullptr) {
+        sid = l->check->names.shape_of[id];
+    }
     if (sid == SHAPE_NONE || (size_t)sid >= l->check->names.shapes.len) {
         lw_fail(l, "missing shape for struct literal #%" PRIu32, id);
         return IR_VAL_NONE;
@@ -21,15 +25,15 @@ ir_val_t lw_lower_named_struct(lower_t *l, node_id_t id, const ast_node_t *node,
         return IR_VAL_NONE;
     }
 
-    const ast_node_t *obj = ast_get(l->check->ast, node->b);
+    const ast_node_t *obj = ast_get(ast, node->b);
     if (obj != nullptr && obj->kind == AST_OBJECT) {
-        node_list_t fields = ast_kids(l->check->ast, node->b);
+        node_list_t fields = ast_kids(ast, node->b);
         for (uint32_t i = 0; i < fields.len; i++) {
-            const ast_node_t *f = ast_get(l->check->ast, fields.items[i]);
+            const ast_node_t *f = ast_get(ast, fields.items[i]);
             if (f == nullptr || f->kind != AST_OBJ_FIELD) {
                 continue;
             }
-            str_t key = ast_node_text(l->check->ast, f->a);
+            str_t key = ast_node_text(ast, f->a);
             const shape_member_t *mem = resolve_find_member(&l->check->names, sid, key);
             if (mem == nullptr || mem->kind != MEMBER_FIELD) {
                 lw_fail(l, "invalid field '%.*s' in shape '%.*s'", STR_ARG(key),
@@ -60,8 +64,11 @@ ir_val_t lw_lower_named_struct(lower_t *l, node_id_t id, const ast_node_t *node,
         }
         type_id_t ft = check_field_type(l->check, sid, mem->field_index);
         type_id_t dummy = TYPE_NONE;
-        type_id_t v = lw_lower_const_expr(l, mem->default_expr, type_is_int(ft) ? ft : TYPE_NONE,
+        const ast_t *saved_hole = l->hole_ast;
+        l->hole_ast = nullptr;
+        ir_val_t v = lw_lower_const_expr(l, mem->default_expr, type_is_int(ft) ? ft : TYPE_NONE,
                                       &dummy);
+        l->hole_ast = saved_hole;
         if (l->oom || l->error != nullptr) {
             return IR_VAL_NONE;
         }

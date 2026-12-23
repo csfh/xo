@@ -1049,6 +1049,11 @@ static void check_match(checker_t *k, node_id_t id, const ast_node_t *node) {
             continue;
         }
         if (arm->kind == AST_ARM_COND) {
+            if (is_shp && !ck_sum_supports_eq(k, subject)) {
+                REPORT(k, arm_id,
+                       "operator '==' is not supported on %s (contains non-comparable variant)",
+                       ck_tname(k, subject, a));
+            }
             node_list_t conds = ast_kids(k->c->ast, arm_id);
             for (uint32_t j = 0; j < conds.len; j++) {
                 type_id_t type = ck_check_assigned(k, conds.items[j], subject);

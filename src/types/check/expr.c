@@ -68,9 +68,6 @@ type_id_t ck_check_binary(checker_t *k, node_id_t id, const ast_node_t *node) {
             if (sides[i] == TYPE_STR) {
                 REPORT(k, id, "operator '%.*s' needs %s, found str", STR_ARG(op),
                        ck_class_needs(cls));
-            } else if (type_is_shape(&k->c->types, sides[i])) {
-                REPORT(k, id, "operator '%.*s' on shape %s is not supported yet", STR_ARG(op),
-                       ck_tname(k, sides[i], a));
             } else if (type_is_list(&k->c->types, sides[i])) {
                 REPORT(k, id, "operator '%.*s' on list %s is not supported yet", STR_ARG(op),
                        ck_tname(k, sides[i], a));
@@ -92,18 +89,12 @@ type_id_t ck_check_binary(checker_t *k, node_id_t id, const ast_node_t *node) {
         for (int i = 0; i < 2; i++) {
             if (type_is_list(&k->c->types, sides[i]) &&
                 !ck_list_supports_eq(&k->c->types, sides[i])) {
-                type_id_t elem = sides[i];
-                while (type_is_list(&k->c->types, elem)) {
-                    elem = type_list_elem(&k->c->types, elem);
-                }
-                if (type_is_task(&k->c->types, elem)) {
-                    REPORT(k, id, "cannot compare task handles");
-                } else {
-                    REPORT(k, id, "equality on lists of shapes is not supported yet");
-                }
+                REPORT(k, id, "cannot compare task handles");
                 return failed;
             }
-            if ((type_is_sum(&k->c->types, sides[i]) ||
+            if ((type_is_shape(&k->c->types, sides[i]) ||
+                 type_is_list(&k->c->types, sides[i]) ||
+                 type_is_sum(&k->c->types, sides[i]) ||
                  type_is_tuple(&k->c->types, sides[i]) ||
                  ck_is_map_like(&k->c->types, sides[i])) &&
                 !ck_sum_supports_eq(k, sides[i])) {

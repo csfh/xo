@@ -63,6 +63,26 @@ static type_id_t const_expr_type(lower_t *l, node_id_t id, type_id_t int_hint) {
         }
         return const_expr_type(l, node->a, int_hint);
     }
+    case AST_NAMED_STRUCT: {
+        shape_id_t sid = l->check->names.shape_of[id];
+        if (sid == SHAPE_NONE || (size_t)sid >= l->check->names.shapes.len) {
+            return TYPE_NONE;
+        }
+        return lw_lookup_shape_type(l, sid);
+    }
+    case AST_FIELD: {
+        type_id_t base_ty = const_expr_type(l, node->a, TYPE_NONE);
+        if (!type_is_shape(&l->check->types, base_ty)) {
+            return TYPE_NONE;
+        }
+        shape_id_t sid = type_shape_id(&l->check->types, base_ty);
+        str_t fname = ast_node_text(ast, node->b);
+        const shape_member_t *mem = resolve_find_member(&l->check->names, sid, fname);
+        if (mem == nullptr || mem->kind != MEMBER_FIELD) {
+            return TYPE_NONE;
+        }
+        return check_field_type(l->check, sid, mem->field_index);
+    }
     case AST_IDENT: {
         symbol_id_t sym_id = l->check->names.symbol_of[id];
         if (sym_id == SYMBOL_NONE) {
@@ -232,6 +252,120 @@ ir_val_t lw_lower_const_expr(lower_t *l, node_id_t id, type_id_t int_hint, type_
             *ty_out = res_ty;
         }
         return lw_emit_binop(l, op, op_ty, res_ty, lhs, rhs);
+    }
+    case AST_NAMED_STRUCT: {
+        shape_id_t sid = l->check->names.shape_of[id];
+        if (sid == SHAPE_NONE || (size_t)sid >= l->check->names.shapes.len) {
+            lw_fail(l, "missing shape for constant struct literal #%" PRIu32, id);
+            return IR_VAL_NONE;
+        }
+        type_id_t ty = lw_lookup_shape_type(l, sid);
+        const shape_info_t *shape = &l->check->names.shapes.items[sid];
+        ir_val_t *field_vals = shape->nfields > 0
+                                   ? arena_alloc_zeroed(l->arena, shape->nfields * sizeof *field_vals)
+                                   : nullptr;
+        bool *set = shape->nfields > 0
+                        ? arena_alloc_zeroed(l->arena, shape->nfields * sizeof *set)
+                        : nullptr;
+        if (shape->nfields > 0 && (field_vals == nullptr || set == nullptr)) {
+            l->oom = true;
+            return IR_VAL_NONE;
+        }
+        const ast_node_t *obj = ast_get(ast, node->b);
+        if (obj != nullptr && obj->kind == AST_OBJECT) {
+            node_list_t fields = ast_kids(ast, node->b);
+            for (uint32_t i = 0; i < fields.len; i++) {
+                const ast_node_t *f = ast_get(ast, fields.items[i]);
+                if (f == nullptr || f->kind != AST_OBJ_FIELD) {
+                    continue;
+                }
+                str_t key = ast_node_text(ast, f->a);
+                const shape_member_t *mem = resolve_find_member(&l->check->names, sid, key);
+                if (mem == nullptr || mem->kind != MEMBER_FIELD) {
+                    lw_fail(l, "invalid field '%.*s' in constant shape '%.*s'", STR_ARG(key),
+                            STR_ARG(shape->name));
+                    return IR_VAL_NONE;
+                }
+                type_id_t ft = check_field_type(l->check, sid, mem->field_index);
+                type_id_t ety = TYPE_NONE;
+                ir_val_t v = lw_lower_const_expr(l, f->b, type_is_int(ft) ? ft : TYPE_NONE, &ety);
+                if (l->oom || l->error != nullptr) {
+                    return IR_VAL_NONE;
+                }
+                v = lw_maybe_wrap_sum(l, v, ety, ft);
+                field_vals[mem->field_index] = v;
+                set[mem->field_index] = true;
+            }
+        }
+        for (size_t i = 0; i < shape->members.len; i++) {
+            const shape_member_t *mem = &shape->members.items[i];
+            if (mem->kind != MEMBER_FIELD || set[mem->field_index]) {
+                continue;
+            }
+            if (mem->default_expr == NODE_NONE) {
+                lw_fail(l, "missing required field '%.*s' in constant shape '%.*s'",
+                        STR_ARG(mem->name), STR_ARG(shape->name));
+                return IR_VAL_NONE;
+            }
+            type_id_t ft = check_field_type(l->check, sid, mem->field_index);
+            type_id_t ety = TYPE_NONE;
+            ir_val_t v = lw_lower_const_expr(l, mem->default_expr,
+                                             type_is_int(ft) ? ft : TYPE_NONE, &ety);
+            if (l->oom || l->error != nullptr) {
+                return IR_VAL_NONE;
+            }
+            v = lw_maybe_wrap_sum(l, v, ety, ft);
+            field_vals[mem->field_index] = v;
+        }
+        uint32_t arg_start = (uint32_t)l->fn->args.len;
+        for (uint32_t f = 0; f < shape->nfields; f++) {
+            if (!array_push(l->arena, &l->fn->args, field_vals[f])) {
+                l->oom = true;
+                return IR_VAL_NONE;
+            }
+        }
+        if (ty_out != nullptr) {
+            *ty_out = ty;
+        }
+        ir_inst_t in = {
+            .op = IR_STRUCT_INIT,
+            .tok_op = TOK_EOF,
+            .type = ty,
+            .aux_type = TYPE_NONE,
+            .struct_init = {.shape = sid, .arg_start = arg_start, .arg_count = shape->nfields},
+        };
+        return lw_check_shape(l, sid, ty, lw_emit_inst(l, in, true));
+    }
+    case AST_FIELD: {
+        type_id_t base_ty = TYPE_NONE;
+        ir_val_t base = lw_lower_const_expr(l, node->a, TYPE_NONE, &base_ty);
+        if (l->oom || l->error != nullptr) {
+            return IR_VAL_NONE;
+        }
+        if (!type_is_shape(&l->check->types, base_ty)) {
+            lw_fail(l, "field access on non-shape constant at node #%" PRIu32, id);
+            return IR_VAL_NONE;
+        }
+        shape_id_t sid = type_shape_id(&l->check->types, base_ty);
+        str_t fname = ast_node_text(ast, node->b);
+        const shape_member_t *mem = resolve_find_member(&l->check->names, sid, fname);
+        if (mem == nullptr || mem->kind != MEMBER_FIELD) {
+            lw_fail(l, "unknown field '%.*s' on constant shape at node #%" PRIu32,
+                    STR_ARG(fname), id);
+            return IR_VAL_NONE;
+        }
+        type_id_t fty = check_field_type(l->check, sid, mem->field_index);
+        if (ty_out != nullptr) {
+            *ty_out = fty;
+        }
+        ir_inst_t in = {
+            .op = IR_FIELD_GET,
+            .tok_op = TOK_EOF,
+            .type = fty,
+            .aux_type = base_ty,
+            .field_get = {.base = base, .shape = sid, .field_index = mem->field_index},
+        };
+        return lw_emit_inst(l, in, true);
     }
     case AST_IDENT: {
         symbol_id_t sym_id = l->check->names.symbol_of[id];

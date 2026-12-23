@@ -183,6 +183,11 @@ type_id_t ck_constant_type(checker_t *k, symbol_id_t symbol) {
     if (enter_scratch) {
         k->depth = saved_depth;
     }
+    if (type == TYPE_UNKNOWN) {
+        ck_saw_unknown(k);
+        res_type = TYPE_UNKNOWN;
+        goto restore;
+    }
     if (type_is_sentinel(type)) {
         type = TYPE_ERROR;
     }
@@ -346,6 +351,9 @@ static bool sum_eq_rec(const checker_t *k, type_id_t ty, uint32_t depth) {
     if (depth > 64) {
         return false;
     }
+    if (ty == TYPE_UNKNOWN) {
+        return true;
+    }
     const type_table_t *types = &k->c->types;
     if (ty == TYPE_UNIT || type_is_primitive(ty) || ty == TYPE_STR) {
         return true;
@@ -456,12 +464,12 @@ type_id_t ck_unify_shape_types(checker_t *k, type_id_t a, type_id_t b) {
     return u;
 }
 
-/* True when a list type supports deep equality (rejects lists of shapes and task handles). */
+/* True when a list type supports deep equality (rejects lists of task handles). */
 bool ck_list_supports_eq(const type_table_t *types, type_id_t ty) {
     while (type_is_list(types, ty)) {
         ty = type_list_elem(types, ty);
     }
-    return !type_is_shape(types, ty) && !type_is_task(types, ty);
+    return !type_is_task(types, ty);
 }
 
 bool ck_class_accepts(const type_table_t *types, op_class_t cls, type_id_t type) {
@@ -477,7 +485,7 @@ bool ck_class_accepts(const type_table_t *types, op_class_t cls, type_id_t type)
     case OPS_EQUALITY:
         return type_is_primitive(type) || type == TYPE_STR || type_is_list(types, type) ||
                ck_is_map_like(types, type) || type_is_tuple(types, type) ||
-               type_is_sum(types, type);
+               type_is_sum(types, type) || type_is_shape(types, type);
     }
     return false;
 }

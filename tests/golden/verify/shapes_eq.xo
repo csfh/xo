@@ -1,0 +1,16 @@
+; Verify tests for structural shape equality in contracts.
+
+% point {
+  ~ x = 0
+  ~ y = 0
+}
+
+$ same_point = (a, b) [
+  ? a == b,
+  ^ . == a.x
+] {
+  ^ b.x
+}
+
+$ p = point{ x: 3, y: 4 }
+$ r = same_point(p, point{ x: 3, y: 4 })

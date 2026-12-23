@@ -123,6 +123,7 @@ for name in \
     shape_copy \
     shape_return \
     shape_empty \
+    shapes_eq_const \
     strings \
     str_match \
     str_shapes \
@@ -269,6 +270,7 @@ for name in \
     effects_rc \
     effects_top_err \
     closures_rc \
+    shapes_eq_const \
     closure_result \
     option \
     map \

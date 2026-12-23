@@ -1,0 +1,52 @@
+; Check tests for shape equality, ordering/arithmetic diagnostics, and # shape constants.
+
+% point {
+  ~ x = 0
+  ~ y = 0
+}
+
+% other {
+  ~ x = 0
+}
+
+% fn_box {
+  $ f
+}
+
+% line {
+  ~ a = point{ x: 1, y: 2 }
+  ~ b = point{ x: 3, y: 4 }
+}
+
+# P = point{ x: 1, y: 2 }
+# Q = point{ x: 1, y: 2 }
+# L = line{ a: P }
+# N = P.x
+# SAME = P == Q
+
+$ rt = 5
+# BAD = point{ x: rt }
+
+$ p = point{ x: 1 }
+$ q = point{ x: 2 }
+$ o = other{ x: 1 }
+$ c1 = p == o
+$ c2 = p < q
+$ c3 = p + q
+
+$ id = (x) {
+  ^ x
+}
+$ fb1 = fn_box{ f: id }
+$ fb2 = fn_box{ f: id }
+$ used = fb1.f(1)
+$ c4 = fb1 == fb2
+$ c5 = [fb1] == [fb2]
+| fb1 {
+  fb2 {
+    $ k = 1
+  }
+  : {
+    $ k = 2
+  }
+}

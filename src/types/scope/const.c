@@ -63,6 +63,26 @@ node_id_t sc_non_constant(const resolver_t *r, node_id_t id) {
         node_id_t left = sc_non_constant(r, node->a);
         return left != NODE_NONE ? left : sc_non_constant(r, node->b);
     }
+    case AST_FIELD:
+        return sc_non_constant(r, node->a);
+    case AST_NAMED_STRUCT: {
+        const ast_node_t *obj = ast_get(r->ast, node->b);
+        if (obj == nullptr || obj->kind != AST_OBJECT) {
+            return NODE_NONE;
+        }
+        node_list_t fields = ast_kids(r->ast, node->b);
+        for (uint32_t i = 0; i < fields.len; i++) {
+            const ast_node_t *f = ast_get(r->ast, fields.items[i]);
+            if (f == nullptr || f->kind != AST_OBJ_FIELD) {
+                continue;
+            }
+            node_id_t bad = sc_non_constant(r, f->b);
+            if (bad != NODE_NONE) {
+                return bad;
+            }
+        }
+        return NODE_NONE;
+    }
     case AST_IDENT: {
         symbol_id_t symbol = r->out->symbol_of[id];
         if (symbol == SYMBOL_NONE) {

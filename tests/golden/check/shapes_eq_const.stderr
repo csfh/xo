@@ -1,0 +1,7 @@
+tests/golden/check/shapes_eq_const.xo:28:19: error: 'rt' is not a '#' constant: the value of 'BAD' must be known at compile time
+tests/golden/check/shapes_eq_const.xo:33:8: error: mismatched operand types for '==': point and other (no implicit conversion)
+tests/golden/check/shapes_eq_const.xo:34:8: error: operator '<' needs numeric operands, found point
+tests/golden/check/shapes_eq_const.xo:35:8: error: operator '+' needs numeric operands, found point
+tests/golden/check/shapes_eq_const.xo:43:8: error: operator '==' is not supported on fn_box (contains non-comparable variant)
+tests/golden/check/shapes_eq_const.xo:44:8: error: operator '==' is not supported on [fn_box] (contains non-comparable variant)
+tests/golden/check/shapes_eq_const.xo:46:3: error: operator '==' is not supported on fn_box (contains non-comparable variant)

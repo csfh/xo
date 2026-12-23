@@ -1,0 +1,90 @@
+; Structural shape equality, lists of shapes equality, match value arms, and # shape constants.
+
+/ std/io
+/ std/collections/map
+
+% empty {}
+
+% point {
+  ~ x = 0
+  ~ y = 0
+}
+
+% box {
+  ~ label = "init"
+  ~ pt = point{ x: 1, y: 2 }
+  ~ nums
+  ~ scores
+}
+
+% flt {
+  ~ v = 0.0
+}
+
+; # constants on shapes and nested shape field defaults
+# ORIGIN = point{ x: 0, y: 0 }
+# P1 = point{ x: 3, y: 4 }
+# P2 = point{ x: 3, y: 4 }
+# PX = P1.x
+# SAME_CONST = P1 == P2
+
+% seg {
+  ~ a = ORIGIN
+  ~ b = point{ x: 5, y: 6 }
+}
+# SEG = seg{ a: P1 }
+
+; Empty shapes
+io.print(empty{} == empty{})
+io.print(empty{} !== empty{})
+
+; Basic shape equality and # constants
+io.print("{PX}|{SAME_CONST}|{SEG.a.x}|{SEG.b.y}")
+~ copy = P1
+~ copy.x = 99
+io.print("{P1.x}|{copy.x}|{P1 == copy}|{P1 != copy}")
+io.print("{P1 === P2}|{P1 !== P2}")
+
+; Shapes holding RC strings, lists, and maps
+$ mk_box = (tag, n) {
+  $ m = map.make()
+  m.put("a", n)
+  m.put("b", n + 1)
+  ~ xs = [n, n + 1]
+  ^ box{ label: "lbl-" + tag, pt: point{ x: n, y: n + 1 }, nums: xs, scores: m }
+}
+$ b1 = mk_box("hi", 10)
+$ b2 = mk_box("hi", 10)
+$ b3 = mk_box("no", 10)
+io.print("{b1 == b2}|{b1 == b3}|{b1 != b3}")
+
+; NaN float fields: NaN != NaN
+$ nan = 0.0 / 0.0
+$ f1 = flt{ v: nan }
+io.print("{f1 == f1}|{f1 != f1}")
+
+; Lists of shapes and nested lists of shapes
+$ pts1 = [point{ x: 1, y: 2 }, point{ x: 3, y: 4 }]
+$ pts2 = [point{ x: 1, y: 2 }, point{ x: 3, y: 4 }]
+$ pts3 = [point{ x: 1, y: 2 }, point{ x: 3, y: 5 }]
+io.print("{pts1 == pts2}|{pts1 == pts3}")
+$ grid1 = [pts1, [ORIGIN]]
+$ grid2 = [pts2, [point{ x: 0, y: 0 }]]
+io.print(grid1 == grid2)
+
+; Match value arms on shapes (including multi-value arms and : default)
+# P3 = point{ x: 7, y: 8 }
+$ classify = (p) {
+  | p {
+    ORIGIN {
+      ^ "origin"
+    }
+    P1, P3 {
+      ^ "special"
+    }
+    : {
+      ^ "other"
+    }
+  }
+}
+io.print("{classify(point{ x: 0, y: 0 })}|{classify(point{ x: 3, y: 4 })}|{classify(point{ x: 7, y: 8 })}|{classify(point{ x: 9, y: 9 })}")

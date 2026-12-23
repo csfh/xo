@@ -1,0 +1,87 @@
+shape point
+  ~ field x: i64 (default)
+  ~ field y: i64 (default)
+shape other
+  ~ field x: i64 (default)
+shape fn_box
+  $ field f: fn(i64) -> i64
+shape line
+  ~ field a: point (default)
+  ~ field b: point (default)
+instance 0 <main>() -> unit
+  #55 bind_item: point # sym 1 P slot 0:1
+  #62 number: i64
+  #65 number: i64
+  #66 named_struct: point
+  #68 bind_item: point # sym 2 Q slot 0:2
+  #75 number: i64
+  #78 number: i64
+  #79 named_struct: point
+  #81 bind_item: line # sym 3 L slot 0:3
+  #88 ident: point sym 1 P
+  #89 named_struct: line
+  #91 bind_item: i64 # sym 4 N slot 0:4
+  #93 ident: point sym 1 P
+  #94 field: i64
+  #97 bind_item: bool # sym 5 SAME slot 0:5
+  #99 ident: point sym 1 P
+  #100 ident: point sym 2 Q
+  #101 binary: bool
+  #103 bind_item: i64 $ sym 6 rt slot 0:6
+  #105 number: i64
+  #107 bind_item: point # sym 7 BAD slot 0:7
+  #114 ident: i64 sym 6 rt
+  #115 named_struct: point
+  #117 bind_item: point $ sym 8 p slot 0:8
+  #124 number: i64
+  #125 named_struct: point
+  #127 bind_item: point $ sym 9 q slot 0:9
+  #134 number: i64
+  #135 named_struct: point
+  #137 bind_item: other $ sym 10 o slot 0:10
+  #144 number: i64
+  #145 named_struct: other
+  #147 bind_item: bool $ sym 11 c1 slot 0:11
+  #149 ident: point sym 8 p
+  #150 ident: other sym 10 o
+  #151 binary: bool
+  #153 bind_item: bool $ sym 12 c2 slot 0:12
+  #155 ident: point sym 8 p
+  #156 ident: point sym 9 q
+  #157 binary: bool
+  #159 bind_item: <error> $ sym 13 c3 slot 0:13
+  #161 ident: point sym 8 p
+  #162 ident: point sym 9 q
+  #163 binary: <error>
+  #165 bind_item: fn#167 $ sym 0 id slot 0:0
+  #167 function: fn#167
+  #173 bind_item: fn_box $ sym 15 fb1 slot 0:14
+  #180 ident: fn(i64) -> i64 sym 0 id
+  #181 named_struct: fn_box
+  #183 bind_item: fn_box $ sym 16 fb2 slot 0:15
+  #190 ident: fn(i64) -> i64 sym 0 id
+  #191 named_struct: fn_box
+  #193 bind_item: i64 $ sym 17 used slot 0:16
+  #195 ident: fn_box sym 15 fb1
+  #196 field: fn(i64) -> i64
+  #198 call: i64
+  #199 number: i64
+  #201 bind_item: bool $ sym 18 c4 slot 0:17
+  #203 ident: fn_box sym 15 fb1
+  #204 ident: fn_box sym 16 fb2
+  #205 binary: bool
+  #207 bind_item: bool $ sym 19 c5 slot 0:18
+  #209 list: [fn_box]
+  #210 ident: fn_box sym 15 fb1
+  #211 list: [fn_box]
+  #212 ident: fn_box sym 16 fb2
+  #213 binary: bool
+  #215 ident: fn_box sym 15 fb1
+  #217 ident: fn_box sym 16 fb2
+  #220 bind_item: i64 $ sym 20 k slot 2:19
+  #222 number: i64
+  #226 bind_item: i64 $ sym 21 k slot 3:20
+  #228 number: i64
+instance 1 id(i64) -> i64
+  #168 ident: i64 param sym 14 x slot 1:0
+  #171 ident: i64 sym 14 x
