@@ -120,6 +120,67 @@ $ modular_race_map_unknown = () [
   ^ v
 }
 
+$ loop_slot_map_joined_ok = () [
+  ^ . == 1
+] {
+  $ m = map.make()
+  + h0 = {
+    ^ 0
+  }
+  ~ h = h0
+  ~ i = 0
+  * i < 2 {
+    - h
+    + h1 = {
+      m.put('k', 99)
+      ^ 0
+    }
+    ~ h = h1
+    ~ i = i + 1
+  }
+  - h
+  m.put('k', 1)
+  | m.get('k') {
+    $ v {
+      ^ v
+    }
+    : {
+      ^ 0
+    }
+  }
+}
+
+$ loop_list_map_joined_ok = () [
+  ^ . == 1
+] {
+  $ m = map.make()
+  + h0 = {
+    ^ 0
+  }
+  ~ hs = [h0]
+  ~ i = 0
+  * i < 2 {
+    + h1 = {
+      m.put('k', 99)
+      ^ 0
+    }
+    ~ hs[] = h1
+    ~ i = i + 1
+  }
+  * t: hs {
+    - t
+  }
+  m.put('k', 1)
+  | m.get('k') {
+    $ v {
+      ^ v
+    }
+    : {
+      ^ 0
+    }
+  }
+}
+
 put_get_ok('a', 7)
 tuple_option_ok(3, 4)
 remove_seed_ok()
@@ -131,3 +192,5 @@ cm.put('a', 1)
 card_spurious_unknown(cm)
 race_map_unknown()
 modular_race_map_unknown()
+loop_slot_map_joined_ok()
+loop_list_map_joined_ok()

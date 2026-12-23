@@ -461,6 +461,7 @@ static void exec_list_set(smt_frame_t *f, const ir_inst_t *in) {
     if (dw_cond != nullptr) {
         smt_forget_arr_ref_if(f, list, false, ref.term, dw_cond, dw_why);
     }
+    smt_detach_owner_list(e, &f->st, list, ref.term);
     smt_invalidate_tasks(f, list, ref.term,
                          "depends on a list concurrently written while a task runs");
 }
@@ -1177,6 +1178,7 @@ void smt_exec(smt_frame_t *f, const ir_inst_t *in) {
             smt_taint(e, &f->st.data[i], nullptr, why);
             smt_add_writer(e, &f->st.len[i], UINT32_MAX, frame_uid, nullptr, f->pc, why);
             smt_add_writer(e, &f->st.data[i], UINT32_MAX, frame_uid, nullptr, f->pc, why);
+            smt_detach_owner_list(e, &f->st, i, nullptr);
             smt_invalidate_tasks(f, i, nullptr,
                                  "depends on a list concurrently written while a task runs");
         }

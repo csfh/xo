@@ -13,4 +13,6 @@ unknown modular_race_map_unknown()
   maps.xo:118: a call of 'put_and_read_one': it calls a function that reads a map concurrently written by a task
   maps.xo:111: postcondition of 'modular_race_map_unknown': ^ . == 1, at maps.xo:120: cannot be proven; it depends on a map concurrently written by a task
 ok      put_and_read_one(map(str, i64)): 2 obligations
-5 ok, 1 failed, 3 unknown
+ok      loop_slot_map_joined_ok(): 2 obligations
+ok      loop_list_map_joined_ok(): 3 obligations
+7 ok, 1 failed, 3 unknown
