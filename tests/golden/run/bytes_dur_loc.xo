@@ -98,3 +98,16 @@ m.put(b'k1', 1)
 m.put(p'/k2', 2)
 m.put(5s, 3)
 io.print("{m.len()}|{m.has(b'k1')}|{m.has(p'/k2')}|{m.has(5000ms)}")
+
+; Postconditions reading .len on bytes and locator return values
+$ mk_b = () [
+  ^ .len == 3
+] {
+  ^ b'abc'
+}
+$ mk_p = () [
+  ^ .len == 2
+] {
+  ^ p'/a'
+}
+io.print("{mk_b()}|{mk_p()}")

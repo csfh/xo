@@ -8,3 +8,8 @@ tests/golden/check/bytes_dur_loc_errors.xo:16:8: error: mismatched operand types
 tests/golden/check/bytes_dur_loc_errors.xo:17:8: error: mismatched operand types for '<': duration and i64 (no implicit conversion)
 tests/golden/check/bytes_dur_loc_errors.xo:19:11: error: list index must be an integer, found duration
 tests/golden/check/bytes_dur_loc_errors.xo:20:8: error: duration literal '9999999999h' is out of range
+tests/golden/check/bytes_dur_loc_errors.xo:22:8: error: the value of '#' constant 'N1' must be known at compile time (literals, '#' constants, functions, operators, and casts)
+tests/golden/check/bytes_dur_loc_errors.xo:23:8: error: the value of '#' constant 'N2' must be known at compile time (literals, '#' constants, functions, operators, and casts)
+tests/golden/check/bytes_dur_loc_errors.xo:24:8: error: the value of '#' constant 'N3' must be known at compile time (literals, '#' constants, functions, operators, and casts)
+tests/golden/check/bytes_dur_loc_errors.xo:25:8: error: the value of '#' constant 'B1' must be known at compile time (literals, '#' constants, functions, operators, and casts)
+tests/golden/check/bytes_dur_loc_errors.xo:26:8: error: the value of '#' constant 'S1' must be known at compile time (literals, '#' constants, functions, operators, and casts)

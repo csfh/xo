@@ -476,7 +476,7 @@ bool llvmgen_jit_run_ex(arena_t *arena, llvmgen_result_t *res, FILE *out,
     xo_profile_t *prof = opts != nullptr ? opts->prof : nullptr;
 
     bool main_uses_wrapper = res->main_shape_id != UINT32_MAX ||
-                             res->main_return_type == TYPE_STR || res->main_is_list ||
+                             type_is_str_like(res->main_return_type) || res->main_is_list ||
                              type_is_closure(res->types, res->main_return_type) ||
                              type_is_sum(res->types, res->main_return_type) ||
                              type_is_task(res->types, res->main_return_type);

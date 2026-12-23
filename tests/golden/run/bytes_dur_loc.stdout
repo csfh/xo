@@ -23,3 +23,4 @@ matched-loc
 { b: b"xy", d: 2m, p: p"/a" }
 b"xy"|2m|p"/a"
 3||||||
+b"abc"|p"/a"

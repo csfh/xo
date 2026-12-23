@@ -192,16 +192,19 @@ $ small = <ui8> 255`,
         ],
       },
       {
-        title: "Strings",
+        title: "Strings, bytes, locators, and durations",
         blocks: [
           {
             kind: "p",
-            text: "Single quotes create plain strings. Double quotes interpolate single-line expressions with {expr}.",
+            text: "Single quotes create plain strings ('text'); double quotes decode escapes and interpolate {expr} holes. Byte strings (b'...' / b\"...\") and locators (p'...' / p\"...\") share str's immutable slice representation and .len, equality, and ordering; bytes also supports +, b[i], and byte iteration. Durations (us, ms, s, m, h, e.g. 5s, 5010ms, 1h) are i64 nanosecond counts supporting +, -, unary -, and comparisons without mixing with integers.",
           },
           {
             kind: "code",
             code: `io.print('plain text')
-io.print("sum = {total}")`,
+io.print("sum = {total}")
+$ raw = b'hi' + b'!'
+$ loc = p"/var/{name}/file.txt"
+$ timeout = 5s + 10ms`,
           },
         ],
       },
@@ -266,6 +269,21 @@ io.print(p)`,
           {
             kind: "p",
             text: "Inside a method, . accesses the implicit receiver. A method with no ^ returns . automatically so mutating calls chain cleanly.",
+          },
+        ],
+      },
+      {
+        title: "Anonymous objects",
+        blocks: [
+          {
+            kind: "p",
+            text: "Anonymous { k: v } objects are structural stack value types with mutable (~) fields. Field order does not affect the type: fields are sorted byte-wise for layout and printing ({ a: 1, b: \"x\" }, or {} for empty). They support field access/writes, structural equality, match value arms, and # constants.",
+          },
+          {
+            kind: "code",
+            code: `$ a = { y: 2, x: 1 }
+$ b = { x: 1, y: 2 }
+io.print(a == b)`,
           },
         ],
       },

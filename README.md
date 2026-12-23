@@ -265,8 +265,8 @@ The rules it enforces:
   indices; `~ xs[] = v` appends, growing capacity `0 -> 4 -> x2` from the
   list's owning region (or `realloc`/aligned alloc for RC lists).
   `~ obj.f[] = v` and `~ .f[i] = v` follow the normal field-write mutability
-  rules. Lists support structural `==`/`!=`/`===`/`!==` (except lists of
-  shapes).
+  rules. Lists support structural `==`/`!=`/`===`/`!==`, including lists of
+  comparable shapes.
 - Tuples (`(T0, T1, ...)`) are immutable stack value types of two or more
   elements (no trailing comma; single `(expr)` remains grouping). Elements are
   projected by 0-based index (`t.0`, `t.1`, nested `t.0.1`) or destructured via

@@ -49,3 +49,20 @@ instance 0 <main>() -> unit
   #77 duration: duration
   #79 bind_item: <error> $ sym 13 d4 slot 0:13
   #81 duration: <error>
+  #83 bind_item: i64 # sym 14 N1 slot 0:14
+  #85 string: str
+  #86 field: i64
+  #89 bind_item: i64 # sym 15 N2 slot 0:15
+  #91 bytes: bytes
+  #92 field: i64
+  #95 bind_item: i64 # sym 16 N3 slot 0:16
+  #97 locator: locator
+  #98 field: i64
+  #101 bind_item: bytes # sym 17 B1 slot 0:17
+  #103 bytes: bytes
+  #104 bytes: bytes
+  #105 binary: bytes
+  #107 bind_item: str # sym 18 S1 slot 0:18
+  #109 string: str
+  #110 string: str
+  #111 binary: str

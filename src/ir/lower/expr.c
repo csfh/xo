@@ -478,10 +478,11 @@ static ir_val_t lower_expr(lower_t *l, node_id_t id) {
         }
         str_t fname = ast_node_text(ast, node->a);
         if (l->in_post &&
-            (type_is_list(&l->check->types, l->result_type) || l->result_type == TYPE_STR) &&
+            (type_is_list(&l->check->types, l->result_type) ||
+             type_is_str_like(l->result_type)) &&
             str_eq_cstr(fname, "len")) {
             ir_inst_t in = {
-                .op = l->result_type == TYPE_STR ? IR_STR_LEN : IR_LIST_LEN,
+                .op = type_is_str_like(l->result_type) ? IR_STR_LEN : IR_LIST_LEN,
                 .tok_op = TOK_EOF,
                 .type = TYPE_I64,
                 .aux_type = l->result_type,
