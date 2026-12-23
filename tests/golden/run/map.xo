@@ -108,3 +108,58 @@ shared.put('left', 19).put('right', 23)
 }
 - tres = th
 io.print("task={tres}")
+
+; RC tuple projection from temporaries, `_` discards, and overwritten owning slots.
+$ mkpair = (n) {
+  ^ ("left-{n}", "right-{n}")
+}
+$ p0 = mkpair(42).0
+$ (da, _) = mkpair(7)
+$ (_, _) = mkpair(8)
+~ st = mkpair(1)
+$ kept = st.0
+~ st = mkpair(2)
+io.print("trc={p0},{da},{kept},{st.1}")
+
+; NaN map self-equality: `nm == nm` must be false when holding NaN.
+$ nm = map.make()
+nm.put('k', 0.0 / 0.0)
+$ fm = map.make()
+fm.put('k', 1.5)
+io.print("nan_self={nm == nm},{nm != nm},{fm == fm}")
+
+; Narrower union keys and values on maps with wider union signatures.
+$ make_wide_map = () {
+  $ wm = map.make()
+  wm.put(1, 'int').put('1', 'str').put(|, 'true').put(_, 'false')
+  ^ wm
+}
+$ use_wide = (wm, k1, k2) {
+  $ h1 = wm.get(k1)
+  $ h2 = wm.get(k2)
+  $ has1 = wm.has(k1)
+  wm.put(k1, 'int2')
+  $ rem1 = wm.remove(k1)
+  ^ "{h1},{h2},{has1},{rem1}"
+}
+$ unify_wide = (wm, k, flag) {
+  ? flag {
+    ^ wm
+  }
+  $ sub = map.make()
+  sub.put(k, 'sub')
+  ^ sub
+}
+$ narrow = map.make()
+narrow.put(1, 'n1').put('1', 'n2')
+$ nk = narrow.keys()
+$ wm0 = make_wide_map()
+io.print("subk={use_wide(wm0, nk[0], nk[1])}")
+$ uw = unify_wide(wm0, nk[1], _)
+io.print("subu={uw.get('1')}")
+
+$ wk = wm0.keys()
+$ mv = map.make()
+mv.put('x', wk[0])
+mv.put('y', nk[1])
+io.print("subv={mv.get('x')},{mv.get('y')}")

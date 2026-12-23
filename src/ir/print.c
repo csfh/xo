@@ -457,9 +457,15 @@ bool ir_print(const ir_module_t *mod, FILE *out) {
                     fputc(')', out);
                     break;
                 case IR_UNION_WRAP:
-                    fprintf(out, "%%%" PRIu32 " = union.wrap %s #%" PRIu32 " %%%" PRIu32,
-                            in->result, type_name(mod->types, in->type, a, sizeof a),
-                            in->union_op.variant_idx, in->union_op.operand);
+                    if (in->union_op.variant_idx == UINT32_MAX) {
+                        fprintf(out, "%%%" PRIu32 " = union.wrap %s widen %%%" PRIu32,
+                                in->result, type_name(mod->types, in->type, a, sizeof a),
+                                in->union_op.operand);
+                    } else {
+                        fprintf(out, "%%%" PRIu32 " = union.wrap %s #%" PRIu32 " %%%" PRIu32,
+                                in->result, type_name(mod->types, in->type, a, sizeof a),
+                                in->union_op.variant_idx, in->union_op.operand);
+                    }
                     break;
                 case IR_UNION_TAG:
                     fprintf(out, "%%%" PRIu32 " = union.tag %s %%%" PRIu32, in->result,

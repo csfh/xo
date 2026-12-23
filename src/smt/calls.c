@@ -1149,7 +1149,8 @@ static void scan_future_writes_in_fn(smt_enc_t *e, const ir_fn_t *fn, uint32_t s
                     write_data[list] = true;
                     write_len[list] = true;
                 }
-            } else if (in->op == IR_MAP_PUT || in->op == IR_MAP_REMOVE) {
+            } else if (in->op == IR_MAP_PUT || in->op == IR_MAP_REMOVE ||
+                       in->op == IR_MAP_SEED) {
                 uint32_t mi = smt_map_index(e->prog, in->aux_type);
                 if (mi < nmaps) {
                     write_map[mi] = true;

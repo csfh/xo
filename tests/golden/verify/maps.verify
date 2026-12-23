@@ -15,4 +15,8 @@ unknown modular_race_map_unknown()
 ok      put_and_read_one(map(str, i64)): 2 obligations
 ok      loop_slot_map_joined_ok(): 2 obligations
 ok      loop_list_map_joined_ok(): 3 obligations
-7 ok, 1 failed, 3 unknown
+unknown race_seed_map_unknown()
+  maps.xo:185: postcondition of 'race_seed_map_unknown': ^ . == 0, at maps.xo:194: cannot be proven; it depends on a map concurrently written by a task
+unknown spawner_seed_race_map_unknown()
+  maps.xo:198: postcondition of 'spawner_seed_race_map_unknown': ^ . == 0, at maps.xo:206: cannot be proven; it depends on a map concurrently written while a task runs
+7 ok, 1 failed, 5 unknown

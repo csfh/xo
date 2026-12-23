@@ -460,6 +460,29 @@ bool ir_verify_inst(const ir_module_t *mod, const ir_fn_t *fn, ir_block_id_t b,
         break;
     }
     case IR_UNION_WRAP: {
+        if (in->union_op.variant_idx == UINT32_MAX) {
+            const union_sig_t *us = type_union_sig(mod->types, in->aux_type);
+            if (!type_is_union(mod->types, in->type) || !type_is_union(mod->types, in->aux_type) ||
+                us == nullptr || us->nvariants == 0) {
+                ir_verify_report(mod->arena, diags, "ir verify: fn %" PRIu32
+                          " union.wrap invalid union widening types", fn->id);
+                ok = false;
+                break;
+            }
+            for (uint32_t v = 0; v < us->nvariants; v++) {
+                if (type_union_variant_index(mod->types, in->type, us->variants[v]) == UINT32_MAX) {
+                    ir_verify_report(mod->arena, diags, "ir verify: fn %" PRIu32
+                              " union.wrap variant missing from target union", fn->id);
+                    ok = false;
+                    break;
+                }
+            }
+            if (!ir_verify_check_val_use(mod, fn, b, def_bb, val_ty, in->union_op.operand,
+                                         in->aux_type, diags, "union.wrap")) {
+                ok = false;
+            }
+            break;
+        }
         uint32_t nv = type_sum_variant_count(mod->types, in->type);
         if (nv == 0 || in->union_op.variant_idx >= nv) {
             ir_verify_report(mod->arena, diags, "ir verify: fn %" PRIu32

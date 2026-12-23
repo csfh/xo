@@ -71,6 +71,50 @@ LLVMValueRef lg_emit_cast(gen_t *g, LLVMValueRef val, type_id_t src, type_id_t d
     return nullptr;
 }
 
+/* True when values of `ty` can contain an IEEE-754 float (so `x == x` may be false on NaN). */
+static bool type_may_hold_float(const gen_t *g, type_id_t ty, uint32_t depth) {
+    if (type_is_float(ty) || depth > 16) {
+        return true;
+    }
+    const type_t *t = type_get(g->ir->types, ty);
+    if (t == nullptr) {
+        return false;
+    }
+    if (t->kind == TYPE_KIND_LIST) {
+        return type_may_hold_float(g, t->elem_type, depth + 1);
+    }
+    if (t->kind == TYPE_KIND_MAP) {
+        const map_sig_t *ms = type_map_sig(g->ir->types, ty);
+        return ms != nullptr && (type_may_hold_float(g, ms->key, depth + 1) ||
+                                 type_may_hold_float(g, ms->val, depth + 1));
+    }
+    if (t->kind == TYPE_KIND_TUPLE) {
+        const tuple_sig_t *ts = type_tuple_sig(g->ir->types, ty);
+        for (uint32_t i = 0; ts != nullptr && i < ts->nelems; i++) {
+            if (type_may_hold_float(g, ts->elems[i], depth + 1)) {
+                return true;
+            }
+        }
+        return false;
+    }
+    if (t->kind == TYPE_KIND_SHAPE) {
+        const shape_info_t *sh = &g->ir->shapes->items[t->shape_id];
+        for (uint32_t f = 0; f < sh->nfields; f++) {
+            if (type_may_hold_float(g, ir_field_type(g->ir, t->shape_id, f), depth + 1)) {
+                return true;
+            }
+        }
+        return false;
+    }
+    uint32_t nv = type_sum_variant_count(g->ir->types, ty);
+    for (uint32_t v = 0; v < nv; v++) {
+        if (type_may_hold_float(g, type_sum_variant_type(g->ir->types, ty, v), depth + 1)) {
+            return true;
+        }
+    }
+    return false;
+}
+
 /* Emits (once) `internal i1 @xo.eq.<list_ty>(ptr %a, ptr %b)` for deep list equality. */
 static LLVMValueRef get_list_eq_fn(gen_t *g, type_id_t list_ty) {
     char ename[48];
@@ -107,8 +151,12 @@ static LLVMValueRef get_list_eq_fn(gen_t *g, type_id_t list_ty) {
     LLVMPositionBuilderAtEnd(b, entry);
     LLVMValueRef pa = LLVMGetParam(fn, 0);
     LLVMValueRef pb = LLVMGetParam(fn, 1);
-    LLVMValueRef same_ptr = LLVMBuildICmp(b, LLVMIntEQ, pa, pb, "samep");
-    LLVMBuildCondBr(b, same_ptr, ret_true, cmp_len);
+    if (!type_may_hold_float(g, elem_ty, 0)) {
+        LLVMValueRef same_ptr = LLVMBuildICmp(b, LLVMIntEQ, pa, pb, "samep");
+        LLVMBuildCondBr(b, same_ptr, ret_true, cmp_len);
+    } else {
+        LLVMBuildBr(b, cmp_len);
+    }
 
     LLVMPositionBuilderAtEnd(b, cmp_len);
     LLVMValueRef alen = LLVMBuildLoad2(b, i64_ty, LLVMBuildStructGEP2(b, hdr_ty, pa, 1, "alp"), "alen");
@@ -269,7 +317,11 @@ static LLVMValueRef get_map_val_eq_fn(gen_t *g, type_id_t map_ty) {
     LLVMValueRef pb = LLVMGetParam(fn, 1);
     LLVMValueRef idx_slot = LLVMBuildAlloca(b, i64_ty, "i");
     LLVMValueRef kslot = LLVMBuildAlloca(b, klt, "kslot");
-    LLVMBuildCondBr(b, LLVMBuildICmp(b, LLVMIntEQ, pa, pb, "samep"), ret_true, cmp_len);
+    if (!type_may_hold_float(g, ms->val, 0)) {
+        LLVMBuildCondBr(b, LLVMBuildICmp(b, LLVMIntEQ, pa, pb, "samep"), ret_true, cmp_len);
+    } else {
+        LLVMBuildBr(b, cmp_len);
+    }
 
     LLVMPositionBuilderAtEnd(b, cmp_len);
     LLVMValueRef alen =

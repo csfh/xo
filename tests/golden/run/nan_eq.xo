@@ -1,9 +1,12 @@
 ; IEEE-754 NaN equality/inequality: != and !== are unordered; ==, ===, <, <=, >, >= are ordered.
 / std/io
 $ nan = 0.0 / 0.0
+$ xs = [nan]
+$ ys = [(1, nan)]
 ? (nan != nan) && (nan !== nan) && !(nan == nan) && !(nan === nan) &&
   !(nan < 0.0) && !(nan <= 0.0) && !(nan > 0.0) && !(nan >= 0.0) &&
-  (nan != 1.0) && !(nan == 1.0) {
+  (nan != 1.0) && !(nan == 1.0) &&
+  (xs != xs) && !(xs == xs) && (ys != ys) && !(ys == ys) {
   io.print(|)
 }
 : {

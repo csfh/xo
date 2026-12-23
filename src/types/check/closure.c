@@ -1471,6 +1471,29 @@ static bool widen_map_key_types(checker_t *k, type_id_t a, type_id_t b, type_id_
     return true;
 }
 
+/* True when `sub` equals `sup` or every variant of `sub` belongs to union `sup`. */
+static bool ck_type_fits_union(const type_table_t *types, type_id_t sub, type_id_t sup) {
+    if (sub == sup) {
+        return true;
+    }
+    if (!type_is_union(types, sup)) {
+        return false;
+    }
+    if (!type_is_union(types, sub)) {
+        return type_union_variant_index(types, sup, sub) != UINT32_MAX;
+    }
+    const union_sig_t *us = type_union_sig(types, sub);
+    if (us == nullptr || us->nvariants == 0) {
+        return false;
+    }
+    for (uint32_t i = 0; i < us->nvariants; i++) {
+        if (type_union_variant_index(types, sup, us->variants[i]) == UINT32_MAX) {
+            return false;
+        }
+    }
+    return true;
+}
+
 static bool unify_map_val_types(checker_t *k, node_id_t at, node_id_t val_node,
                                 type_id_t cur_v, type_id_t new_v, type_id_t *out) {
     if (type_fn_node(&k->c->types, new_v) != NODE_NONE && val_node != NODE_NONE) {
@@ -1489,8 +1512,12 @@ static bool unify_map_val_types(checker_t *k, node_id_t at, node_id_t val_node,
         *out = new_v;
         return true;
     }
-    if (new_v == TYPE_NONE || cur_v == new_v) {
+    if (new_v == TYPE_NONE || cur_v == new_v || ck_type_fits_union(&k->c->types, new_v, cur_v)) {
         *out = cur_v;
+        return true;
+    }
+    if (ck_type_fits_union(&k->c->types, cur_v, new_v)) {
+        *out = new_v;
         return true;
     }
     if (ck_is_callable_type(&k->c->types, cur_v) && ck_is_callable_type(&k->c->types, new_v)) {
@@ -1622,9 +1649,7 @@ type_id_t ck_map_constrain_put(checker_t *k, node_id_t call_at, node_id_t key_no
         if (ms == nullptr) {
             return TYPE_ERROR;
         }
-        bool key_ok = kty == ms->key ||
-                      (type_is_union(&k->c->types, ms->key) &&
-                       type_union_variant_index(&k->c->types, ms->key, kty) != UINT32_MAX);
+        bool key_ok = ck_type_fits_union(&k->c->types, kty, ms->key);
         if (!key_ok) {
             REPORT(k, key_node, "map key has type %s, expected %s",
                    ck_tname(k, kty, kb), ck_tname(k, ms->key, vb));
@@ -1635,9 +1660,7 @@ type_id_t ck_map_constrain_put(checker_t *k, node_id_t call_at, node_id_t key_no
              type_is_fn_pending(&k->c->types, vty))) {
             vty = ck_coerce_expr_to_closure(k, val_node, vty, ms->val);
         }
-        bool val_ok = vty == ms->val ||
-                      (type_is_union(&k->c->types, ms->val) &&
-                       type_union_variant_index(&k->c->types, ms->val, vty) != UINT32_MAX);
+        bool val_ok = ck_type_fits_union(&k->c->types, vty, ms->val);
         if (!val_ok) {
             REPORT(k, val_node, "map value has type %s, expected %s",
                    ck_tname(k, vty, kb), ck_tname(k, ms->val, vb));
@@ -1699,9 +1722,7 @@ bool ck_map_constrain_lookup_key(checker_t *k, node_id_t key_node, type_id_t mty
         return false;
     }
     if (type_is_map(&k->c->types, mty)) {
-        bool key_ok = kty == cur_k ||
-                      (type_is_union(&k->c->types, cur_k) &&
-                       type_union_variant_index(&k->c->types, cur_k, kty) != UINT32_MAX);
+        bool key_ok = ck_type_fits_union(&k->c->types, kty, cur_k);
         if (!key_ok) {
             REPORT(k, key_node, "map key has type %s, expected %s",
                    ck_tname(k, kty, kb), ck_tname(k, cur_k, eb));
@@ -1750,9 +1771,7 @@ type_id_t ck_unify_map_types(checker_t *k, node_id_t at, type_id_t a, type_id_t 
         }
         type_id_t old_k = k->map_groups_items[gid].key_type;
         type_id_t old_v = k->map_groups_items[gid].val_type;
-        if (old_k != TYPE_NONE && old_k != ms->key &&
-            !(type_is_union(&k->c->types, ms->key) &&
-              type_union_variant_index(&k->c->types, ms->key, old_k) != UINT32_MAX)) {
+        if (old_k != TYPE_NONE && !ck_type_fits_union(&k->c->types, old_k, ms->key)) {
             char ab[64];
             char bb[64];
             REPORT(k, at, "map key type %s does not match expected %s",

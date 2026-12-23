@@ -705,12 +705,35 @@ void lg_emit_ir_inst(gen_t *g, const ir_inst_t *in) {
         LLVMDisposeBuilder(eb);
         LLVMBuildStore(g->builder, LLVMConstNull(sum_ty), slot);
         LLVMValueRef tag_ptr = LLVMBuildStructGEP2(g->builder, sum_ty, slot, 0, "utagp");
-        LLVMBuildStore(g->builder,
-                       LLVMConstInt(LLVMInt8TypeInContext(g->ctx), in->union_op.variant_idx, 0),
-                       tag_ptr);
-        if (in->aux_type != TYPE_UNIT) {
+        LLVMTypeRef i8_ty = LLVMInt8TypeInContext(g->ctx);
+        if (in->union_op.variant_idx == UINT32_MAX) {
+            const union_sig_t *us = type_union_sig(g->ir->types, in->aux_type);
+            if (us == nullptr || us->nvariants == 0) {
+                return;
+            }
+            LLVMValueRef src_val = g->vals[in->union_op.operand];
+            LLVMValueRef src_tag = LLVMBuildExtractValue(g->builder, src_val, 0, "ustag");
+            uint32_t last_dst =
+                type_union_variant_index(g->ir->types, in->type, us->variants[us->nvariants - 1]);
+            LLVMValueRef dst_tag = LLVMConstInt(i8_ty, last_dst, 0);
+            for (uint32_t v = us->nvariants - 1; v-- > 0;) {
+                uint32_t didx =
+                    type_union_variant_index(g->ir->types, in->type, us->variants[v]);
+                LLVMValueRef eq = LLVMBuildICmp(g->builder, LLVMIntEQ, src_tag,
+                                                LLVMConstInt(i8_ty, v, 0), "uteq");
+                dst_tag = LLVMBuildSelect(g->builder, eq, LLVMConstInt(i8_ty, didx, 0), dst_tag,
+                                          "utsel");
+            }
+            LLVMBuildStore(g->builder, dst_tag, tag_ptr);
             LLVMValueRef pay_ptr = LLVMBuildStructGEP2(g->builder, sum_ty, slot, 1, "upayp");
-            LLVMBuildStore(g->builder, g->vals[in->union_op.operand], pay_ptr);
+            LLVMBuildStore(g->builder, LLVMBuildExtractValue(g->builder, src_val, 1, "uspay"),
+                           pay_ptr);
+        } else {
+            LLVMBuildStore(g->builder, LLVMConstInt(i8_ty, in->union_op.variant_idx, 0), tag_ptr);
+            if (in->aux_type != TYPE_UNIT) {
+                LLVMValueRef pay_ptr = LLVMBuildStructGEP2(g->builder, sum_ty, slot, 1, "upayp");
+                LLVMBuildStore(g->builder, g->vals[in->union_op.operand], pay_ptr);
+            }
         }
         out = LLVMBuildLoad2(g->builder, sum_ty, slot, "uval");
         break;

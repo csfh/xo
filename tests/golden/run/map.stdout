@@ -33,3 +33,8 @@ map{ 0: "zero", 1: "one", 2: "two" }
 some("zero+two")
 none
 task=some(42)
+trc=left-42,left-7,left-1,right-2
+nan_self=_,|,|
+subk=some("int"),some("str"),|,some("int2")
+subu=some("sub")
+subv=some("1"),some("1")

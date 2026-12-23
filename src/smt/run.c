@@ -768,7 +768,10 @@ static bool values_equal(const ir_module_t *mod, type_id_t ty, run_val_t a, run_
                (a.str.len == 0 || memcmp(a.str.ptr, b.str.ptr, a.str.len) == 0);
     }
     if (type_is_list(mod->types, ty)) {
-        if (a.list == b.list) {
+        if (a.list == nullptr && b.list == nullptr) {
+            return true;
+        }
+        if (a.list == b.list && !smt_type_has_float(mod, ty)) {
             return true;
         }
         if (a.list == nullptr || b.list == nullptr || a.list->len != b.list->len) {
@@ -783,7 +786,10 @@ static bool values_equal(const ir_module_t *mod, type_id_t ty, run_val_t a, run_
         return true;
     }
     if (type_is_map(mod->types, ty)) {
-        if (a.map == b.map) {
+        if (a.map == nullptr && b.map == nullptr) {
+            return true;
+        }
+        if (a.map == b.map && !smt_type_has_float(mod, ty)) {
             return true;
         }
         if (a.map == nullptr || b.map == nullptr || a.map->len != b.map->len) {
@@ -1630,6 +1636,19 @@ static bool exec_fn(run_ctx_t *ctx, const ir_fn_t *fn, const run_val_t *args, ui
                 out = eval_cast(vals[in->unop.operand], in->aux_type, in->type);
                 break;
             case IR_UNION_WRAP: {
+                if (in->union_op.variant_idx == UINT32_MAX) {
+                    run_val_t src = vals[in->union_op.operand];
+                    type_id_t vty =
+                        type_sum_variant_type(ctx->mod->types, in->aux_type, src.sum.tag);
+                    uint32_t didx = type_union_variant_index(ctx->mod->types, in->type, vty);
+                    if (didx == UINT32_MAX) {
+                        stop_run(ctx, SMT_RUN_INCONCLUSIVE);
+                        break;
+                    }
+                    out.sum.tag = (uint8_t)didx;
+                    out.sum.payload = src.sum.payload;
+                    break;
+                }
                 run_val_t *pay = arena_new(ctx->arena, run_val_t);
                 if (pay == nullptr) {
                     stop_run(ctx, SMT_RUN_INCONCLUSIVE);

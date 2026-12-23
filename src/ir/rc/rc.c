@@ -303,10 +303,10 @@ static bool insert_rc_for_fn(arena_t *arena, const ir_module_t *mod, ir_fn_t *fn
                 return false;
             }
 
-            /* Copies out of slots/fields/lists/maps produce a fresh owned ref via retain,
+            /* Copies out of slots/fields/tuples/lists/maps produce a fresh owned ref via retain,
              * unless the load was proven to be a safe intra-block borrow. */
-            if ((in.op == IR_LOAD_SLOT || in.op == IR_FIELD_GET || in.op == IR_LIST_GET ||
-                 in.op == IR_MAP_GET || in.op == IR_UNION_UNWRAP) &&
+            if ((in.op == IR_LOAD_SLOT || in.op == IR_FIELD_GET || in.op == IR_TUPLE_GET ||
+                 in.op == IR_LIST_GET || in.op == IR_MAP_GET || in.op == IR_UNION_UNWRAP) &&
                 in.result < fn->nvalues && val_rc[in.result] && !elided_borrow[in.result]) {
                 if (!push_retain(arena, &rebuilt, in.result, in.type)) {
                     return false;
@@ -402,6 +402,7 @@ static bool insert_rc_for_fn(arena_t *arena, const ir_module_t *mod, ir_fn_t *fn
                 }
                 break;
             case IR_FIELD_GET:
+            case IR_TUPLE_GET:
                 if (in.field_get.base < fn->nvalues && val_rc[in.field_get.base] &&
                     !elided_borrow[in.field_get.base]) {
                     if (!push_release(arena, &rebuilt, in.field_get.base, val_ty[in.field_get.base])) {

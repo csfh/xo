@@ -305,50 +305,17 @@ ir_val_t lw_maybe_wrap_sum(lower_t *l, ir_val_t val, type_id_t src_ty, type_id_t
     }
     if (type_is_union(&l->check->types, src_ty)) {
         const union_sig_t *us = type_union_sig(&l->check->types, src_ty);
-        if (us == nullptr) {
+        if (us == nullptr || us->nvariants == 0) {
             return val;
         }
-        ir_slot_id_t src_slot = lw_alloc_temp_slot(l, src_ty);
-        ir_slot_id_t dst_slot = lw_alloc_temp_slot(l, target_ty);
-        lw_emit_store_slot(l, src_slot, val);
-        ir_block_id_t merge_bb = lw_new_block(l, "widen.end");
         for (uint32_t v = 0; v < us->nvariants; v++) {
             type_id_t vty = us->variants[v];
-            uint32_t dst_idx = type_union_variant_index(&l->check->types, target_ty, vty);
-            if (dst_idx == UINT32_MAX) {
+            if (type_union_variant_index(&l->check->types, target_ty, vty) == UINT32_MAX) {
                 lw_fail(l, "variant %" PRIu32 " not in target union %" PRIu32, vty, target_ty);
                 return IR_VAL_NONE;
             }
-            ir_block_id_t arm_bb = lw_new_block(l, "widen.arm");
-            ir_block_id_t next_bb = (v + 1 < us->nvariants) ? lw_new_block(l, "widen.next") : merge_bb;
-            if (v + 1 < us->nvariants) {
-                ir_val_t sv = lw_emit_load_slot(l, src_slot, src_ty);
-                ir_inst_t tag_in = {.op = IR_UNION_TAG, .tok_op = TOK_EOF, .type = TYPE_UI8,
-                                    .aux_type = src_ty, .unop = {.operand = sv}};
-                ir_val_t tag = lw_emit_inst(l, tag_in, true);
-                ir_inst_t k_in = {.op = IR_CONST_INT, .tok_op = TOK_EOF, .type = TYPE_UI8,
-                                  .aux_type = TYPE_NONE, .ival = v};
-                ir_val_t kv = lw_emit_inst(l, k_in, true);
-                ir_val_t eq = lw_emit_binop(l, TOK_EQ_EQ, TYPE_UI8, TYPE_BOOL, tag, kv);
-                lw_emit_cond_br(l, eq, arm_bb, next_bb);
-            } else {
-                lw_emit_br(l, arm_bb);
-            }
-            l->cur_bb = arm_bb;
-            ir_val_t sv2 = lw_emit_load_slot(l, src_slot, src_ty);
-            ir_inst_t un_in = {.op = IR_UNION_UNWRAP, .tok_op = TOK_EOF, .type = vty,
-                               .aux_type = src_ty,
-                               .union_op = {.operand = sv2, .variant_idx = v}};
-            ir_val_t payload = lw_emit_inst(l, un_in, true);
-            ir_val_t wrapped = lw_emit_union_wrap(l, payload, vty, target_ty, dst_idx);
-            lw_emit_store_slot(l, dst_slot, wrapped);
-            lw_emit_br(l, merge_bb);
-            if (v + 1 < us->nvariants) {
-                l->cur_bb = next_bb;
-            }
         }
-        l->cur_bb = merge_bb;
-        return lw_emit_load_slot(l, dst_slot, target_ty);
+        return lw_emit_union_wrap(l, val, src_ty, target_ty, UINT32_MAX);
     }
     return val;
 }

@@ -772,6 +772,15 @@ static void exec_map_seed(smt_frame_t *f, const ir_inst_t *in) {
            smt_fmt(e->arena, "(ite (= %s 0) (%s %s) (%s %s))", len, ok_cons, ref.term, err_cons,
                    err_msg),
            either(len_doubt, either(ref.doubt, either(k0.doubt, k1.doubt))));
+    if (f->mode != SMT_WALK_PURE) {
+        const char *lw_why = nullptr;
+        const char *lw_cond = smt_live_writer_cond(e, &f->st.mlen[mi], ref.term, &lw_why);
+        if (lw_cond != nullptr) {
+            smt_forget_map_ref_if(f, mi, ref.term, lw_cond, lw_why);
+        }
+    }
+    smt_invalidate_map_tasks(f, mi, ref.term,
+                             "depends on a map concurrently written while a task runs");
 }
 
 static void exec_map_snapshot(smt_frame_t *f, const ir_inst_t *in) {
@@ -1085,6 +1094,27 @@ void smt_exec(smt_frame_t *f, const ir_inst_t *in) {
         break;
     case IR_UNION_WRAP: {
         smt_sym_t item = value(f, in->union_op.operand);
+        if (in->union_op.variant_idx == UINT32_MAX) {
+            const union_sig_t *us = type_union_sig(mod->types, in->aux_type);
+            if (us == nullptr || us->nvariants == 0) {
+                opaque(f, in, "depends on an unmodeled union");
+                break;
+            }
+            uint32_t last = us->nvariants - 1;
+            uint32_t last_dst = type_union_variant_index(mod->types, in->type, us->variants[last]);
+            const char *term = smt_fmt(e->arena, "(%s (%s %s))",
+                                       smt_variant_cons(e, in->type, last_dst),
+                                       smt_variant_field(e, in->aux_type, last), item.term);
+            for (uint32_t v = last; v-- > 0;) {
+                uint32_t didx = type_union_variant_index(mod->types, in->type, us->variants[v]);
+                term = smt_fmt(e->arena, "(ite ((_ is %s) %s) (%s (%s %s)) %s)",
+                               smt_variant_cons(e, in->aux_type, v), item.term,
+                               smt_variant_cons(e, in->type, didx),
+                               smt_variant_field(e, in->aux_type, v), item.term, term);
+            }
+            define(f, in, term, item.doubt);
+            break;
+        }
         define(f, in,
                smt_fmt(e->arena, "(%s %s)",
                        smt_variant_cons(e, in->type, in->union_op.variant_idx), item.term),

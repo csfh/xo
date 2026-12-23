@@ -124,6 +124,7 @@ bool smt_inst_writes(smt_program_t *prog, const ir_fn_t *fn, const uint32_t *def
                       in->aux_type, false);
     case IR_MAP_PUT:
     case IR_MAP_REMOVE:
+    case IR_MAP_SEED:
         return add_at_ex(arena, out, smt_origin(fn, defs, slots, in->map_op.map), in->aux_type,
                          true, true);
     case IR_CALL: {
@@ -1098,7 +1099,7 @@ static bool private_from_seed(arena_t *arena, const ir_module_t *mod, const ir_f
                        carries_list(mod, in->type)) {
                 changed = held[in->result] = true;
             } else if ((in->op == IR_MAP_GET || in->op == IR_MAP_REMOVE ||
-                        in->op == IR_MAP_PUT) &&
+                        in->op == IR_MAP_PUT || in->op == IR_MAP_SEED) &&
                        in->map_op.map < fn->nvalues && held[in->map_op.map] &&
                        in->result < fn->nvalues && !held[in->result] &&
                        carries_list(mod, in->type)) {
