@@ -1,0 +1,296 @@
+$ rg foo
+crlf.txt:foo
+docs/uni.txt:naïve café foo
+docs/uni.txt:fooé
+keep.log:foo
+src/a.py:def foo(x):
+src/a.py:foo(1)
+src/main.rs:    let foo = Foo::new();
+src/main.rs:    foo.bar(foo);
+src/main.rs:// the end of foo
+[0]
+$ rg --files
+bin.dat
+crlf.txt
+docs/uni.txt
+empty
+keep.log
+src/a.py
+src/main.rs
+[0]
+$ rg --files --hidden -g !.git
+.gitignore
+.hid/h.txt
+.ignore
+bin.dat
+crlf.txt
+docs/uni.txt
+empty
+keep.log
+src/.gitignore
+src/a.py
+src/main.rs
+[0]
+$ rg --files --no-ignore
+bin.dat
+build
+crlf.txt
+docs/api/tmp
+docs/uni.txt
+empty
+keep.log
+secret.txt
+skipped.txt
+src/a.py
+src/gen/x.rs
+src/m.o
+src/main.rs
+x.log
+[0]
+$ rg --files -uu -t rust -t py
+src/a.py
+src/gen/x.rs
+src/main.rs
+[0]
+$ rg --files -T rust
+bin.dat
+crlf.txt
+docs/uni.txt
+empty
+keep.log
+src/a.py
+[0]
+$ rg --files -g *.{rs,py} -g !a*
+src/main.rs
+[0]
+$ rg --files -d 1
+bin.dat
+crlf.txt
+empty
+keep.log
+[0]
+$ rg --files src
+src/a.py
+src/main.rs
+[0]
+$ rg -n -C 1 foo
+crlf.txt:1:foo
+crlf.txt-2-bar
+--
+docs/uni.txt:1:naïve café foo
+docs/uni.txt-2-日本 FOO
+docs/uni.txt:3:fooé
+--
+keep.log:1:foo
+--
+src/a.py:1:def foo(x):
+src/a.py-2-	return x
+--
+src/a.py-6-
+src/a.py:7:foo(1)
+--
+src/main.rs-1-fn main() {
+src/main.rs:2:    let foo = Foo::new();
+src/main.rs:3:    foo.bar(foo);
+src/main.rs-4-}
+src/main.rs-5-
+src/main.rs:6:// the end of foo
+[0]
+$ rg -n -A 1 -m 1 --heading foo
+crlf.txt
+1:foo
+2-bar
+
+docs/uni.txt
+1:naïve café foo
+2-日本 FOO
+
+keep.log
+1:foo
+
+src/a.py
+1:def foo(x):
+2-	return x
+
+src/main.rs
+2:    let foo = Foo::new();
+3:    foo.bar(foo);
+[0]
+$ rg --color always -n --column foo src
+E[0mE[35msrc/a.pyE[0m:E[0mE[32m1E[0m:E[0m5E[0m:def E[0mE[1mE[31mfooE[0m(x):
+E[0mE[35msrc/a.pyE[0m:E[0mE[32m7E[0m:E[0m1E[0m:E[0mE[1mE[31mfooE[0m(1)
+E[0mE[35msrc/main.rsE[0m:E[0mE[32m2E[0m:E[0m9E[0m:    let E[0mE[1mE[31mfooE[0m = Foo::new();
+E[0mE[35msrc/main.rsE[0m:E[0mE[32m3E[0m:E[0m5E[0m:    E[0mE[1mE[31mfooE[0m.bar(E[0mE[1mE[31mfooE[0m);
+E[0mE[35msrc/main.rsE[0m:E[0mE[32m6E[0m:E[0m15E[0m:// the end of E[0mE[1mE[31mfooE[0m
+[0]
+$ rg --color always -o -r <$1> (f)oo src
+E[0mE[35msrc/a.pyE[0m:E[0mE[1mE[31m<f>E[0m
+E[0mE[35msrc/a.pyE[0m:E[0mE[1mE[31m<f>E[0m
+E[0mE[35msrc/main.rsE[0m:E[0mE[1mE[31m<f>E[0m
+E[0mE[35msrc/main.rsE[0m:E[0mE[1mE[31m<f>E[0m
+E[0mE[35msrc/main.rsE[0m:E[0mE[1mE[31m<f>E[0m
+E[0mE[35msrc/main.rsE[0m:E[0mE[1mE[31m<f>E[0m
+[0]
+$ rg -c foo
+crlf.txt:1
+docs/uni.txt:2
+keep.log:1
+src/a.py:2
+src/main.rs:3
+[0]
+$ rg --count-matches foo
+crlf.txt:1
+docs/uni.txt:2
+keep.log:1
+src/a.py:2
+src/main.rs:4
+[0]
+$ rg -c --include-zero foo
+crlf.txt:1
+docs/uni.txt:2
+empty:0
+keep.log:1
+src/a.py:2
+src/main.rs:3
+[0]
+$ rg -l foo
+crlf.txt
+docs/uni.txt
+keep.log
+src/a.py
+src/main.rs
+[0]
+$ rg --files-without-match foo
+empty
+[0]
+$ rg -v foo src/a.py
+	return x
+
+
+
+
+[0]
+$ rg -i FOO docs
+docs/uni.txt:naïve café foo
+docs/uni.txt:日本 FOO
+docs/uni.txt:fooé
+[0]
+$ rg -S Foo
+src/main.rs:    let foo = Foo::new();
+[0]
+$ rg -w foo docs
+docs/uni.txt:naïve café foo
+[0]
+$ rg -x foo
+keep.log:foo
+[0]
+$ rg -F foo( src
+src/a.py:def foo(x):
+src/a.py:foo(1)
+[0]
+$ rg -e let -e def
+src/a.py:def foo(x):
+src/main.rs:    let foo = Foo::new();
+[0]
+$ rg -o -b \w+ docs
+docs/uni.txt:0:naïve
+docs/uni.txt:7:café
+docs/uni.txt:13:foo
+docs/uni.txt:17:日本
+docs/uni.txt:24:FOO
+docs/uni.txt:28:fooé
+[0]
+$ rg --vimgrep foo src
+src/a.py:1:5:def foo(x):
+src/a.py:7:1:foo(1)
+src/main.rs:2:9:    let foo = Foo::new();
+src/main.rs:3:5:    foo.bar(foo);
+src/main.rs:3:13:    foo.bar(foo);
+src/main.rs:6:15:// the end of foo
+[0]
+$ rg -r ${a}-$b$$ (?P<a>\w+)\.(?P<b>\w+) src
+src/main.rs:    foo-bar$(foo);
+[0]
+$ rg --trim -M 14 foo src
+src/a.py:def foo(x):
+src/a.py:foo(1)
+src/main.rs:[Omitted long matching line]
+src/main.rs:foo.bar(foo);
+src/main.rs:[Omitted long matching line]
+[0]
+$ rg --passthru return src/a.py
+def foo(x):
+	return x
+
+
+
+
+foo(1)
+[0]
+$ rg -0 -l foo
+crlf.txt0docs/uni.txt0keep.log0src/a.py0src/main.rs0[0]
+$ rg -a -c foo bin.dat
+2
+[0]
+$ rg foo bin.dat
+binary file matches (found "\0" byte around offset 3)
+[0]
+$ rg foo$ crlf.txt
+[1]
+$ rg ^$ src
+src/a.py:
+src/a.py:
+src/a.py:
+src/a.py:
+src/main.rs:
+[0]
+$ rg -n --column x* src/a.py
+1:1:def foo(x):
+2:1:	return x
+3:1:
+4:1:
+5:1:
+6:1:
+7:1:foo(1)
+[0]
+$ rg \bfoo\b|[^\W\d]{5,}?|(?i:FOO) -o docs src
+docs/uni.txt:naïve
+docs/uni.txt:foo
+docs/uni.txt:FOO
+docs/uni.txt:foo
+src/a.py:foo
+src/a.py:retur
+src/a.py:foo
+src/main.rs:foo
+src/main.rs:Foo
+src/main.rs:foo
+src/main.rs:foo
+src/main.rs:foo
+[0]
+$ rg a{2,1}
+rg: regex parse error:
+    a{2,1}
+error: invalid repetition count range, the start must be <= the end
+[2]
+$ rg a(
+rg: regex parse error:
+    a(
+error: unclosed group
+[2]
+$ rg --bogus x
+rg: unrecognized flag --bogus
+[2]
+$ rg -t nope x
+rg: unrecognized file type: nope
+[2]
+$ rg foo missing docs
+rg: missing: IO error for operation on missing: No such file or directory (os error 2)
+docs/uni.txt:naïve café foo
+docs/uni.txt:fooé
+[2]
+$ rg -q foo
+[0]
+$ rg -q nothing-here
+[1]
+$ rg nothing-here
+[1]

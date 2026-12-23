@@ -1,0 +1,348 @@
+; glob.xo - Glob patterns and lists of ignore rules in .gitignore syntax.
+
+/ std/str
+/ ./util
+
+# SLASH = <ui8> 47
+# STAR = <ui8> 42
+
+; What a rule compares: most are a plain name or `*.ext`, which need no glob.
+# R_NAME = 0    ; the last path component equals text
+# R_SUFFIX = 1  ; the last path component ends with text
+# R_BASE = 2    ; the last path component matches the glob
+# R_PATH = 3    ; the path below the rule's directory matches the glob
+
+% rule {
+  $ text
+  $ kind
+  $ keep      ; `!`: a match is kept, not ignored
+  $ dir_only
+  $ fold      ; compare in lower case
+}
+
+# NONE = 0
+# IGNORE = 1
+# KEEP = 2
+
+$ is_meta = (b) {
+  ^ b == 42 || b == 63 || b == 91 || b == 92
+}
+
+$ has_meta = (s) {
+  * b: s {
+    ? is_meta(<i64> (b)) {
+      ^ |
+    }
+  }
+  ^ _
+}
+
+; Where the class starting at g[at] == '[' ends, past its ']', or -1.
+$ class_end = (g, at) {
+  ~ i = at + 1
+  ? i < g.len && (g[i] == 33 || g[i] == 94) {
+    ~ i = i + 1
+  }
+  ? i < g.len && g[i] == 93 {
+    ~ i = i + 1
+  }
+  * i < g.len {
+    ? g[i] == 93 {
+      ^ i + 1
+    }
+    ~ i = i + 1
+  }
+  ^ -1
+}
+
+; Whether byte `b` is in the class g[at..end).
+$ in_class = (g, at, end, b) {
+  ~ i = at + 1
+  ~ negated = _
+  ? g[i] == 33 || g[i] == 94 {
+    ~ negated = |
+    ~ i = i + 1
+  }
+  ~ inside = _
+  * i < end - 1 {
+    ~ hi = g[i]
+    $ lo = g[i]
+    ? i + 2 < end - 1 && g[i + 1] == 45 {
+      ~ hi = g[i + 2]
+      ~ i = i + 2
+    }
+    ? lo <= b && b <= hi {
+      ~ inside = |
+    }
+    ~ i = i + 1
+  }
+  ^ inside != negated
+}
+
+; Whether the glob `g` matches all of t[from..end). `*`, `?`, and classes stay
+; within a path component, and like git take a byte for a character; `**/`
+; and `/**` span any number of components.
+$ matches = (g, t, from, end) {
+  ~ gi = 0
+  ~ ti = from
+  ; Where to resume, one byte or one component on, after a mismatch.
+  ~ star_g = -1
+  ~ star_t = 0
+  ~ deep_g = -1
+  ~ deep_t = 0
+  * {
+    ? gi == g.len && ti == end {
+      ^ |
+    }
+    ? gi < g.len {
+      $ c = g[gi]
+      ? c == STAR {
+        $ opens = gi == 0 || g[gi - 1] == SLASH
+        ? opens && gi + 1 < g.len && g[gi + 1] == STAR {
+          ? gi + 2 == g.len {
+            ^ |
+          }
+          ? g[gi + 2] == SLASH {
+            ~ gi = gi + 3
+            ~ deep_g = gi
+            ~ deep_t = ti
+            ~ star_g = -1
+            >
+          }
+        }
+        * gi < g.len && g[gi] == STAR {
+          ~ gi = gi + 1
+        }
+        ~ star_g = gi
+        ~ star_t = ti
+        >
+      }
+      ? ti < end {
+        $ b = t[ti]
+        ? c == 63 && b != SLASH {
+          ~ gi = gi + 1
+          ~ ti = ti + 1
+          >
+        }
+        $ close = class_end(g, gi)
+        ? c == 91 && close > 0 {
+          ? b != SLASH && in_class(g, gi, close, b) {
+            ~ gi = close
+            ~ ti = ti + 1
+            >
+          }
+        }
+        : c == 92 && gi + 1 < g.len {
+          ? g[gi + 1] == b {
+            ~ gi = gi + 2
+            ~ ti = ti + 1
+            >
+          }
+        }
+        : c == b && c != 63 {
+          ~ gi = gi + 1
+          ~ ti = ti + 1
+          >
+        }
+      }
+    }
+    ? star_g >= 0 && star_t < end && t[star_t] != SLASH {
+      ~ star_t = star_t + 1
+      ~ gi = star_g
+      ~ ti = star_t
+      >
+    }
+    ? deep_g < 0 {
+      ^ _
+    }
+    $ slash = util.index_of(t, 47, deep_t, end)
+    ? slash == end {
+      ^ _
+    }
+    ~ deep_t = slash + 1
+    ~ gi = deep_g
+    ~ ti = deep_t
+    ~ star_g = -1
+  }
+}
+
+; Adds to `out` every choice of the first {a,b} group in `g`, and so on.
+$ expand = (g, out) {
+  ~ open = -1
+  ~ depth = 0
+  ~ i = 0
+  ~ cuts = util.ints()
+  * i < g.len {
+    $ b = g[i]
+    ? b == 92 {
+      ~ i = i + 2
+      >
+    }
+    ? b == 123 {
+      ~ depth = depth + 1
+      ? depth == 1 {
+        ~ open = i
+        ~ cuts[] = i
+      }
+    }
+    : b == 44 && depth == 1 {
+      ~ cuts[] = i
+    }
+    : b == 125 && depth > 0 {
+      ~ depth = depth - 1
+      ? depth == 0 {
+        ~ cuts[] = i
+        <
+      }
+    }
+    ~ i = i + 1
+  }
+  ? open < 0 || depth > 0 {
+    ~ out[] = g
+    ^
+  }
+  $ head = util.sub(g, 0, open)
+  $ tail = util.sub(g, i + 1, g.len)
+  * k: 0..cuts.len - 2 {
+    expand(head + util.sub(g, cuts[k] + 1, cuts[k + 1]) + tail, out)
+  }
+}
+
+$ no_rules = () {
+  ~ out = [rule{ text: '', kind: 0, keep: _, dir_only: _, fold: _ }]
+  ~ out = []
+  ^ out
+}
+
+$ add_glob = (rules, glob, keep, dir_only, fold) {
+  ~ globs = util.strs()
+  expand(glob, globs)
+  * one: globs {
+    ~ g = one
+    ? fold {
+      ~ g = str.to_lower(one)
+    }
+    ~ kind = R_PATH
+    ~ text = g
+    ? str.starts_with(g, '**/') && !str.contains(util.sub(g, 3, g.len), '/') {
+      ~ kind = R_BASE
+      ~ text = util.sub(g, 3, g.len)
+      ? !has_meta(text) {
+        ~ kind = R_NAME
+      }
+      : text[0] == STAR && !has_meta(util.sub(text, 1, text.len)) {
+        ~ kind = R_SUFFIX
+        ~ text = util.sub(text, 1, text.len)
+      }
+    }
+    ~ rules[] = rule{ text: text, kind: kind, keep: keep, dir_only: dir_only, fold: fold }
+  }
+}
+
+; Adds the rule of one .gitignore line, if it holds one.
+$ add_line = (rules, line, fold) {
+  ~ end = line.len
+  ? end > 0 && line[end - 1] == 13 {
+    ~ end = end - 1
+  }
+  * end > 0 && line[end - 1] == 32 && !(end > 1 && line[end - 2] == 92) {
+    ~ end = end - 1
+  }
+  ~ from = 0
+  ~ keep = _
+  ? end == 0 || line[0] == 35 {
+    ^
+  }
+  ? line[0] == 33 {
+    ~ keep = |
+    ~ from = 1
+  }
+  ~ anchored = _
+  ? from < end && line[from] == SLASH {
+    ~ anchored = |
+    ~ from = from + 1
+  }
+  ~ dir_only = _
+  ? from < end && line[end - 1] == SLASH {
+    ~ dir_only = |
+    ~ end = end - 1
+  }
+  ? from >= end {
+    ^
+  }
+  ~ glob = util.sub(line, from, end)
+  ? !anchored && !str.contains(glob, '/') {
+    ~ glob = '**/' + glob
+  }
+  ? str.ends_with(glob, '/**') {
+    ; Matches what is inside, not the directory itself.
+    ~ glob = glob + '/*'
+  }
+  add_glob(rules, glob, keep, dir_only, fold)
+}
+
+$ add_text = (rules, text) {
+  ~ from = 0
+  * from < text.len {
+    $ end = util.index_of(text, 10, from, text.len)
+    add_line(rules, util.sub(text, from, end), _)
+    ~ from = end + 1
+  }
+}
+
+$ ends_with_at = (t, from, end, tail) {
+  $ off = end - tail.len
+  ? off < from {
+    ^ _
+  }
+  * i: 0..tail.len - 1 {
+    ? t[off + i] != tail[i] {
+      ^ _
+    }
+  }
+  ^ |
+}
+
+; Whether a rule covers `path`, whose part below the rule's directory starts at
+; `below` and whose last component starts at `name`.
+$ covers = (r, path, below, name) {
+  $ end = path.len
+  | r.kind {
+    R_NAME {
+      ^ end - name == r.text.len && ends_with_at(path, name, end, r.text)
+    }
+    R_SUFFIX {
+      ^ ends_with_at(path, name, end, r.text)
+    }
+    R_BASE {
+      ^ matches(r.text, path, name, end)
+    }
+    : {
+      ^ matches(r.text, path, below, end)
+    }
+  }
+}
+
+; What the last rule that covers a path says: IGNORE, KEEP, or NONE.
+$ decide = (rules, path, below, name, is_dir) {
+  ~ i = rules.len - 1
+  * i >= 0 {
+    $ r = rules[i]
+    ? is_dir || !r.dir_only {
+      ~ p = path
+      ? r.fold {
+        ~ p = str.to_lower(path)
+      }
+      ? covers(r, p, below, name) {
+        ? r.keep {
+          ^ KEEP
+        }
+        ^ IGNORE
+      }
+    }
+    ~ i = i - 1
+  }
+  ^ NONE
+}
+
+\ no_rules, add_glob, add_line, add_text, decide

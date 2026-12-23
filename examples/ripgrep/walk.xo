@@ -1,0 +1,420 @@
+; walk.xo - Visits the files under a directory, in order, leaving out hidden
+; and ignored ones as ripgrep does.
+
+/ std/fs
+/ std/io
+/ std/os
+/ std/str
+/ ./glob
+/ ./util
+
+# NONE = 0
+# IGNORE = 1
+# KEEP = 2
+
+; The ignore rules of one directory. Rules nearer to a file win, but only
+; against rules of the same source.
+% scope {
+  $ parent  ; the next scope up, or -1
+  $ below   ; where the part of a path below this directory starts
+  $ rg      ; .rgignore
+  $ plain   ; .ignore
+  $ git     ; .gitignore
+  $ exclude ; .git/info/exclude
+  $ is_repo ; holds .git
+}
+
+% walker {
+  $ hidden       ; visit hidden files too
+  $ use_ignore   ; .ignore and .rgignore
+  $ use_git      ; .gitignore, .git/info/exclude, and the user's own
+  $ use_exclude
+  $ use_parents
+  $ need_repo    ; .gitignore counts only inside a repository
+  $ follow
+  $ quiet        ; say nothing about what cannot be read
+  $ max_depth    ; or -1
+  $ cwd
+  ~ globs        ; from -g: here KEEP is a match, IGNORE an excluded one
+  ~ types        ; from -t and -T, the same way
+  ~ global       ; the user's git ignore file
+  ~ files        ; from --ignore-file
+  ~ scopes
+  ~ failed       ; [1] once something could not be read
+}
+
+$ no_scopes = () {
+  ~ out = [no_scope(_)]
+  ~ out = []
+  ^ out
+}
+
+$ no_scope = (is_repo) {
+  $ none = glob.no_rules()
+  ^ scope{ parent: -1, below: 0, rg: none, plain: none, git: none, exclude: none, is_repo: is_repo }
+}
+
+$ add_scope = (w, s) {
+  ~ w.scopes[] = s
+  ^ w.scopes.len - 1
+}
+
+$ warn = (w, path, msg) {
+  ? !w.quiet {
+    io.eprint("rg: {path}: {msg}")
+  }
+  ~ w.failed[0] = 1
+}
+
+$ join = (dir, name) {
+  ? dir.len == 0 {
+    ^ name
+  }
+  ? dir[dir.len - 1] == 47 {
+    ^ dir + name
+  }
+  ^ dir + '/' + name
+}
+
+$ rules_in = (wanted, path) {
+  ~ rules = glob.no_rules()
+  ? wanted {
+    | fs.read(path) {
+      $ text {
+        glob.add_text(rules, text)
+      }
+      ! e {
+      }
+    }
+  }
+  ^ rules
+}
+
+; Enters a directory whose files include `names` (or that is a parent, when
+; empty), and returns its scope: the parent's when it has no rules of its own.
+$ enter = (w, parent, real, names) {
+  $ probe = names.len == 0
+  ~ has_rg = probe
+  ~ has_plain = probe
+  ~ has_git = probe
+  ~ is_repo = probe && fs.kind(join(real, '.git')) != 'none'
+  * (name, kind): names {
+    ? name.len == 0 || name[0] != 46 {
+      >
+    }
+    ? name == '.rgignore' {
+      ~ has_rg = |
+    }
+    : name == '.ignore' {
+      ~ has_plain = |
+    }
+    : name == '.gitignore' {
+      ~ has_git = |
+    }
+    : name == '.git' {
+      ~ is_repo = |
+    }
+  }
+  ? !has_rg && !has_plain && !has_git && !is_repo {
+    ^ parent
+  }
+  ~ below = real.len + 1
+  ? real == '/' {
+    ~ below = 1
+  }
+  $ s = scope{
+    parent: parent,
+    below: below,
+    rg: rules_in(has_rg && w.use_ignore, join(real, '.rgignore')),
+    plain: rules_in(has_plain && w.use_ignore, join(real, '.ignore')),
+    git: rules_in(has_git && w.use_git, join(real, '.gitignore')),
+    exclude: rules_in(is_repo && w.use_git && w.use_exclude, join(real, '.git/info/exclude')),
+    is_repo: is_repo
+  }
+  ? !is_repo && s.rg.len + s.plain.len + s.git.len == 0 {
+    ^ parent
+  }
+  ^ add_scope(w, s)
+}
+
+; Enters the parents of a root, outermost first.
+$ enter_parents = (w, real) {
+  ~ scope_id = -1
+  ? real == '/' {
+    ^ scope_id
+  }
+  ? !w.use_parents {
+    ; Their rules do not count, but being in a repository does.
+    ~ at = real.len
+    * at > 0 {
+      ? fs.kind(util.sub(real, 0, at) + '/.git') != 'none' {
+        ^ add_scope(w, no_scope(|))
+      }
+      ~ at = at - 1
+      * at > 0 && real[at] != 47 {
+        ~ at = at - 1
+      }
+    }
+    ^ scope_id
+  }
+  $ nothing = no_entries()
+  ~ scope_id = enter(w, scope_id, '/', nothing)
+  ~ at = util.index_of(real, 47, 1, real.len)
+  * at < real.len {
+    ~ scope_id = enter(w, scope_id, util.sub(real, 0, at), nothing)
+    ~ at = util.index_of(real, 47, at + 1, real.len)
+  }
+  ^ scope_id
+}
+
+$ no_entries = () {
+  ~ out = [('', '')]
+  ~ out = []
+  ^ out
+}
+
+; `a` unless it is NONE.
+$ first_of = (a, b) {
+  ? a != NONE {
+    ^ a
+  }
+  ^ b
+}
+
+; What the ignore files say about a path.
+$ ignored = (w, scope_id, real, name, is_dir) {
+  ~ in_repo = !w.need_repo
+  ~ id = scope_id
+  * id >= 0 && !in_repo {
+    ~ in_repo = w.scopes[id].is_repo
+    ~ id = w.scopes[id].parent
+  }
+  ~ rg = NONE
+  ~ plain = NONE
+  ~ git = NONE
+  ~ exclude = NONE
+  ~ left_repo = !in_repo
+  ~ id = scope_id
+  * id >= 0 {
+    $ s = w.scopes[id]
+    ? rg == NONE {
+      ~ rg = glob.decide(s.rg, real, s.below, name, is_dir)
+    }
+    ? plain == NONE {
+      ~ plain = glob.decide(s.plain, real, s.below, name, is_dir)
+    }
+    ? !left_repo && git == NONE {
+      ~ git = glob.decide(s.git, real, s.below, name, is_dir)
+    }
+    ? !left_repo && exclude == NONE {
+      ~ exclude = glob.decide(s.exclude, real, s.below, name, is_dir)
+    }
+    ; Rules above a repository do not reach into it.
+    ~ left_repo = left_repo || s.is_repo
+    ~ id = s.parent
+  }
+  ~ own = first_of(first_of(rg, plain), first_of(git, exclude))
+  ? own == NONE && in_repo && w.global.len > 0 {
+    ~ own = glob.decide(w.global, real, below_cwd(w, real, name), name, is_dir)
+  }
+  ? own == NONE && w.files.len > 0 {
+    ~ own = glob.decide(w.files, real, below_cwd(w, real, name), name, is_dir)
+  }
+  ^ own
+}
+
+; Where the part of a path below the current directory starts.
+$ below_cwd = (w, real, name) {
+  ? w.cwd == '/' {
+    ^ 1
+  }
+  ? str.starts_with(real, w.cwd + '/') {
+    ^ w.cwd.len + 1
+  }
+  ^ name
+}
+
+$ any_kept = (rules) {
+  * r: rules {
+    ? r.keep {
+      ^ |
+    }
+  }
+  ^ _
+}
+
+; Whether to leave out an entry of a directory.
+$ skips = (w, scope_id, real, name, is_dir) {
+  ? w.globs.len > 0 {
+    $ said = glob.decide(w.globs, real, below_cwd(w, real, name), name, is_dir)
+    ? said != NONE {
+      ^ said == IGNORE
+    }
+    ? !is_dir && any_kept(w.globs) {
+      ^ |
+    }
+  }
+  ~ said = NONE
+  ? scope_id >= 0 || w.files.len > 0 || w.global.len > 0 {
+    ~ said = ignored(w, scope_id, real, name, is_dir)
+  }
+  ? said == IGNORE {
+    ^ |
+  }
+  ? w.types.len > 0 && !is_dir {
+    $ typed = glob.decide(w.types, real, name, name, _)
+    ? typed == IGNORE || typed == NONE && any_kept(w.types) {
+      ^ |
+    }
+    ~ said = first_of(typed, said)
+  }
+  ^ said == NONE && !w.hidden && real[name] == 46
+}
+
+; Visits the files under `path`, which is `real` without symlinks, by calling
+; visit(state, path) until it returns false. `trail` holds the directories
+; being visited, to stop symlink loops.
+$ visit_dir = (w, path, real, scope_id, depth, trail, visit, state) {
+  | fs.list(real) {
+    $ entries {
+      $ inner = enter(w, scope_id, real, entries)
+      * (name, listed): entries {
+        ~ kind = listed
+        ? kind == 'link' && w.follow {
+          ~ kind = fs.kind(join(real, name))
+        }
+        ? kind != 'file' && kind != 'dir' {
+          >
+        }
+        $ child = join(real, name)
+        ? skips(w, inner, child, child.len - name.len, kind == 'dir') {
+          >
+        }
+        $ shown = join(path, name)
+        ? kind == 'file' {
+          ? !visit(state, shown) {
+            ^ _
+          }
+        }
+        : w.max_depth < 0 || depth < w.max_depth {
+          ~ target = child
+          ? listed == 'link' {
+            | fs.real(child) {
+              $ r {
+                ~ target = r
+              }
+              ! e {
+              }
+            }
+            ? util.has(trail, target) {
+              warn(w, shown, 'File system loop found')
+              >
+            }
+          }
+          ~ next_trail = trail
+          ? w.follow {
+            ~ next_trail = util.strs()
+            * t: trail {
+              ~ next_trail[] = t
+            }
+            ~ next_trail[] = target
+          }
+          ? !visit_dir(w, shown, child, inner, depth + 1, next_trail, visit, state) {
+            ^ _
+          }
+        }
+      }
+    }
+    ! e {
+      warn(w, path, e)
+    }
+  }
+  ^ |
+}
+
+; A walker that is never used.
+$ idle = () {
+  $ none = glob.no_rules()
+  ^ walker{
+    hidden: _,
+    use_ignore: _,
+    use_git: _,
+    use_exclude: _,
+    use_parents: _,
+    need_repo: _,
+    follow: _,
+    quiet: _,
+    max_depth: -1,
+    cwd: '/',
+    globs: none,
+    types: none,
+    global: none,
+    files: none,
+    scopes: no_scopes(),
+    failed: [0]
+  }
+}
+
+; Visits the files under a root directory given by the user.
+$ visit_root = (w, path, visit, state) {
+  ? w.max_depth == 0 {
+    ^ |
+  }
+  ~ dir = path
+  ? dir.len == 0 {
+    ~ dir = '.'
+  }
+  | fs.real(dir) {
+    $ real {
+      ^ visit_dir(w, path, real, enter_parents(w, real), 1, [real], visit, state)
+    }
+    ! e {
+      warn(w, dir, e)
+      ^ |
+    }
+  }
+}
+
+; The rules of the user's own git ignore file.
+$ global_rules = () {
+  ~ config = ''
+  ~ home = ''
+  | os.env('HOME') {
+    $ h {
+      ~ home = h
+      ~ config = h + '/.config'
+    }
+    : {
+    }
+  }
+  | os.env('XDG_CONFIG_HOME') {
+    $ x {
+      ? x.len > 0 {
+        ~ config = x
+      }
+    }
+    : {
+    }
+  }
+  ~ path = config + '/git/ignore'
+  * file: [home + '/.gitconfig', config + '/git/config'] {
+    | fs.read(file) {
+      $ text {
+        * line: str.split(text, "\n") {
+          $ parts = str.split(line, '=')
+          ? parts.len == 2 && str.to_lower(str.trim(parts[0])) == 'excludesfile' {
+            ~ path = str.trim(str.replace(parts[1], '"', ''))
+            ? str.starts_with(path, '~/') {
+              ~ path = home + util.sub(path, 1, path.len)
+            }
+          }
+        }
+      }
+      ! e {
+      }
+    }
+  }
+  ^ rules_in(|, path)
+}
+
+\ walker, idle, warn, no_scopes, visit_root, global_rules

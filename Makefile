@@ -176,6 +176,7 @@ test: $(TEST_BINS) $(BUILD)/debug/xo $(BUILD)/xo $(RT_OBJ)
 		'./tests/verify.sh $(BUILD)/debug/xo' \
 		'./tests/verify.sh $(BUILD)/xo' \
 		'./tests/bench.sh $(BUILD)/xo' \
+		'./tests/ripgrep.sh $(BUILD)/debug/xo' \
 		'./tests/golden/lex.sh $(BUILD)/debug/xo' \
 		'./tests/golden/parse.sh $(BUILD)/debug/xo' \
 		'./tests/golden/check.sh $(BUILD)/debug/xo' \

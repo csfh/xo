@@ -531,6 +531,7 @@ src/cache/     per-function content-addressed on-disk `.o` cache, and proven ver
 src/smt/       SMT-LIB2 verifier behind `xo verify`: `sorts`, `effects`, `encode`, `inst`, `calls`, `run`, `solver`
 src/modules/   module loader (`loader/{io,resolve,loader}`), and C23 `#embed` stdlib (`std_embed`)
 std/           versioned xo standard library (`std/io.xo`, `std/str.xo`, `std/os.xo`, `std/fs.xo`, `std/time.xo`, `std/collections/map.xo`)
+examples/      small programs, and `ripgrep/`, a port of ripgrep in several modules
 src/syntax/    `lexer/{lexer,scan}`, `parser/{parser,nodes,expr,stmt}`, and `ast`
 src/types/     `types/{types,literal,string}`, `rtcall`, `scope/{table,expr,const,stmt,scope,interp,reach,shapes}`, `check/{sym,expr,expr_list,stmt,specialize,diag,interp,print,shapes,methods,check}` (umbrella headers stay at `src/types/{types,scope,check}.h`)
 src/ir/        `ir/{types,inst,module}.h` (re-exported by `ir.h`), `lower/`, `region/`, `rc/`, `borrow`, `presize`, `inline/`, `bounds/`, `hash/`, `verify/`, and `print`
@@ -538,7 +539,7 @@ src/llvmgen/   `emit/{types,inst,inst_heap,inst_map,fn,object}`, `ops`, `print/{
 runtime/       standalone C23 runtime (`xo_print`, `xo_alloc`, `xo_list`, `xo_map`, `xo_strbuf`, `xo_mem`, `xo_rt_hotswap`, `xo_task`, `xo_sys`, public `xo_rt.h`)
 tests/unit/    unit tests mirroring every `.c` file under `src/` and `runtime/` (`tests/unit/<dir>/<name>.c`)
 tests/golden/  golden test suites and fixtures (`lex`, `parse`, `check`, `ir`, `emit`, `run`, `verify`, `*.sh`)
-tests/         shared harness (`test.h`, `run_suites.sh`) and CLI/cache/watch/mem_limit/verify integration tests (`{cli,cache,watch,mem_limit,verify}.sh`); the verify ones that need a solver are skipped without `z3`
+tests/         shared harness (`test.h`, `run_suites.sh`) and CLI/cache/watch/mem_limit/verify integration tests (`{cli,cache,watch,mem_limit,verify,ripgrep}.sh`); the verify ones that need a solver are skipped without `z3`
 benchmarks/    scaled cross-language benchmarks modeled on `examples/` and the `run.py` comparison harness
 NORTHSTAR.md   design direction and language grammar
 ```

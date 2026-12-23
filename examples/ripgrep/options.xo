@@ -1,0 +1,281 @@
+; options.xo - Reads the command line. Later flags override earlier ones.
+
+/ std/collections/map
+/ std/str
+/ ./util
+
+; Short name, long name, the setting it changes, and to what: '' takes the
+; flag's argument, '+' adds the argument to a list.
+$ table = () {
+  ^ [
+    ('e', 'regexp', 'regexp', '+'),
+    ('f', 'file', 'file', '+'),
+    ('g', 'glob', 'glob', '+'),
+    ('', 'iglob', 'iglob', '+'),
+    ('t', 'type', 'type', '+'),
+    ('T', 'type-not', 'type-not', '+'),
+    ('', 'type-add', 'type-add', '+'),
+    ('', 'ignore-file', 'ignore-file', '+'),
+    ('A', 'after-context', 'after', ''),
+    ('B', 'before-context', 'before', ''),
+    ('C', 'context', 'context', ''),
+    ('m', 'max-count', 'max-count', ''),
+    ('d', 'max-depth', 'max-depth', ''),
+    ('', 'maxdepth', 'max-depth', ''),
+    ('', 'max-filesize', 'max-filesize', ''),
+    ('M', 'max-columns', 'max-columns', ''),
+    ('j', 'threads', 'threads', ''),
+    ('r', 'replace', 'replace', ''),
+    ('', 'color', 'color', ''),
+    ('', 'sort', 'sort', ''),
+    ('', 'context-separator', 'separator', ''),
+    ('', 'no-context-separator', 'separator', 'none'),
+    ('i', 'ignore-case', 'case', 'insensitive'),
+    ('s', 'case-sensitive', 'case', 'sensitive'),
+    ('S', 'smart-case', 'case', 'smart'),
+    ('F', 'fixed-strings', 'fixed', 'yes'),
+    ('', 'no-fixed-strings', 'fixed', 'no'),
+    ('v', 'invert-match', 'invert', 'yes'),
+    ('', 'no-invert-match', 'invert', 'no'),
+    ('w', 'word-regexp', 'whole', 'word'),
+    ('x', 'line-regexp', 'whole', 'line'),
+    ('c', 'count', 'mode', 'count'),
+    ('', 'count-matches', 'mode', 'count-matches'),
+    ('l', 'files-with-matches', 'mode', 'with'),
+    ('', 'files-without-match', 'mode', 'without'),
+    ('', 'files', 'mode', 'files'),
+    ('', 'type-list', 'mode', 'types'),
+    ('', 'include-zero', 'include-zero', 'yes'),
+    ('n', 'line-number', 'numbers', 'yes'),
+    ('N', 'no-line-number', 'numbers', 'no'),
+    ('H', 'with-filename', 'names', 'yes'),
+    ('I', 'no-filename', 'names', 'no'),
+    ('', 'heading', 'heading', 'yes'),
+    ('', 'no-heading', 'heading', 'no'),
+    ('', 'column', 'column', 'yes'),
+    ('', 'no-column', 'column', 'no'),
+    ('b', 'byte-offset', 'offset', 'yes'),
+    ('', 'no-byte-offset', 'offset', 'no'),
+    ('o', 'only-matching', 'only', 'yes'),
+    ('', 'vimgrep', 'vimgrep', 'yes'),
+    ('p', 'pretty', 'pretty', 'yes'),
+    ('0', 'null', 'null', 'yes'),
+    ('', 'trim', 'trim', 'yes'),
+    ('', 'no-trim', 'trim', 'no'),
+    ('', 'passthru', 'context', 'all'),
+    ('', 'passthrough', 'context', 'all'),
+    ('q', 'quiet', 'quiet', 'yes'),
+    ('.', 'hidden', 'hidden', 'yes'),
+    ('', 'no-hidden', 'hidden', 'no'),
+    ('L', 'follow', 'follow', 'yes'),
+    ('', 'no-follow', 'follow', 'no'),
+    ('a', 'text', 'text', 'yes'),
+    ('', 'no-text', 'text', 'no'),
+    ('', 'no-ignore', 'no-ignore', 'yes'),
+    ('', 'ignore', 'no-ignore', 'no'),
+    ('', 'no-ignore-dot', 'no-ignore-dot', 'yes'),
+    ('', 'no-ignore-exclude', 'no-ignore-exclude', 'yes'),
+    ('', 'no-ignore-files', 'no-ignore-files', 'yes'),
+    ('', 'no-ignore-global', 'no-ignore-global', 'yes'),
+    ('', 'no-ignore-parent', 'no-ignore-parent', 'yes'),
+    ('', 'no-ignore-vcs', 'no-ignore-vcs', 'yes'),
+    ('', 'no-require-git', 'no-require-git', 'yes'),
+    ('', 'no-messages', 'no-messages', 'yes'),
+    ('u', 'unrestricted', 'unrestricted', '++'),
+    ('V', 'version', 'mode', 'version'),
+    ('h', 'help', 'mode', 'help'),
+    ('', 'no-config', 'accepted', 'yes'),
+    ('', 'no-unicode', 'accepted', 'yes'),
+    ('', 'line-buffered', 'accepted', 'yes'),
+    ('', 'mmap', 'accepted', 'yes'),
+    ('', 'no-mmap', 'accepted', 'yes'),
+    ('U', 'multiline', 'unsupported', 'yes'),
+    ('P', 'pcre2', 'unsupported', 'yes'),
+    ('z', 'search-zip', 'unsupported', 'yes'),
+    ('E', 'encoding', 'unsupported', ''),
+    ('', 'json', 'unsupported', 'yes'),
+    ('', 'stats', 'unsupported', 'yes')
+  ]
+}
+
+% options {
+  ~ values  ; setting -> value
+  ~ lists   ; (setting, value) for settings that add up, in order
+  ~ rest    ; what is not a flag
+}
+
+; The value of a setting, or `other` when no flag set it.
+$ get = (o, key, other) {
+  | o.values.get(key) {
+    $ v {
+      ^ v
+    }
+    : {
+      ^ other
+    }
+  }
+}
+
+$ is_on = (o, key) {
+  ^ get(o, key, 'no') == 'yes'
+}
+
+$ all = (o, key) {
+  ~ out = util.strs()
+  * (k, v): o.lists {
+    ? k == key {
+      ~ out[] = v
+    }
+  }
+  ^ out
+}
+
+; The number a setting holds, or `other`.
+$ number = (o, key, other) {
+  $ text = get(o, key, '')
+  ? text == '' {
+    ^ other
+  }
+  | str.parse_int(text) {
+    $ n {
+      ^ n
+    }
+    ! e {
+      ^ other
+    }
+  }
+}
+
+$ is_number = (text) {
+  * b: text {
+    ? b < 48 || b > 57 {
+      ^ _
+    }
+  }
+  ^ text.len > 0 && text.len < 19
+}
+
+$ set = (o, flag, key, value) {
+  ? key == 'unsupported' {
+    ! "{flag} is not supported by this version of rg"
+  }
+  $ numeric = util.has(['after', 'before', 'max-count', 'max-depth', 'max-columns', 'threads'], key)
+  ? (numeric || key == 'context' && value != 'all') && !is_number(value) {
+    ! "error parsing flag {flag}: value is not a valid number: {value}"
+  }
+  ? key == 'color' && !util.has(['never', 'auto', 'always', 'ansi'], value) {
+    ! "error parsing flag {flag}: choice '{value}' is unrecognized"
+  }
+  ? key == 'sort' && !util.has(['none', 'path'], value) {
+    ! "error parsing flag {flag}: this version of rg sorts only by path"
+  }
+  o.values.put(key, value)
+  ^ 0
+}
+
+; No settings.
+$ none = () {
+  ~ values = map.make()
+  values.put('', '')
+  ^ options{ values: values, lists: [('', '')], rest: util.strs() }
+}
+
+$ parse = (args) {
+  $ flags = table()
+  ~ o = none()
+  ~ i = 0
+  * i < args.len {
+    $ arg = args[i]
+    ~ i = i + 1
+    ? arg == '--' {
+      * i < args.len {
+        ~ o.rest[] = args[i]
+        ~ i = i + 1
+      }
+      <
+    }
+    ? arg.len < 2 || arg[0] != 45 {
+      ~ o.rest[] = arg
+      >
+    }
+    $ is_long = arg[1] == 45
+    ~ at = 1
+    * at < arg.len {
+      ~ name = util.sub(arg, at, at + 1)
+      ~ shown = '-' + name
+      ~ value = ''
+      ~ has_value = _
+      ~ at = at + 1
+      ? is_long {
+        $ eq = util.index_of(arg, 61, 2, arg.len)
+        ~ name = util.sub(arg, 2, eq)
+        ~ shown = '--' + name
+        ~ at = arg.len
+        ? eq < arg.len {
+          ~ has_value = |
+          ~ value = util.sub(arg, eq + 1, arg.len)
+        }
+      }
+      ~ known = _
+      * (short, long, key, to): flags {
+        ? is_long && long != name || !is_long && short != name {
+          >
+        }
+        ~ known = |
+        ? to != '' && to != '+' {
+          ? has_value {
+            ! "invalid CLI arguments: unexpected argument for option '{shown}': \"{value}\""
+          }
+          ? to == '++' {
+            o.values.put(key, "{number(o, key, 0) + 1}")
+          }
+          : {
+            | set(o, shown, key, to) {
+              $ done {
+              }
+              ! e {
+                ! e
+              }
+            }
+          }
+          <
+        }
+        ? !has_value {
+          ? !is_long && at < arg.len {
+            ~ value = util.sub(arg, at, arg.len)
+            ? value[0] == 61 {
+              ~ value = util.sub(value, 1, value.len)
+            }
+            ~ at = arg.len
+          }
+          : i < args.len {
+            ~ value = args[i]
+            ~ i = i + 1
+          }
+          : {
+            ! "missing value for flag {shown}: missing argument for option '{shown}'"
+          }
+        }
+        ? to == '+' {
+          ~ o.lists[] = (key, value)
+        }
+        : {
+          | set(o, shown, key, value) {
+            $ done {
+            }
+            ! e {
+              ! e
+            }
+          }
+        }
+        <
+      }
+      ? !known {
+        ! "unrecognized flag {shown}"
+      }
+    }
+  }
+  ^ o
+}
+
+\ none, parse, get, is_on, all, number, is_number

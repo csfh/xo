@@ -1,0 +1,405 @@
+; search.xo - Searches one file and records the lines to print. Runs in tasks:
+; nothing here writes output.
+
+/ std/fs
+/ std/io
+/ std/str
+/ ./regex
+/ ./util
+
+; A NUL in this much of a file makes it a binary one.
+# PROBE = 65536
+
+% job {
+  $ re
+  $ invert
+  $ lines      ; record lines, not only counts
+  $ numbers
+  $ slots      ; cells to record per match, two a group, or 0 for no spans
+  $ before
+  $ after
+  $ passthru
+  $ max_count  ; or -1
+  $ first_only ; one matching line is enough
+  $ report_all ; also files without a match
+  $ quit       ; stop at the first file with a match
+  $ as_text
+  $ max_size   ; or -1
+}
+
+; What one task needs to itself: its DFA, as a cell, and its VM.
+% worker {
+  $ job
+  ~ dfas
+  ~ vm
+  ~ miss  ; [the start and end of the next line that matches], for --invert-match
+}
+
+; Lines are recorded as LINE cells: start, end, number, and the first and last
+; plus one of its matches in `spans`; -1 there marks a line of context.
+# LINE = 5
+
+% found {
+  $ path
+  $ explicit
+  $ text
+  ~ lines
+  ~ spans    ; per match, the start and end of each group
+  $ count    ; matching lines
+  $ nul      ; offset of the first NUL, or -1
+  $ skipped  ; binary, and not searched
+  $ err
+}
+
+$ make_worker = (job) {
+  ~ groups = job.slots / 2
+  ? groups == 0 {
+    ~ groups = 1
+  }
+  ^ worker{
+    job: job,
+    dfas: [regex.make_dfa(job.re)],
+    vm: regex.make_vm(job.re, groups),
+    miss: [-1, -1]
+  }
+}
+
+$ line_start = (t, at, from) {
+  ~ i = at
+  * i > from && t[i - 1] != 10 {
+    ~ i = i - 1
+  }
+  ^ i
+}
+
+; The start and end of the next line of t[from..end) that matches, or -1s.
+$ scan = (w, t, from, end) {
+  ~ pos = from
+  * {
+    $ at = regex.scan(w.dfas[0], t, pos, end)
+    ? regex.is_full(w.dfas[0]) {
+      ~ w.dfas[0] = regex.make_dfa(w.job.re)
+    }
+    ? at < 0 {
+      ^ (-1, -1)
+    }
+    $ start = line_start(t, at, pos)
+    $ stop = util.index_of(t, 10, at, end)
+    ; The DFA cannot judge word boundaries next to other than ASCII.
+    ? w.job.re.words.len == 0 || is_ascii(t, start, stop) || regex.search(w.vm, t, start, stop, start) {
+      ^ (start, stop)
+    }
+    ~ pos = stop + 1
+    ? pos >= end {
+      ^ (-1, -1)
+    }
+  }
+}
+
+$ is_ascii = (t, start, end) {
+  * i: start..end - 1 {
+    ? t[i] >= 128 {
+      ^ _
+    }
+  }
+  ^ |
+}
+
+; The next line of t[from..end) that matches, as its start and end, or -1s.
+$ next_hit = (w, t, from, end) {
+  $ re = w.job.re
+  ? re.required.len < 2 && !re.literal {
+    ^ scan(w, t, from, end)
+  }
+  ; Look for the string every match holds, then check only its line.
+  ~ pos = from
+  * pos < end {
+    ~ at = -1
+    | str.find(t, re.required, pos) {
+      $ i {
+        ~ at = i
+      }
+      : {
+      }
+    }
+    ? at < 0 || at + re.required.len > end {
+      <
+    }
+    $ start = line_start(t, at, pos)
+    $ stop = util.index_of(t, 10, at, end)
+    ? re.literal {
+      ^ (start, stop)
+    }
+    $ (hit, hit_end) = scan(w, t, start, stop)
+    ? hit >= 0 {
+      ^ (start, stop)
+    }
+    ~ pos = stop + 1
+  }
+  ^ (-1, -1)
+}
+
+; The next line to select: a matching one, or with --invert-match any other.
+$ next_line = (w, t, from, end) {
+  ? !w.job.invert {
+    ^ next_hit(w, t, from, end)
+  }
+  ~ pos = from
+  * pos < end {
+    ? w.miss[0] < pos {
+      $ (start, stop) = next_hit(w, t, pos, end)
+      ~ w.miss[0] = start
+      ~ w.miss[1] = stop
+      ? start < 0 {
+        ~ w.miss[0] = end
+      }
+    }
+    ? pos < w.miss[0] {
+      ^ (pos, util.index_of(t, 10, pos, end))
+    }
+    ~ pos = w.miss[1] + 1
+  }
+  ^ (-1, -1)
+}
+
+; Whether the line t[start..end) is one to select.
+$ is_selected = (w, t, start, end) {
+  $ (at, stop) = next_hit(w, t, start, end)
+  ^ (at >= 0) != w.job.invert
+}
+
+; Records every match in the line t[start..end), if the job asks for them.
+$ add_spans = (w, t, start, end, spans) {
+  ? w.job.slots == 0 || w.job.invert {
+    ^
+  }
+  ~ from = start
+  ~ last = -1
+  * from <= end {
+    ? !regex.search(w.vm, t, start, end, from) {
+      <
+    }
+    $ s = w.vm.found[0]
+    $ e = w.vm.found[1]
+    ? s == t.len {
+      ; An empty match after the end of a last line without a newline.
+      <
+    }
+    ? s == e && s == last {
+      ; Empty and touching the match before it: try from the next character.
+      ~ from = e + 1
+      >
+    }
+    * slot: w.vm.found {
+      ~ spans[] = slot
+    }
+    ~ last = e
+    ~ from = e
+    ? s == e {
+      ~ from = e + 1
+    }
+  }
+}
+
+; Finds the lines of `t` up to `end`, and returns how many match.
+$ find_lines = (w, t, end, lines, spans) {
+  $ job = w.job
+  ~ w.miss[0] = -1
+  ~ count = 0
+  ~ pos = 0
+  ~ shown = 0      ; where the text after the last recorded line starts
+  ~ trailing = 0   ; lines of context still to come after it
+  ~ number = 1     ; of the line at `counted`
+  ~ counted = 0
+  ~ more = |
+  * more {
+    ~ start = -1
+    ~ stop = -1
+    ? pos < end && count != job.max_count {
+      $ (a, b) = next_line(w, t, pos, end)
+      ~ start = a
+      ~ stop = b
+    }
+    ~ more = start >= 0
+    ? !job.lines {
+      ? more {
+        ~ count = count + 1
+        ~ pos = stop + 1
+        ? job.first_only {
+          ^ count
+        }
+      }
+      >
+    }
+    ~ limit = start
+    ? !more {
+      ~ limit = end
+    }
+    ; Context left over from the line before, then context before this one.
+    ~ lead = limit
+    ? more {
+      ~ k = 0
+      * k < job.before && lead > shown {
+        ~ lead = line_start(t, lead - 1, shown)
+        ~ k = k + 1
+      }
+    }
+    * shown < limit {
+      ? !job.passthru && trailing == 0 && shown < lead {
+        ~ shown = lead
+        >
+      }
+      ? trailing > 0 {
+        ~ trailing = trailing - 1
+      }
+      $ line_end = util.index_of(t, 10, shown, end)
+      ? job.numbers {
+        ~ number = number + str.count_byte(t, 10, counted, shown)
+        ~ counted = shown
+      }
+      ? count == job.max_count && is_selected(w, t, shown, line_end) {
+        ; Past the limit of matches, context is still shown for what it is.
+        $ first = spans.len
+        add_spans(w, t, shown, line_end, spans)
+        add_line(lines, shown, line_end, number, first, spans.len)
+      }
+      : {
+        add_line(lines, shown, line_end, number, -1, -1)
+      }
+      ~ shown = line_end + 1
+    }
+    ? more {
+      ? job.numbers {
+        ~ number = number + str.count_byte(t, 10, counted, start)
+        ~ counted = start
+      }
+      $ first = spans.len
+      add_spans(w, t, start, stop, spans)
+      add_line(lines, start, stop, number, first, spans.len)
+      ~ count = count + 1
+      ~ shown = stop + 1
+      ~ trailing = job.after
+      ~ pos = shown
+    }
+  }
+  ^ count
+}
+
+$ add_line = (lines, start, end, number, first, last) {
+  ~ lines[] = start
+  ~ lines[] = end
+  ~ lines[] = number
+  ~ lines[] = first
+  ~ lines[] = last
+}
+
+$ read_all = (path) {
+  ? path == '-' {
+    ^ io.read()
+  }
+  ^ fs.read(path)
+}
+
+$ nothing = (path, explicit, nul, skipped, err) {
+  ^ found{
+    path: path,
+    explicit: explicit,
+    text: '',
+    lines: util.ints(),
+    spans: util.ints(),
+    count: 0,
+    nul: nul,
+    skipped: skipped,
+    err: err
+  }
+}
+
+; Where ripgrep stops in a file with a NUL at `nul`. It reads blocks of PROBE
+; bytes, each starting at the last line the one before did not complete, and
+; drops the block that holds the NUL.
+$ before_nul = (t, nul) {
+  ~ from = 0
+  ~ size = PROBE
+  * from + size <= nul {
+    $ start = line_start(t, from + size, from)
+    ? start == from {
+      ~ size = size * 2
+    }
+    : {
+      ~ from = start
+      ~ size = PROBE
+    }
+  }
+  ^ from
+}
+
+; Searches a file. One the user named is searched even if it is binary.
+$ search_file = (w, path, explicit) {
+  $ job = w.job
+  ~ t = ''
+  ~ whole = _
+  ? !explicit {
+    | fs.read_upto(path, PROBE) {
+      $ head {
+        $ nul = util.index_of(head, 0, 0, head.len)
+        ? nul < head.len && !job.as_text {
+          ^ nothing(path, explicit, nul, |, '')
+        }
+        ? head.len < PROBE {
+          ~ t = head
+          ~ whole = |
+        }
+      }
+      ! e {
+        ^ nothing(path, explicit, -1, _, e)
+      }
+    }
+  }
+  ? !whole {
+    | read_all(path) {
+      $ text {
+        ~ t = text
+      }
+      ! e {
+        ^ nothing(path, explicit, -1, _, e)
+      }
+    }
+  }
+  ? job.max_size >= 0 && t.len > job.max_size {
+    ^ nothing(path, explicit, -1, _, '')
+  }
+  ~ nul = -1
+  ~ end = t.len
+  ? !job.as_text {
+    $ i = util.index_of(t, 0, 0, t.len)
+    ? i < t.len {
+      ~ nul = i
+      ? !explicit {
+        ~ end = before_nul(t, i)
+      }
+    }
+  }
+  ~ lines = util.ints()
+  ~ spans = util.ints()
+  $ count = find_lines(w, t, end, lines, spans)
+  ? count == job.max_count && nul >= PROBE {
+    ; The search ended before it.
+    ~ nul = -1
+  }
+  ? lines.len == 0 {
+    ~ t = ''
+  }
+  ^ found{
+    path: path,
+    explicit: explicit,
+    text: t,
+    lines: lines,
+    spans: spans,
+    count: count,
+    nul: nul,
+    skipped: _,
+    err: ''
+  }
+}
+
+\ job, make_worker, nothing, read_all, search_file
