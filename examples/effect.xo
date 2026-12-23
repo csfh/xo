@@ -1,0 +1,13 @@
+/ std/io
+
+$ div = (a, b) [? b > 0] {
+    ^ a / b
+}
+
+
+& w = {
+    $ v = div(4, 2)
+    ^ v
+}
+
+io.print(w)

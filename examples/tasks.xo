@@ -1,0 +1,122 @@
+; tasks.xo - Concurrent `+` spawn and `-` join tasks in xo.
+;
+; Run with:   xo run examples/tasks.xo
+; Build with: xo build examples/tasks.xo
+
+/ std/io
+
+% worker {
+  ~ scale = 1
+  $ compute = (x) {
+    ^ x * .scale
+  }
+}
+
+; Sum integers in [lo, hi] concurrently across worker threads.
+$ sum_range = (lo, hi) {
+  ~ acc = 0
+  * n: lo..hi {
+    ~ acc = acc + n
+  }
+  ^ acc
+}
+
+; Fallible function: returns result(str, str) — Ok and Err stay distinct.
+$ check_job = (id, fail) {
+  ? fail {
+    ! "job {id} failed"
+  }
+  ^ "job {id} ok"
+}
+
+; Helper that spawns a task owned by the caller's active `- { ... }` join block.
+$ spawn_check = (id, fail) {
+  + check_job(id, fail)
+}
+
+; 1. Parallel fan-out / fan-in using call-body spawns and a list of handles.
++ h0 = sum_range(1, 25000)
+~ handles = [h0]
+~ chunk = 1
+* chunk < 4 {
+  $ lo = chunk * 25000 + 1
+  $ hi = (chunk + 1) * 25000
+  + h = sum_range(lo, hi)
+  ~ handles[] = h
+  ~ chunk = chunk + 1
+}
+
+~ total = 0
+* i: 0..3 {
+  - part = handles[i]
+  io.print("chunk {i}: {part}")
+  ~ total = total + part
+}
+io.print("sum 1..100000 = {total}")
+
+; 2. Block body, capture-by-value isolation, and method-call spawn.
+~ factor = 10
+$ w = worker{ scale: 3 }
++ h_block = () [factor] {
+  ^ factor + 5
+}
++ h_meth = w.compute(14)
+~ factor = 999
+- from_block = h_block
+- from_meth = h_meth
+io.print("block={from_block} (captured 10, now {factor}), method={from_meth}")
+
+; 3. Fallible task joined into result(str, str) and matched exhaustively.
++ h_ok = check_job(1, _)
++ h_err = check_job(2, |)
+- r_ok = h_ok
+- r_err = h_err
+| r_ok {
+  $ msg {
+    io.print("matched ok:  {msg}")
+  }
+  ! err {
+    io.print("matched err: {err}")
+  }
+}
+| r_err {
+  $ msg {
+    io.print("matched ok:  {msg}")
+  }
+  ! err {
+    io.print("matched err: {err}")
+  }
+}
+
+; 4. Joining fallible tasks inside an `&` effect block auto-unwraps on success
+;    and stops the block on failure.
+& pipeline_ok = {
+  + a = check_job(10, _)
+  + b = check_job(11, _)
+  - sa = a
+  - sb = b
+  ^ "{sa} + {sb}"
+}
+& pipeline_err = {
+  + a = check_job(12, |)
+  - sa = a
+  ^ sa
+}
+io.print("pipeline_ok:  {pipeline_ok}")
+io.print("pipeline_err: {pipeline_err}")
+
+; 5. Structured join blocks wait for every owned task (including ones spawned
+;    by helper calls) in spawn order; the first failure wins.
+- batch_ok = {
+  spawn_check(20, _)
+  spawn_check(21, _)
+  ^ "all subtasks succeeded"
+}
+- batch_err = {
+  spawn_check(30, _)
+  spawn_check(31, |)
+  spawn_check(32, |)
+  ^ "unreachable result"
+}
+io.print("batch_ok:  {batch_ok}")
+io.print("batch_err: {batch_err}")
