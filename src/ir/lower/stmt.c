@@ -54,12 +54,24 @@ static void lower_bind_item(lower_t *l, node_id_t item_id) {
         lw_fail(l, "bind item #%" PRIu32 " has no initializer", item_id);
         return;
     }
+    symbol_id_t sym_id = check_symbol_of(l->check, l->inst->id, item_id);
+    bool slot_is_closure = false;
+    if (sym_id != SYMBOL_NONE && sym_id < l->check->names.symbols.len) {
+        const symbol_t *sym = &l->check->names.symbols.items[sym_id];
+        if (sym->fn == l->inst->key.fn.node && sym->slot.index < l->inst->nslots) {
+            slot_is_closure =
+                type_is_closure(&l->check->types, l->inst->slot_types[sym->slot.index]);
+        }
+    }
     /*
-     * A `$ f = (...) { ... }` literal binds no runtime value, EXCEPT that any
-     * mutable outer binding (`~` or param) it captures must be snapshotted at
-     * this declaration statement so later outer mutations do not affect it.
+     * A static `$ f = (...) { ... }` literal binds no runtime slot value,
+     * EXCEPT that any mutable outer binding (`~` or param) it captures must be
+     * snapshotted at this declaration statement so later outer mutations do
+     * not affect it. When the target slot holds an erased runtime closure
+     * (`TYPE_KIND_CLOSURE`, e.g. a reassigned `~ out = (x) { ... }`), fall
+     * through and emit the closure value and `IR_STORE_SLOT`.
      */
-    if (init->kind == AST_FUNCTION) {
+    if (init->kind == AST_FUNCTION && !slot_is_closure) {
         uint32_t fi = item->b < l->check->ast->nodes.len
                           ? l->check->names.fn_index[item->b]
                           : UINT32_MAX;
@@ -93,7 +105,6 @@ static void lower_bind_item(lower_t *l, node_id_t item_id) {
     if (l->oom || l->error != nullptr) {
         return;
     }
-    symbol_id_t sym_id = check_symbol_of(l->check, l->inst->id, item_id);
     if (sym_id != SYMBOL_NONE && sym_id < l->check->names.symbols.len) {
         const symbol_t *sym = &l->check->names.symbols.items[sym_id];
         if (sym->fn == l->inst->key.fn.node && sym->slot.index < l->inst->nslots) {

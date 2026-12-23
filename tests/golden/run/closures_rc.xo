@@ -48,3 +48,28 @@ $ mk = (s) {
 ~ items[] = box{ f: mk("x") }
 ~ items[1] = box{ f: mk("b") }
 io.print(items[0].f(items[1].f("")))
+
+; Reassigning a mutable `~` closure variable (non-capturing and RC-capturing).
+~ out = (x) {
+  ^ x
+}
+~ out = (x) {
+  ^ x + 1
+}
+io.print(out(1))
+
+$ make_reassigned = (flag) {
+  ~ cb = (x) {
+    ^ "{x}"
+  }
+  ? flag {
+    $ tag = 'hello' + ' ' + 'world'
+    ~ cb = (x) {
+      ^ "{tag}:{x}"
+    }
+  }
+  ^ cb
+}
+$ c1 = make_reassigned(|)
+$ c2 = make_reassigned(_)
+io.print("{c1(7)}|{c2(7)}")

@@ -268,6 +268,7 @@ for name in \
     effects \
     effects_rc \
     effects_top_err \
+    closures_rc \
     closure_result \
     option \
     map \
