@@ -39,8 +39,12 @@ smt_origin_t smt_origin(const ir_fn_t *fn, const uint32_t *defs, const smt_origi
     case IR_LOAD_SLOT:
         return slots[in->slot_op.slot];
     case IR_LIST_NEW:
+    case IR_MAP_NEW:
         return (smt_origin_t){.kind = SMT_ORG_LOCAL};
-    case IR_FIELD_GET: {
+    case IR_MAP_PUT:
+        return smt_origin(fn, defs, slots, in->map_op.map);
+    case IR_FIELD_GET:
+    case IR_TUPLE_GET: {
         smt_origin_t o = smt_origin(fn, defs, slots, in->field_get.base);
         if (o.kind != SMT_ORG_ROOT || o.path_len >= SMT_MAX_PATH) {
             return any;
@@ -69,7 +73,7 @@ smt_origin_t smt_origin_join(smt_origin_t a, smt_origin_t b) {
 }
 
 static bool same_write(const smt_write_t *a, const smt_write_t *b) {
-    if (a->elem != b->elem || a->len != b->len || a->any != b->any) {
+    if (a->elem != b->elem || a->is_map != b->is_map || a->len != b->len || a->any != b->any) {
         return false;
     }
     if (a->any) {
@@ -88,19 +92,24 @@ bool smt_add_write(arena_t *arena, smt_write_array_t *writes, smt_write_t w) {
     return array_push(arena, writes, w);
 }
 
-/* A change of the list at `o`; a list allocated here concerns no one else. */
-static bool add_at(arena_t *arena, smt_write_array_t *out, smt_origin_t o, type_id_t elem,
-                   bool len) {
+/* A change of the list or map at `o`; one allocated here concerns no one else. */
+static bool add_at_ex(arena_t *arena, smt_write_array_t *out, smt_origin_t o, type_id_t elem,
+                      bool is_map, bool len) {
     if (o.kind == SMT_ORG_LOCAL) {
         return true;
     }
-    smt_write_t w = {.elem = elem, .len = len, .any = o.kind != SMT_ORG_ROOT};
+    smt_write_t w = {.elem = elem, .is_map = is_map, .len = len, .any = o.kind != SMT_ORG_ROOT};
     if (!w.any) {
         w.param = o.root;
         w.path_len = o.path_len;
         memcpy(w.path, o.path, sizeof w.path);
     }
     return smt_add_write(arena, out, w);
+}
+
+static bool add_at(arena_t *arena, smt_write_array_t *out, smt_origin_t o, type_id_t elem,
+                   bool len) {
+    return add_at_ex(arena, out, o, elem, false, len);
 }
 
 bool smt_inst_writes(smt_program_t *prog, const ir_fn_t *fn, const uint32_t *defs,
@@ -113,6 +122,10 @@ bool smt_inst_writes(smt_program_t *prog, const ir_fn_t *fn, const uint32_t *def
     case IR_LIST_SET:
         return add_at(arena, out, smt_origin(fn, defs, slots, in->list_set.list),
                       in->aux_type, false);
+    case IR_MAP_PUT:
+    case IR_MAP_REMOVE:
+        return add_at_ex(arena, out, smt_origin(fn, defs, slots, in->map_op.map), in->aux_type,
+                         true, true);
     case IR_CALL: {
         if (in->call.target >= prog->mod->fns.len) {
             return true;
@@ -133,7 +146,7 @@ bool smt_inst_writes(smt_program_t *prog, const ir_fn_t *fn, const uint32_t *def
                     }
                 }
             }
-            if (!add_at(arena, out, o, w.elem, w.len)) {
+            if (!add_at_ex(arena, out, o, w.elem, w.is_map, w.len)) {
                 return false;
             }
         }
@@ -158,7 +171,7 @@ bool smt_inst_writes(smt_program_t *prog, const ir_fn_t *fn, const uint32_t *def
                     }
                 }
             }
-            if (!add_at(arena, out, o, w.elem, w.len)) {
+            if (!add_at_ex(arena, out, o, w.elem, w.is_map, w.len)) {
                 return false;
             }
         }
@@ -171,13 +184,22 @@ bool smt_inst_writes(smt_program_t *prog, const ir_fn_t *fn, const uint32_t *def
                 return false;
             }
         }
+        for (uint32_t i = 0; i < prog->nmaps; i++) {
+            smt_write_t w = {.elem = prog->maps[i], .is_map = true, .len = true, .any = true};
+            if (!smt_add_write(arena, out, w)) {
+                return false;
+            }
+        }
         return true;
     default:
         return true;
     }
 }
 
-bool smt_type_has_list(const ir_module_t *mod, type_id_t type) {
+static bool has_list_rec(const ir_module_t *mod, type_id_t type, uint32_t depth) {
+    if (depth > 16) {
+        return true;
+    }
     const type_t *t = type_get(mod->types, type);
     if (t == nullptr) {
         return false;
@@ -185,10 +207,24 @@ bool smt_type_has_list(const ir_module_t *mod, type_id_t type) {
     if (t->kind == TYPE_KIND_LIST) {
         return true;
     }
+    if (t->kind == TYPE_KIND_MAP) {
+        const map_sig_t *ms = type_map_sig(mod->types, type);
+        return ms != nullptr &&
+               (has_list_rec(mod, ms->key, depth + 1) || has_list_rec(mod, ms->val, depth + 1));
+    }
+    if (t->kind == TYPE_KIND_TUPLE) {
+        const tuple_sig_t *ts = type_tuple_sig(mod->types, type);
+        for (uint32_t i = 0; ts != nullptr && i < ts->nelems; i++) {
+            if (has_list_rec(mod, ts->elems[i], depth + 1)) {
+                return true;
+            }
+        }
+        return false;
+    }
     if (t->kind == TYPE_KIND_SHAPE) {
         const shape_info_t *shape = &mod->shapes->items[t->shape_id];
         for (uint32_t f = 0; f < shape->nfields; f++) {
-            if (smt_type_has_list(mod, ir_field_type(mod, t->shape_id, f))) {
+            if (has_list_rec(mod, ir_field_type(mod, t->shape_id, f), depth + 1)) {
                 return true;
             }
         }
@@ -196,11 +232,64 @@ bool smt_type_has_list(const ir_module_t *mod, type_id_t type) {
     }
     uint32_t n = type_sum_variant_count(mod->types, type);
     for (uint32_t v = 0; v < n; v++) {
-        if (smt_type_has_list(mod, type_sum_variant_type(mod->types, type, v))) {
+        if (has_list_rec(mod, type_sum_variant_type(mod->types, type, v), depth + 1)) {
             return true;
         }
     }
     return false;
+}
+
+bool smt_type_has_list(const ir_module_t *mod, type_id_t type) {
+    return has_list_rec(mod, type, 0);
+}
+
+static bool has_map_rec(const ir_module_t *mod, type_id_t type, uint32_t depth) {
+    if (depth > 16) {
+        return true;
+    }
+    const type_t *t = type_get(mod->types, type);
+    if (t == nullptr) {
+        return false;
+    }
+    if (t->kind == TYPE_KIND_MAP) {
+        return true;
+    }
+    if (t->kind == TYPE_KIND_LIST) {
+        return has_map_rec(mod, t->elem_type, depth + 1);
+    }
+    if (t->kind == TYPE_KIND_TUPLE) {
+        const tuple_sig_t *ts = type_tuple_sig(mod->types, type);
+        for (uint32_t i = 0; ts != nullptr && i < ts->nelems; i++) {
+            if (has_map_rec(mod, ts->elems[i], depth + 1)) {
+                return true;
+            }
+        }
+        return false;
+    }
+    if (t->kind == TYPE_KIND_SHAPE) {
+        const shape_info_t *shape = &mod->shapes->items[t->shape_id];
+        for (uint32_t f = 0; f < shape->nfields; f++) {
+            if (has_map_rec(mod, ir_field_type(mod, t->shape_id, f), depth + 1)) {
+                return true;
+            }
+        }
+        return false;
+    }
+    uint32_t n = type_sum_variant_count(mod->types, type);
+    for (uint32_t v = 0; v < n; v++) {
+        if (has_map_rec(mod, type_sum_variant_type(mod->types, type, v), depth + 1)) {
+            return true;
+        }
+    }
+    return false;
+}
+
+bool smt_type_has_map(const ir_module_t *mod, type_id_t type) {
+    return has_map_rec(mod, type, 0);
+}
+
+bool smt_type_has_heap(const ir_module_t *mod, type_id_t type) {
+    return smt_type_has_list(mod, type) || smt_type_has_map(mod, type);
 }
 
 static bool has_list_of(const ir_module_t *mod, type_id_t type, type_id_t list_type,
@@ -214,6 +303,21 @@ static bool has_list_of(const ir_module_t *mod, type_id_t type, type_id_t list_t
     }
     if (t->kind == TYPE_KIND_LIST) {
         return has_list_of(mod, t->elem_type, list_type, depth + 1);
+    }
+    if (t->kind == TYPE_KIND_MAP) {
+        const map_sig_t *ms = type_map_sig(mod->types, type);
+        return ms != nullptr &&
+               (has_list_of(mod, ms->key, list_type, depth + 1) ||
+                has_list_of(mod, ms->val, list_type, depth + 1));
+    }
+    if (t->kind == TYPE_KIND_TUPLE) {
+        const tuple_sig_t *ts = type_tuple_sig(mod->types, type);
+        for (uint32_t i = 0; ts != nullptr && i < ts->nelems; i++) {
+            if (has_list_of(mod, ts->elems[i], list_type, depth + 1)) {
+                return true;
+            }
+        }
+        return false;
     }
     if (t->kind == TYPE_KIND_SHAPE) {
         const shape_info_t *shape = &mod->shapes->items[t->shape_id];
@@ -252,6 +356,19 @@ static bool has_fn(const ir_module_t *mod, type_id_t type, uint32_t depth) {
     if (t->kind == TYPE_KIND_LIST) {
         return has_fn(mod, t->elem_type, depth + 1);
     }
+    if (t->kind == TYPE_KIND_MAP) {
+        const map_sig_t *ms = type_map_sig(mod->types, type);
+        return ms != nullptr && (has_fn(mod, ms->key, depth + 1) || has_fn(mod, ms->val, depth + 1));
+    }
+    if (t->kind == TYPE_KIND_TUPLE) {
+        const tuple_sig_t *ts = type_tuple_sig(mod->types, type);
+        for (uint32_t i = 0; ts != nullptr && i < ts->nelems; i++) {
+            if (has_fn(mod, ts->elems[i], depth + 1)) {
+                return true;
+            }
+        }
+        return false;
+    }
     if (t->kind == TYPE_KIND_SHAPE) {
         const shape_info_t *shape = &mod->shapes->items[t->shape_id];
         for (uint32_t f = 0; f < shape->nfields; f++) {
@@ -286,6 +403,20 @@ static bool has_float(const ir_module_t *mod, type_id_t type, uint32_t depth) {
     if (t->kind == TYPE_KIND_LIST) {
         return has_float(mod, t->elem_type, depth + 1);
     }
+    if (t->kind == TYPE_KIND_MAP) {
+        const map_sig_t *ms = type_map_sig(mod->types, type);
+        return ms != nullptr &&
+               (has_float(mod, ms->key, depth + 1) || has_float(mod, ms->val, depth + 1));
+    }
+    if (t->kind == TYPE_KIND_TUPLE) {
+        const tuple_sig_t *ts = type_tuple_sig(mod->types, type);
+        for (uint32_t i = 0; ts != nullptr && i < ts->nelems; i++) {
+            if (has_float(mod, ts->elems[i], depth + 1)) {
+                return true;
+            }
+        }
+        return false;
+    }
     if (t->kind == TYPE_KIND_SHAPE) {
         const shape_info_t *shape = &mod->shapes->items[t->shape_id];
         for (uint32_t f = 0; f < shape->nfields; f++) {
@@ -311,6 +442,15 @@ bool smt_type_has_float(const ir_module_t *mod, type_id_t type) {
 uint32_t smt_list_index(const smt_program_t *prog, type_id_t elem) {
     for (uint32_t i = 0; i < prog->nlists; i++) {
         if (prog->lists[i] == elem) {
+            return i;
+        }
+    }
+    return UINT32_MAX;
+}
+
+uint32_t smt_map_index(const smt_program_t *prog, type_id_t map_type) {
+    for (uint32_t i = 0; i < prog->nmaps; i++) {
+        if (prog->maps[i] == map_type) {
             return i;
         }
     }
@@ -347,8 +487,8 @@ static smt_origin_t *summary_slots(smt_program_t *prog, const ir_fn_t *fn,
                 slot = in->slot_op.slot;
                 o = smt_origin(fn, defs, slots, in->slot_op.val);
             } else if (in->op == IR_FIELD_SET &&
-                       smt_type_has_list(prog->mod, fn->slots.items[in->field_set.slot].type)) {
-                /* A list field may now be another list. */
+                       smt_type_has_heap(prog->mod, fn->slots.items[in->field_set.slot].type)) {
+                /* A list or map field may now be another container. */
                 slot = in->field_set.slot;
                 o = (smt_origin_t){.kind = SMT_ORG_ANY};
             } else {
@@ -364,16 +504,20 @@ static smt_origin_t *summary_slots(smt_program_t *prog, const ir_fn_t *fn,
     return slots;
 }
 
-/* True when `in` reads list length or list elements, leaving calls aside. */
+/* True when `in` reads container length or elements, leaving calls aside. */
 static bool reads_list_len(const ir_inst_t *in) {
-    return in->op == IR_LIST_LEN;
+    return in->op == IR_LIST_LEN || in->op == IR_MAP_LEN || in->op == IR_MAP_SEED ||
+           in->op == IR_MAP_PUT || in->op == IR_MAP_REMOVE || in->op == IR_MAP_KEYS ||
+           in->op == IR_MAP_VALUES || in->op == IR_MAP_ENTRIES;
 }
 
 static bool reads_list_data(const ir_module_t *mod, const ir_inst_t *in) {
-    if (in->op == IR_LIST_GET) {
+    if (in->op == IR_LIST_GET || in->op == IR_MAP_GET || in->op == IR_MAP_HAS ||
+        in->op == IR_MAP_REMOVE || in->op == IR_MAP_PUT || in->op == IR_MAP_KEYS ||
+        in->op == IR_MAP_VALUES || in->op == IR_MAP_ENTRIES) {
         return true;
     }
-    return in->op == IR_BINOP && smt_type_has_list(mod, in->aux_type);
+    return in->op == IR_BINOP && smt_type_has_heap(mod, in->aux_type);
 }
 
 /* Marks in `seen` every function `id` calls, directly or through calls. */
@@ -411,7 +555,7 @@ bool smt_map_writes_through_args(arena_t *arena, const ir_fn_t *fn, const uint32
                 }
             }
         }
-        if (!add_at(arena, out, o, w.elem, w.len)) {
+        if (!add_at_ex(arena, out, o, w.elem, w.is_map, w.len)) {
             return false;
         }
     }
@@ -651,6 +795,13 @@ bool smt_analyze_effects(smt_program_t *prog) {
                                 return false;
                             }
                         }
+                        for (uint32_t m = 0; m < prog->nmaps; m++) {
+                            smt_write_t w = {
+                                .elem = prog->maps[m], .is_map = true, .len = true, .any = true};
+                            if (!smt_add_write(prog->arena, &fx->spawn_writes, w)) {
+                                return false;
+                            }
+                        }
                     }
                 }
             }
@@ -690,8 +841,15 @@ static bool shares(const ir_fn_t *fn, const bool *held, const ir_inst_t *in) {
     case IR_LIST_LEN:
     case IR_LIST_GET:
     case IR_LIST_RESERVE:
+    case IR_MAP_LEN:
+    case IR_MAP_GET:
+    case IR_MAP_HAS:
+    case IR_MAP_REMOVE:
+    case IR_MAP_HASH_KEY:
+    case IR_MAP_BUCKET_INDEX:
     case IR_STR_BUILD:
     case IR_FIELD_GET:
+    case IR_TUPLE_GET:
     case IR_BINOP:
     case IR_UNOP:
     case IR_UNION_TAG:
@@ -700,6 +858,11 @@ static bool shares(const ir_fn_t *fn, const bool *held, const ir_inst_t *in) {
     case IR_NOW_MS:
     case IR_SCOPE_ENTER:
     case IR_SCOPE_EXIT:
+    case IR_REGION_ENTER:
+    case IR_REGION_EXIT:
+    case IR_RETAIN:
+    case IR_RELEASE:
+    case IR_RELEASE_SLOT:
     case IR_JOIN:
     case IR_JOIN_FRAME_ENTER:
     case IR_JOIN_FRAME_EXIT:
@@ -709,6 +872,14 @@ static bool shares(const ir_fn_t *fn, const bool *held, const ir_inst_t *in) {
     case IR_STORE_SLOT:
     case IR_UNION_UNWRAP:
         return false;
+    case IR_MAP_SEED:
+        return HELD(in->map_op.map);
+    case IR_MAP_PUT:
+        return HELD(in->map_op.key) || HELD(in->map_op.val);
+    case IR_MAP_KEYS:
+    case IR_MAP_VALUES:
+    case IR_MAP_ENTRIES:
+        return HELD(in->map_op.map);
     case IR_CAST:
     case IR_UNION_WRAP:
         return HELD(in->op == IR_CAST ? in->unop.operand : in->union_op.operand);
@@ -720,7 +891,10 @@ static bool shares(const ir_fn_t *fn, const bool *held, const ir_inst_t *in) {
         return HELD(in->field_set.val);
     case IR_LIST_NEW:
         return any_held(fn, held, in->list_new.arg_start, in->list_new.arg_count);
+    case IR_MAP_NEW:
+        return false;
     case IR_STRUCT_INIT:
+    case IR_TUPLE_INIT:
         return any_held(fn, held, in->struct_init.arg_start, in->struct_init.arg_count);
     case IR_CALL:
         return (in->call.env != IR_VAL_NONE && HELD(in->call.env)) ||
@@ -763,7 +937,7 @@ static bool mark_before(arena_t *arena, const ir_fn_t *fn, uint32_t to, bool *be
 }
 
 static bool carries_list(const ir_module_t *mod, type_id_t type) {
-    return smt_type_has_list(mod, type) || smt_type_has_fn(mod, type);
+    return smt_type_has_heap(mod, type) || smt_type_has_fn(mod, type);
 }
 
 static bool private_from_seed(arena_t *arena, const ir_module_t *mod, const ir_fn_t *fn,
@@ -783,12 +957,19 @@ static bool private_from_seed(arena_t *arena, const ir_module_t *mod, const ir_f
             } else if (in->op == IR_LOAD_SLOT && slots[in->slot_op.slot] &&
                        in->result < fn->nvalues && !held[in->result]) {
                 changed = held[in->result] = true;
-            } else if (in->op == IR_FIELD_GET && in->field_get.base < fn->nvalues &&
+            } else if ((in->op == IR_FIELD_GET || in->op == IR_TUPLE_GET) &&
+                       in->field_get.base < fn->nvalues &&
                        held[in->field_get.base] && in->result < fn->nvalues &&
                        !held[in->result] && carries_list(mod, in->type)) {
                 changed = held[in->result] = true;
             } else if (in->op == IR_LIST_GET && in->binop.lhs < fn->nvalues &&
                        held[in->binop.lhs] && in->result < fn->nvalues && !held[in->result] &&
+                       carries_list(mod, in->type)) {
+                changed = held[in->result] = true;
+            } else if ((in->op == IR_MAP_GET || in->op == IR_MAP_REMOVE ||
+                        in->op == IR_MAP_PUT) &&
+                       in->map_op.map < fn->nvalues && held[in->map_op.map] &&
+                       in->result < fn->nvalues && !held[in->result] &&
                        carries_list(mod, in->type)) {
                 changed = held[in->result] = true;
             } else if (in->op == IR_UNION_UNWRAP && in->union_op.operand < fn->nvalues &&

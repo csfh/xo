@@ -104,6 +104,7 @@ static bool insert_rc_for_fn(arena_t *arena, const ir_module_t *mod, ir_fn_t *fn
                 if (in->slot_op.val < fn->nvalues) total_uses[in->slot_op.val]++;
                 break;
             case IR_STRUCT_INIT:
+            case IR_TUPLE_INIT:
                 for (uint32_t k = 0; k < in->struct_init.arg_count; k++) {
                     ir_val_t av = fn->args.items[in->struct_init.arg_start + k];
                     if (av < fn->nvalues) total_uses[av]++;
@@ -160,7 +161,27 @@ static bool insert_rc_for_fn(arena_t *arena, const ir_module_t *mod, ir_fn_t *fn
                 if (in->list_set.index < fn->nvalues) total_uses[in->list_set.index]++;
                 if (in->list_set.val < fn->nvalues) total_uses[in->list_set.val]++;
                 break;
+            case IR_MAP_PUT:
+            case IR_MAP_GET:
+            case IR_MAP_REMOVE:
+            case IR_MAP_HAS:
+            case IR_MAP_LEN:
+            case IR_MAP_SEED:
+            case IR_MAP_HASH_KEY:
+            case IR_MAP_BUCKET_INDEX:
+            case IR_MAP_KEYS:
+            case IR_MAP_VALUES:
+            case IR_MAP_ENTRIES:
+                if (in->map_op.map < fn->nvalues) total_uses[in->map_op.map]++;
+                if (in->map_op.key != IR_VAL_NONE && in->map_op.key < fn->nvalues) {
+                    total_uses[in->map_op.key]++;
+                }
+                if (in->map_op.val != IR_VAL_NONE && in->map_op.val < fn->nvalues) {
+                    total_uses[in->map_op.val]++;
+                }
+                break;
             case IR_FIELD_GET:
+            case IR_TUPLE_GET:
                 if (in->field_get.base < fn->nvalues) total_uses[in->field_get.base]++;
                 break;
             case IR_CHECK:
@@ -282,10 +303,10 @@ static bool insert_rc_for_fn(arena_t *arena, const ir_module_t *mod, ir_fn_t *fn
                 return false;
             }
 
-            /* Copies out of slots/fields/lists produce a fresh owned ref via retain,
+            /* Copies out of slots/fields/lists/maps produce a fresh owned ref via retain,
              * unless the load was proven to be a safe intra-block borrow. */
             if ((in.op == IR_LOAD_SLOT || in.op == IR_FIELD_GET || in.op == IR_LIST_GET ||
-                 in.op == IR_UNION_UNWRAP) &&
+                 in.op == IR_MAP_GET || in.op == IR_UNION_UNWRAP) &&
                 in.result < fn->nvalues && val_rc[in.result] && !elided_borrow[in.result]) {
                 if (!push_retain(arena, &rebuilt, in.result, in.type)) {
                     return false;
@@ -345,6 +366,37 @@ static bool insert_rc_for_fn(arena_t *arena, const ir_module_t *mod, ir_fn_t *fn
                 if (in.list_set.list < fn->nvalues && val_rc[in.list_set.list] &&
                     !elided_borrow[in.list_set.list]) {
                     if (!push_release(arena, &rebuilt, in.list_set.list, val_ty[in.list_set.list])) {
+                        return false;
+                    }
+                }
+                break;
+            case IR_MAP_PUT:
+            case IR_MAP_LEN:
+            case IR_MAP_SEED:
+            case IR_MAP_KEYS:
+            case IR_MAP_VALUES:
+            case IR_MAP_ENTRIES:
+                if (in.map_op.map < fn->nvalues && val_rc[in.map_op.map] &&
+                    !elided_borrow[in.map_op.map]) {
+                    if (!push_release(arena, &rebuilt, in.map_op.map, val_ty[in.map_op.map])) {
+                        return false;
+                    }
+                }
+                break;
+            case IR_MAP_GET:
+            case IR_MAP_REMOVE:
+            case IR_MAP_HAS:
+            case IR_MAP_HASH_KEY:
+            case IR_MAP_BUCKET_INDEX:
+                if (in.map_op.map < fn->nvalues && val_rc[in.map_op.map] &&
+                    !elided_borrow[in.map_op.map]) {
+                    if (!push_release(arena, &rebuilt, in.map_op.map, val_ty[in.map_op.map])) {
+                        return false;
+                    }
+                }
+                if (in.map_op.key != IR_VAL_NONE && in.map_op.key < fn->nvalues &&
+                    val_rc[in.map_op.key] && !elided_borrow[in.map_op.key]) {
+                    if (!push_release(arena, &rebuilt, in.map_op.key, val_ty[in.map_op.key])) {
                         return false;
                     }
                 }

@@ -66,9 +66,14 @@ bool smt_state_init(smt_enc_t *e, smt_state_t *st, uint32_t nslots) {
     *st = (smt_state_t){.nslots = nslots};
     st->slots = arena_alloc_zeroed(e->arena, ((size_t)nslots + 1) * sizeof *st->slots);
     size_t n = (size_t)e->prog->nlists + 1;
+    size_t nm = (size_t)e->prog->nmaps + 1;
     st->len = arena_alloc_zeroed(e->arena, n * sizeof *st->len);
     st->data = arena_alloc_zeroed(e->arena, n * sizeof *st->data);
-    if (st->slots == nullptr || st->len == nullptr || st->data == nullptr) {
+    st->mlen = arena_alloc_zeroed(e->arena, nm * sizeof *st->mlen);
+    st->mhas = arena_alloc_zeroed(e->arena, nm * sizeof *st->mhas);
+    st->mval = arena_alloc_zeroed(e->arena, nm * sizeof *st->mval);
+    if (st->slots == nullptr || st->len == nullptr || st->data == nullptr ||
+        st->mlen == nullptr || st->mhas == nullptr || st->mval == nullptr) {
         e->script->oom = true;
         return false;
     }
@@ -87,6 +92,11 @@ bool smt_state_copy(smt_enc_t *e, smt_state_t *dst, const smt_state_t *src, uint
         memcpy(dst->len, src->len, e->prog->nlists * sizeof *dst->len);
         memcpy(dst->data, src->data, e->prog->nlists * sizeof *dst->data);
     }
+    if (e->prog->nmaps > 0) {
+        memcpy(dst->mlen, src->mlen, e->prog->nmaps * sizeof *dst->mlen);
+        memcpy(dst->mhas, src->mhas, e->prog->nmaps * sizeof *dst->mhas);
+        memcpy(dst->mval, src->mval, e->prog->nmaps * sizeof *dst->mval);
+    }
     dst->join_frames = src->join_frames;
     dst->doubt = src->doubt;
     return true;
@@ -102,6 +112,11 @@ bool smt_state_clean(smt_enc_t *e, smt_state_t *dst, const smt_state_t *src) {
     for (uint32_t i = 0; i < e->prog->nlists; i++) {
         dst->len[i].taint = nullptr;
         dst->data[i].taint = nullptr;
+    }
+    for (uint32_t i = 0; i < e->prog->nmaps; i++) {
+        dst->mlen[i].taint = nullptr;
+        dst->mhas[i].taint = nullptr;
+        dst->mval[i].taint = nullptr;
     }
     dst->doubt = nullptr;
     return true;
@@ -166,6 +181,18 @@ const char *smt_len_term(smt_enc_t *e, const smt_state_t *st, uint32_t list) {
 
 const char *smt_data_term(smt_enc_t *e, const smt_state_t *st, uint32_t list) {
     return st->data[list].term != nullptr ? st->data[list].term : smt_data0(e, list);
+}
+
+const char *smt_mlen_term(smt_enc_t *e, const smt_state_t *st, uint32_t map_idx) {
+    return st->mlen[map_idx].term != nullptr ? st->mlen[map_idx].term : smt_mlen0(e, map_idx);
+}
+
+const char *smt_mhas_term(smt_enc_t *e, const smt_state_t *st, uint32_t map_idx) {
+    return st->mhas[map_idx].term != nullptr ? st->mhas[map_idx].term : smt_mhas0(e, map_idx);
+}
+
+const char *smt_mval_term(smt_enc_t *e, const smt_state_t *st, uint32_t map_idx) {
+    return st->mval[map_idx].term != nullptr ? st->mval[map_idx].term : smt_mval0(e, map_idx);
 }
 
 const char *smt_taint_of(const smt_enc_t *e, const smt_arr_t *arr, const char *ref) {
@@ -288,6 +315,17 @@ void smt_remove_task_writers(smt_enc_t *e, smt_state_t *st, uint32_t task_idx) {
             st->data[i].writers = filter_writers(e, st->data[i].writers, task_idx, UINT32_MAX);
         }
     }
+    for (uint32_t i = 0; i < e->prog->nmaps; i++) {
+        if (st->mlen[i].writers != nullptr) {
+            st->mlen[i].writers = filter_writers(e, st->mlen[i].writers, task_idx, UINT32_MAX);
+        }
+        if (st->mhas[i].writers != nullptr) {
+            st->mhas[i].writers = filter_writers(e, st->mhas[i].writers, task_idx, UINT32_MAX);
+        }
+        if (st->mval[i].writers != nullptr) {
+            st->mval[i].writers = filter_writers(e, st->mval[i].writers, task_idx, UINT32_MAX);
+        }
+    }
 }
 
 void smt_remove_frame_writers(smt_enc_t *e, smt_state_t *st, uint32_t frame_uid) {
@@ -297,6 +335,17 @@ void smt_remove_frame_writers(smt_enc_t *e, smt_state_t *st, uint32_t frame_uid)
         }
         if (st->data[i].writers != nullptr) {
             st->data[i].writers = filter_writers(e, st->data[i].writers, UINT32_MAX, frame_uid);
+        }
+    }
+    for (uint32_t i = 0; i < e->prog->nmaps; i++) {
+        if (st->mlen[i].writers != nullptr) {
+            st->mlen[i].writers = filter_writers(e, st->mlen[i].writers, UINT32_MAX, frame_uid);
+        }
+        if (st->mhas[i].writers != nullptr) {
+            st->mhas[i].writers = filter_writers(e, st->mhas[i].writers, UINT32_MAX, frame_uid);
+        }
+        if (st->mval[i].writers != nullptr) {
+            st->mval[i].writers = filter_writers(e, st->mval[i].writers, UINT32_MAX, frame_uid);
         }
     }
 }
@@ -358,6 +407,28 @@ void smt_narrow_joined_writers(smt_frame_t *f, const char *hterm) {
             f->st.data[list].writers = narrow_writers(e, f->st.data[list].writers, hterm);
         }
     }
+    const char *mwhy = "depends on a map written by a joined task";
+    for (uint32_t mi = 0; mi < e->prog->nmaps; mi++) {
+        if (f->st.mlen[mi].writers != nullptr) {
+            for (const smt_writer_t *w = f->st.mlen[mi].writers; w != nullptr; w = w->next) {
+                if (w->task_idx < e->tasks.len &&
+                    e->tasks.items[w->task_idx].handle_term != nullptr) {
+                    const char *matched = smt_and(
+                        e, w->active,
+                        smt_fmt(e->arena, "(= %s %s)", hterm,
+                                e->tasks.items[w->task_idx].handle_term));
+                    smt_forget_map_ref_if(f, mi, w->ref, matched, mwhy);
+                }
+            }
+            f->st.mlen[mi].writers = narrow_writers(e, f->st.mlen[mi].writers, hterm);
+        }
+        if (f->st.mhas[mi].writers != nullptr) {
+            f->st.mhas[mi].writers = narrow_writers(e, f->st.mhas[mi].writers, hterm);
+        }
+        if (f->st.mval[mi].writers != nullptr) {
+            f->st.mval[mi].writers = narrow_writers(e, f->st.mval[mi].writers, hterm);
+        }
+    }
 }
 
 void smt_forget_arr_ref_if(smt_frame_t *f, uint32_t list, bool is_len, const char *ref,
@@ -415,6 +486,87 @@ void smt_forget_arr_ref_if(smt_frame_t *f, uint32_t list, bool is_len, const cha
 void smt_forget_arr_ref(smt_frame_t *f, uint32_t list, bool is_len, const char *ref,
                         const char *why) {
     smt_forget_arr_ref_if(f, list, is_len, ref, "true", why);
+}
+
+void smt_forget_map_ref_if(smt_frame_t *f, uint32_t map_idx, const char *ref,
+                           const char *cond, const char *why) {
+    smt_enc_t *e = f->e;
+    if (map_idx >= e->prog->nmaps || cond == nullptr || strcmp(cond, "false") == 0) {
+        return;
+    }
+    const map_sig_t *ms = type_map_sig(e->prog->mod->types, e->prog->maps[map_idx]);
+    if (ms == nullptr) {
+        return;
+    }
+    bool always = strcmp(cond, "true") == 0;
+    const char *ksort = smt_sort(e, ms->key);
+    const char *vsort = smt_sort(e, ms->val);
+    const char *has_arr_sort = smt_fmt(e->arena, "(Array Int (Array %s Bool))", ksort);
+    const char *val_arr_sort = smt_fmt(e->arena, "(Array Int (Array %s %s))", ksort, vsort);
+
+    /* Forget map length. */
+    {
+        const char *old = always ? nullptr : smt_mlen_term(e, &f->st, map_idx);
+        const char *updated = nullptr;
+        if (ref == nullptr) {
+            const char *fresh = smt_fresh(e, "heap");
+            smt_sb_printf(&e->body, "(declare-const %s (Array Int Int))\n", fresh);
+            updated = fresh;
+        } else {
+            const char *n = smt_declare(e, TYPE_I64);
+            const char *max_b = ms->key == TYPE_BOOL ? "2" : "4611686018427387904";
+            smt_assume(e, f->pc, smt_fmt(e->arena, "(and (<= 0 %s) (<= %s %s))", n, n, max_b));
+            updated =
+                smt_fmt(e->arena, "(store %s %s %s)", smt_mlen_term(e, &f->st, map_idx), ref, n);
+        }
+        f->st.mlen[map_idx].term =
+            always ? (ref == nullptr ? updated : smt_define(e, "(Array Int Int)", updated))
+                   : smt_define(e, "(Array Int Int)",
+                                smt_fmt(e->arena, "(ite %s %s %s)", cond, updated, old));
+        smt_taint(e, &f->st.mlen[map_idx], ref, why);
+    }
+    /* Forget map membership. */
+    {
+        const char *old = always ? nullptr : smt_mhas_term(e, &f->st, map_idx);
+        const char *fresh = smt_fresh(e, "heap");
+        const char *updated = nullptr;
+        if (ref == nullptr) {
+            smt_sb_printf(&e->body, "(declare-const %s %s)\n", fresh, has_arr_sort);
+            updated = fresh;
+        } else {
+            smt_sb_printf(&e->body, "(declare-const %s (Array %s Bool))\n", fresh, ksort);
+            updated = smt_fmt(e->arena, "(store %s %s %s)", smt_mhas_term(e, &f->st, map_idx), ref,
+                              fresh);
+        }
+        f->st.mhas[map_idx].term =
+            always ? (ref == nullptr ? updated : smt_define(e, has_arr_sort, updated))
+                   : smt_define(e, has_arr_sort,
+                                smt_fmt(e->arena, "(ite %s %s %s)", cond, updated, old));
+        smt_taint(e, &f->st.mhas[map_idx], ref, why);
+    }
+    /* Forget map values. */
+    {
+        const char *old = always ? nullptr : smt_mval_term(e, &f->st, map_idx);
+        const char *fresh = smt_fresh(e, "heap");
+        const char *updated = nullptr;
+        if (ref == nullptr) {
+            smt_sb_printf(&e->body, "(declare-const %s %s)\n", fresh, val_arr_sort);
+            updated = fresh;
+        } else {
+            smt_sb_printf(&e->body, "(declare-const %s (Array %s %s))\n", fresh, ksort, vsort);
+            updated = smt_fmt(e->arena, "(store %s %s %s)", smt_mval_term(e, &f->st, map_idx), ref,
+                              fresh);
+        }
+        f->st.mval[map_idx].term =
+            always ? (ref == nullptr ? updated : smt_define(e, val_arr_sort, updated))
+                   : smt_define(e, val_arr_sort,
+                                smt_fmt(e->arena, "(ite %s %s %s)", cond, updated, old));
+        smt_taint(e, &f->st.mval[map_idx], ref, why);
+    }
+}
+
+void smt_forget_map_ref(smt_frame_t *f, uint32_t map_idx, const char *ref, const char *why) {
+    smt_forget_map_ref_if(f, map_idx, ref, "true", why);
 }
 
 void smt_oblige_clause(smt_frame_t *f, smt_site_kind_t site_kind, uint32_t clause,
@@ -555,6 +707,54 @@ static bool merge_states(smt_enc_t *e, const ir_fn_t *fn, const edge_t *edges, u
         const char *sort = is_len ? "(Array Int Int)"
                                   : smt_fmt(e->arena, "(Array Int (Array Int %s))",
                                             smt_sort(e, e->prog->lists[list]));
+        dst->term = choose(e, sort, edges, n, terms);
+        for (uint32_t i = 0; differ && i < n; i++) {
+            smt_taint(e, dst, nullptr, edges[i].doubt);
+        }
+    }
+    for (uint32_t k = 0; k < 3 * e->prog->nmaps; k++) {
+        uint32_t mi = k / 3;
+        uint32_t part = k % 3; /* 0 = mlen, 1 = mhas, 2 = mval */
+        bool touched = false;
+        for (uint32_t i = 0; i < n; i++) {
+            const smt_arr_t *arr = part == 0   ? &edges[i].st->mlen[mi]
+                                   : part == 1 ? &edges[i].st->mhas[mi]
+                                               : &edges[i].st->mval[mi];
+            touched = touched || arr->term != nullptr;
+        }
+        smt_arr_t *dst = part == 0 ? &out->mlen[mi] : part == 1 ? &out->mhas[mi] : &out->mval[mi];
+        bool differ = false;
+        const char *first = nullptr;
+        for (uint32_t i = 0; i < n; i++) {
+            const smt_arr_t *arr = part == 0   ? &edges[i].st->mlen[mi]
+                                   : part == 1 ? &edges[i].st->mhas[mi]
+                                               : &edges[i].st->mval[mi];
+            for (const smt_taint_t *t = arr->taint; t != nullptr; t = t->next) {
+                smt_taint(e, dst, t->ref, t->why);
+            }
+            for (const smt_writer_t *w = arr->writers; w != nullptr; w = w->next) {
+                const char *active = smt_and(e, edges[i].cond, w->active);
+                smt_add_writer(e, dst, w->task_idx, w->frame_uid, w->ref, active, w->why);
+            }
+            terms[i] = nullptr;
+            if (touched) {
+                terms[i] = part == 0   ? smt_mlen_term(e, edges[i].st, mi)
+                           : part == 1 ? smt_mhas_term(e, edges[i].st, mi)
+                                       : smt_mval_term(e, edges[i].st, mi);
+                differ = differ || (first != nullptr && strcmp(first, terms[i]) != 0);
+                first = first != nullptr ? first : terms[i];
+            }
+        }
+        if (!touched) {
+            continue;
+        }
+        const map_sig_t *ms = type_map_sig(e->prog->mod->types, e->prog->maps[mi]);
+        const char *sort =
+            part == 0 ? "(Array Int Int)"
+            : part == 1
+                ? smt_fmt(e->arena, "(Array Int (Array %s Bool))", smt_sort(e, ms->key))
+                : smt_fmt(e->arena, "(Array Int (Array %s %s))", smt_sort(e, ms->key),
+                          smt_sort(e, ms->val));
         dst->term = choose(e, sort, edges, n, terms);
         for (uint32_t i = 0; differ && i < n; i++) {
             smt_taint(e, dst, nullptr, edges[i].doubt);
@@ -738,6 +938,15 @@ static const char *ref_at(smt_frame_t *f, const smt_write_t *w) {
     const char *term = f->st.slots[w->param].term;
     type_id_t type = f->fn->slots.items[w->param].type;
     for (uint32_t p = 0; p < w->path_len; p++) {
+        if (type_is_tuple(f->e->prog->mod->types, type)) {
+            const tuple_sig_t *ts = type_tuple_sig(f->e->prog->mod->types, type);
+            if (ts == nullptr || w->path[p] >= ts->nelems) {
+                return nullptr;
+            }
+            term = smt_fmt(f->e->arena, "(%s %s)", smt_tuple_field(f->e, type, w->path[p]), term);
+            type = ts->elems[w->path[p]];
+            continue;
+        }
         shape_id_t sid = type_shape_id(f->e->prog->mod->types, type);
         if (sid == UINT32_MAX) {
             return nullptr;
@@ -844,6 +1053,15 @@ static bool add_reads(arena_t *arena, const ir_fn_t *pred, read_array_t *reads) 
             ok = add_read(arena, reads, (read_t){
                 .at = smt_origin(pred, defs, org, in->binop.lhs), .elems = true});
             break;
+        case IR_MAP_LEN:
+            ok = add_read(arena, reads, (read_t){
+                .at = smt_origin(pred, defs, org, in->map_op.map), .len = true});
+            break;
+        case IR_MAP_GET:
+        case IR_MAP_HAS:
+            ok = add_read(arena, reads, (read_t){
+                .at = smt_origin(pred, defs, org, in->map_op.map), .elems = true});
+            break;
         case IR_BINOP:
             whole.at = smt_origin(pred, defs, org, in->binop.lhs);
             ok = add_read(arena, reads, whole);
@@ -902,9 +1120,14 @@ static const char *loop_entry_cond(smt_frame_t *f, const ir_loop_t *loop,
     }
     bool any_len_writer = false;
     bool any_data_writer = false;
+    bool any_map_writer = false;
     for (uint32_t l = 0; l < e->prog->nlists; l++) {
         any_len_writer = any_len_writer || f->st.len[l].writers != nullptr;
         any_data_writer = any_data_writer || f->st.data[l].writers != nullptr;
+    }
+    for (uint32_t m = 0; m < e->prog->nmaps; m++) {
+        any_map_writer = any_map_writer || f->st.mlen[m].writers != nullptr ||
+                         f->st.mhas[m].writers != nullptr || f->st.mval[m].writers != nullptr;
     }
     for (uint32_t i = 0; i < hdr->inst_count; i++) {
         const ir_inst_t *in = &fn->insts.items[hdr->first_inst + i];
@@ -919,6 +1142,8 @@ static const char *loop_entry_cond(smt_frame_t *f, const ir_loop_t *loop,
         case IR_UNOP:
         case IR_CAST:
         case IR_FIELD_GET:
+        case IR_TUPLE_GET:
+        case IR_TUPLE_INIT:
         case IR_UNION_WRAP:
         case IR_UNION_TAG:
         case IR_UNION_UNWRAP:
@@ -931,7 +1156,8 @@ static const char *loop_entry_cond(smt_frame_t *f, const ir_loop_t *loop,
         case IR_RELEASE_SLOT:
             break;
         case IR_BINOP:
-            if (any_data_writer && smt_type_has_list(e->prog->mod, in->aux_type)) {
+            if ((any_data_writer && smt_type_has_list(e->prog->mod, in->aux_type)) ||
+                (any_map_writer && smt_type_has_map(e->prog->mod, in->aux_type))) {
                 return "true";
             }
             break;
@@ -942,6 +1168,13 @@ static const char *loop_entry_cond(smt_frame_t *f, const ir_loop_t *loop,
             break;
         case IR_LIST_GET:
             if (any_len_writer || any_data_writer) {
+                return "true";
+            }
+            break;
+        case IR_MAP_LEN:
+        case IR_MAP_HAS:
+        case IR_MAP_GET:
+            if (any_map_writer) {
                 return "true";
             }
             break;
@@ -1063,6 +1296,14 @@ static void enter_loop(smt_frame_t *f, const cfg_t *cfg, uint32_t li) {
                             return;
                         }
                     }
+                    for (uint32_t m = 0; m < e->prog->nmaps; m++) {
+                        smt_write_t w = {
+                            .elem = e->prog->maps[m], .is_map = true, .len = true, .any = true};
+                        if (!smt_add_write(e->arena, &spawn_writes, w)) {
+                            e->script->oom = true;
+                            return;
+                        }
+                    }
                 }
             }
         }
@@ -1072,6 +1313,26 @@ static void enter_loop(smt_frame_t *f, const cfg_t *cfg, uint32_t li) {
     const char *why = "depends on a value a loop changes, which no invariant describes";
     for (size_t k = 0; k < writes.len; k++) {
         const smt_write_t *w = &writes.items[k];
+        if (w->is_map) {
+            uint32_t mi = smt_map_index(e->prog, w->elem);
+            if (mi == UINT32_MAX) {
+                continue;
+            }
+            const char *ref = w->any ? nullptr : ref_at(f, w);
+            bool len_known = ref != nullptr && is_read(&reads, w, false);
+            bool elems_known = ref != nullptr && is_read(&reads, w, true);
+            smt_forget_map_ref(f, mi, ref, nullptr);
+            if (!len_known) {
+                smt_taint(e, &f->st.mlen[mi], ref, why);
+            }
+            if (!elems_known) {
+                smt_taint(e, &f->st.mhas[mi], ref, why);
+                smt_taint(e, &f->st.mval[mi], ref, why);
+            }
+            smt_invalidate_map_tasks(f, mi, ref,
+                                     "depends on a map concurrently written while a task runs");
+            continue;
+        }
         uint32_t list = smt_list_index(e->prog, w->elem);
         if (list == UINT32_MAX) {
             continue;
@@ -1122,6 +1383,18 @@ static void enter_loop(smt_frame_t *f, const cfg_t *cfg, uint32_t li) {
     const char *sw_why = "depends on a list concurrently written by a task";
     for (size_t k = 0; k < spawn_writes.len; k++) {
         const smt_write_t *w = &spawn_writes.items[k];
+        if (w->is_map) {
+            uint32_t mi = smt_map_index(e->prog, w->elem);
+            if (mi == UINT32_MAX) {
+                continue;
+            }
+            const char *ref = w->any ? nullptr : ref_at(f, w);
+            const char *mwhy = "depends on a map concurrently written by a task";
+            smt_add_writer(e, &f->st.mlen[mi], UINT32_MAX, loop_frame_uid, ref, sw_active, mwhy);
+            smt_add_writer(e, &f->st.mhas[mi], UINT32_MAX, loop_frame_uid, ref, sw_active, mwhy);
+            smt_add_writer(e, &f->st.mval[mi], UINT32_MAX, loop_frame_uid, ref, sw_active, mwhy);
+            continue;
+        }
         uint32_t list = smt_list_index(e->prog, w->elem);
         if (list == UINT32_MAX) {
             continue;
@@ -1149,7 +1422,7 @@ static void enter_loop(smt_frame_t *f, const cfg_t *cfg, uint32_t li) {
         /* A variable that holds lists may now hold others: naming it is not
          * enough, an invariant must say what is in them. */
         bool described = named[s];
-        if (smt_type_has_list(mod, type)) {
+        if (smt_type_has_heap(mod, type)) {
             described = false;
             for (size_t i = 0; i < reads.len; i++) {
                 described = described || (reads.items[i].at.root == s && reads.items[i].elems);
@@ -1207,6 +1480,22 @@ static void watch_value(smt_enc_t *e, const smt_state_t *st, const char *label,
         push_watch(e, out, w);
     } else if (type == TYPE_STR) {
         w.show = SMT_SHOW_STR;
+        push_watch(e, out, w);
+    } else if (type_is_tuple(mod->types, type) && depth < 2) {
+        const tuple_sig_t *ts = type_tuple_sig(mod->types, type);
+        for (uint32_t i = 0; ts != nullptr && i < ts->nelems; i++) {
+            watch_value(e, st, smt_fmt(e->arena, "%s.%" PRIu32, label, i),
+                        smt_fmt(e->arena, "(%s %s)", smt_tuple_field(e, type, i), term),
+                        ts->elems[i], depth + 1, out);
+        }
+    } else if (type_is_map(mod->types, type) && depth < 2) {
+        uint32_t mi = smt_map_index(e->prog, type);
+        if (mi == UINT32_MAX) {
+            return;
+        }
+        w.label = smt_fmt(e->arena, "%s.len", label);
+        w.term = smt_fmt(e->arena, "(select %s %s)", smt_mlen_term(e, st, mi), term);
+        w.show = SMT_SHOW_LEN;
         push_watch(e, out, w);
     } else if (type_is_shape(mod->types, type) && depth < 2) {
         shape_id_t sid = type_shape_id(mod->types, type);
@@ -1468,8 +1757,9 @@ smt_program_t *smt_program_new(arena_t *arena, const ir_module_t *mod,
     prog->is_invariant = arena_alloc_zeroed(arena, nfns + 1);
     prog->shapes = arena_alloc_zeroed(arena, (nshapes + 1) * sizeof *prog->shapes);
     prog->lists = arena_alloc_zeroed(arena, (ntypes + 1) * sizeof *prog->lists);
+    prog->maps = arena_alloc_zeroed(arena, (ntypes + 1) * sizeof *prog->maps);
     if (prog->fx == nullptr || prog->is_invariant == nullptr || prog->shapes == nullptr ||
-        prog->lists == nullptr) {
+        prog->lists == nullptr || prog->maps == nullptr) {
         return nullptr;
     }
     for (size_t i = 0; i < mod->clauses.len; i++) {
@@ -1492,6 +1782,8 @@ smt_program_t *smt_program_new(arena_t *arena, const ir_module_t *mod,
     for (type_id_t t = 0; t < ntypes; t++) {
         if (type_is_list(mod->types, t)) {
             prog->lists[prog->nlists++] = type_list_elem(mod->types, t);
+        } else if (type_is_map(mod->types, t)) {
+            prog->maps[prog->nmaps++] = t;
         }
     }
     return smt_analyze_effects(prog) ? prog : nullptr;
@@ -1527,6 +1819,9 @@ smt_script_t *smt_encode_function(smt_program_t *prog, uint32_t id) {
     e->sorts = arena_alloc_zeroed(arena, (ntypes + 1) * sizeof *e->sorts);
     e->len0 = arena_alloc_zeroed(arena, ((size_t)prog->nlists + 1) * sizeof *e->len0);
     e->data0 = arena_alloc_zeroed(arena, ((size_t)prog->nlists + 1) * sizeof *e->data0);
+    e->mlen0 = arena_alloc_zeroed(arena, ((size_t)prog->nmaps + 1) * sizeof *e->mlen0);
+    e->mhas0 = arena_alloc_zeroed(arena, ((size_t)prog->nmaps + 1) * sizeof *e->mhas0);
+    e->mval0 = arena_alloc_zeroed(arena, ((size_t)prog->nmaps + 1) * sizeof *e->mval0);
     const ir_fn_t *fn = &mod->fns.items[id];
     script->fn_id = id;
     script->params = arena_alloc_zeroed(arena, ((size_t)fn->nparams + 1) * sizeof *script->params);
@@ -1534,11 +1829,15 @@ smt_script_t *smt_encode_function(smt_program_t *prog, uint32_t id) {
         arena_alloc_zeroed(arena, ((size_t)fn->ncaptures + 1) * sizeof *script->captures);
     script->len0 = e->len0;
     script->data0 = e->data0;
+    script->mlen0 = e->mlen0;
+    script->mhas0 = e->mhas0;
+    script->mval0 = e->mval0;
     script->sorts = e->sorts;
     smt_state_t entry;
     map_init(&e->ufuns, arena);
     map_init(&e->entries, arena);
     if (e->sorts == nullptr || e->len0 == nullptr || e->data0 == nullptr ||
+        e->mlen0 == nullptr || e->mhas0 == nullptr || e->mval0 == nullptr ||
         script->params == nullptr || script->captures == nullptr ||
         !smt_state_init(e, &entry, (uint32_t)fn->slots.len)) {
         return nullptr;
@@ -1561,7 +1860,7 @@ smt_script_t *smt_encode_function(smt_program_t *prog, uint32_t id) {
             return nullptr;
         }
         type_id_t slot_type = fn->slots.items[slot].type;
-        if (param && smt_type_has_list(mod, slot_type)) {
+        if (param && smt_type_has_heap(mod, slot_type)) {
             smt_own_t own = {.kind = SMT_OWN_PARAM, .term = name, .type = slot_type};
             if (!array_push(arena, &e->own, own)) {
                 return nullptr;

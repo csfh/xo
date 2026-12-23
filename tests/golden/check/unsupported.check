@@ -52,22 +52,22 @@ instance 0 <main>() -> unit
   #116 number: i64
   #118 bind_item: fn#120 $ sym 0 hidden_loop slot 0:0
   #120 function: fn#120
-  #130 bind_item: <error> $ sym 21 hl slot 0:19
+  #130 bind_item: option(i64) $ sym 21 hl slot 0:19
   #132 ident: fn#120 sym 0 hidden_loop
-  #133 call: <error> -> instance 1
+  #133 call: option(i64) -> instance 1
   #134 number: i64
   #136 bind_item: fn#138 $ sym 1 hidden_arm slot 0:1
   #138 function: fn#138
-  #149 bind_item: <error> $ sym 24 ha slot 0:20
+  #149 bind_item: option(i64) $ sym 24 ha slot 0:20
   #151 ident: fn#138 sym 1 hidden_arm
-  #152 call: <error> -> instance 2
+  #152 call: option(i64) -> instance 2
   #153 number: i64
-instance 1 hidden_loop(i64) -> <error>
+instance 1 hidden_loop(i64) -> option(i64)
   #121 ident: i64 param sym 19 n slot 3:0
   #124 ident: <error> param sym 20 item slot 4:1
   #125 ident: i64 sym 19 n
   #128 number: i64
-instance 2 hidden_arm(i64) -> <error>
+instance 2 hidden_arm(i64) -> option(i64)
   #139 ident: i64 param sym 22 n slot 5:0
   #142 ident: i64 sym 22 n
   #144 ident: <error> param sym 23 Type slot 6:1

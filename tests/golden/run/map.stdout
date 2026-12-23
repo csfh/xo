@@ -1,0 +1,35 @@
+map{}
+|
+map{ "a": 1, "b": 2, "c": 3 }
+interp: map{ "a": 1, "b": 2, "c": 3 }
+3
+|
+_
+_
+some(2)
+none
+some(2)
+none
+2
+_
+some(15)
+|
+["a", "c"]
+[15, 3]
+[("a", 15), ("c", 3)]
+a:15
+c:3
+untouched empty=| len=0 str=map{}
+ok(map{})
+err("cannot reseed non-empty map")
+mix len=4 i=some("int") s=some("str") b=some("true")
+tm=some(100) some(200)
+proj=hi 20
+destr=20,10,|
+big len=60 k0=none k65=some("val-65") k119=some("val-119")
+eq=| neq=_
+eq2=_
+map{ 0: "zero", 1: "one", 2: "two" }
+some("zero+two")
+none
+task=some(42)

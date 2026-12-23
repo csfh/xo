@@ -116,6 +116,22 @@ LLVMValueRef lg_pf_shape_printer_raw(arena_t *arena, LLVMContextRef ctx, LLVMMod
             }
             LLVMValueRef largs[1] = {fval};
             LLVMBuildCall2(builder, LLVMGlobalGetValueType(lpfn), lpfn, largs, 1, "");
+        } else if (type_is_map(types, fty)) {
+            LLVMValueRef mpfn = lg_pf_map_printer_raw(arena, ctx, mod, types, shapes, nshapes,
+                                                      fty, err_out, oom_out);
+            if (mpfn == nullptr) {
+                LLVMDisposeBuilder(builder);
+                return nullptr;
+            }
+            LLVMBuildCall2(builder, LLVMGlobalGetValueType(mpfn), mpfn, &fval, 1, "");
+        } else if (type_is_tuple(types, fty)) {
+            LLVMValueRef tpfn = lg_pf_tuple_printer_raw(arena, ctx, mod, types, shapes, nshapes,
+                                                        fty, err_out, oom_out);
+            if (tpfn == nullptr) {
+                LLVMDisposeBuilder(builder);
+                return nullptr;
+            }
+            LLVMBuildCall2(builder, LLVMGlobalGetValueType(tpfn), tpfn, &fval, 1, "");
         } else if (type_is_signed_int(fty)) {
             LLVMTypeRef i64_ty = LLVMInt64TypeInContext(ctx);
             if (lg_type_bits(fty) < 64) {
@@ -182,6 +198,20 @@ LLVMTypeRef lg_pf_type_of_with_nshapes(LLVMContextRef ctx, const type_table_t *t
     if (type_is_sum(types, id)) {
         return lg_llvm_sum_type_of_raw(ctx, types, nullptr, nshapes, id);
     }
+    if (type_is_tuple(types, id)) {
+        const tuple_sig_t *ts = type_tuple_sig(types, id);
+        if (ts == nullptr || ts->nelems == 0 || ts->nelems > 64) {
+            return nullptr;
+        }
+        LLVMTypeRef fields[64];
+        for (uint32_t i = 0; i < ts->nelems; i++) {
+            fields[i] = lg_pf_type_of_with_nshapes(ctx, types, nshapes, ts->elems[i]);
+            if (fields[i] == nullptr) {
+                return nullptr;
+            }
+        }
+        return LLVMStructTypeInContext(ctx, fields, ts->nelems, 0);
+    }
     return lg_llvm_type_of_raw(ctx, types, nullptr, id);
 }
 
@@ -209,6 +239,18 @@ static void pf_write_value(arena_t *arena, LLVMContextRef ctx, LLVMModuleRef mod
     } else if (type_is_list(types, ty)) {
         LLVMValueRef pfn = lg_pf_list_printer_raw(arena, ctx, mod, types, shapes, nshapes,
                                                   ty, err_out, oom_out);
+        if (pfn != nullptr) {
+            LLVMBuildCall2(builder, LLVMGlobalGetValueType(pfn), pfn, &val, 1, "");
+        }
+    } else if (type_is_map(types, ty)) {
+        LLVMValueRef pfn = lg_pf_map_printer_raw(arena, ctx, mod, types, shapes, nshapes,
+                                                 ty, err_out, oom_out);
+        if (pfn != nullptr) {
+            LLVMBuildCall2(builder, LLVMGlobalGetValueType(pfn), pfn, &val, 1, "");
+        }
+    } else if (type_is_tuple(types, ty)) {
+        LLVMValueRef pfn = lg_pf_tuple_printer_raw(arena, ctx, mod, types, shapes, nshapes,
+                                                   ty, err_out, oom_out);
         if (pfn != nullptr) {
             LLVMBuildCall2(builder, LLVMGlobalGetValueType(pfn), pfn, &val, 1, "");
         }
@@ -282,6 +324,7 @@ LLVMValueRef lg_pf_sum_printer_raw(arena_t *arena, LLVMContextRef ctx, LLVMModul
     LLVMValueRef pay_ptr = LLVMBuildStructGEP2(b, sum_llvm, slot, 1, "payp");
 
     bool is_res = type_is_result(types, sum_ty);
+    bool is_opt = type_is_option(types, sum_ty);
     uint32_t nv = type_sum_variant_count(types, sum_ty);
     LLVMValueRef sw = LLVMBuildSwitch(b, tag, done, nv);
     LLVMTypeRef i8_ty = LLVMInt8TypeInContext(ctx);
@@ -290,6 +333,20 @@ LLVMValueRef lg_pf_sum_printer_raw(arena_t *arena, LLVMContextRef ctx, LLVMModul
         LLVMBasicBlockRef vbb = LLVMAppendBasicBlockInContext(ctx, pfn, "vp");
         LLVMAddCase(sw, LLVMConstInt(i8_ty, v, 0), vbb);
         LLVMPositionBuilderAtEnd(b, vbb);
+        if (is_opt) {
+            if (v == 1) {
+                lg_pf_emit_write_str(mod, ctx, b, "none");
+            } else {
+                lg_pf_emit_write_str(mod, ctx, b, "some(");
+                LLVMTypeRef vllvm = lg_pf_type_of_with_nshapes(ctx, types, nshapes, vty);
+                LLVMValueRef pv = LLVMBuildLoad2(b, vllvm, pay_ptr, "pv");
+                pf_write_value(arena, ctx, mod, b, types, shapes, nshapes, vty, pv, err_out,
+                               oom_out);
+                lg_pf_emit_write_str(mod, ctx, b, ")");
+            }
+            LLVMBuildBr(b, done);
+            continue;
+        }
         if (is_res) {
             lg_pf_emit_write_str(mod, ctx, b, v == 0 ? "ok(" : "err(");
         }
@@ -394,6 +451,22 @@ LLVMValueRef lg_pf_list_printer_raw(arena_t *arena, LLVMContextRef ctx, LLVMModu
             return nullptr;
         }
         LLVMBuildCall2(builder, LLVMGlobalGetValueType(clfn), clfn, &ev, 1, "");
+    } else if (type_is_map(types, elem_ty)) {
+        LLVMValueRef mpfn = lg_pf_map_printer_raw(arena, ctx, mod, types, shapes, nshapes,
+                                                  elem_ty, err_out, oom_out);
+        if (mpfn == nullptr) {
+            LLVMDisposeBuilder(builder);
+            return nullptr;
+        }
+        LLVMBuildCall2(builder, LLVMGlobalGetValueType(mpfn), mpfn, &ev, 1, "");
+    } else if (type_is_tuple(types, elem_ty)) {
+        LLVMValueRef tpfn = lg_pf_tuple_printer_raw(arena, ctx, mod, types, shapes, nshapes,
+                                                    elem_ty, err_out, oom_out);
+        if (tpfn == nullptr) {
+            LLVMDisposeBuilder(builder);
+            return nullptr;
+        }
+        LLVMBuildCall2(builder, LLVMGlobalGetValueType(tpfn), tpfn, &ev, 1, "");
     } else if (type_is_signed_int(elem_ty)) {
         if (lg_type_bits(elem_ty) < 64) {
             ev = LLVMBuildSExt(builder, ev, i64_ty, "sext");
@@ -441,6 +514,155 @@ LLVMValueRef lg_pf_list_printer_raw(arena_t *arena, LLVMContextRef ctx, LLVMModu
     lg_pf_emit_write_str(mod, ctx, builder, "]");
     LLVMBuildRetVoid(builder);
     LLVMDisposeBuilder(builder);
+    return pfn;
+}
+
+LLVMValueRef lg_pf_tuple_printer_raw(arena_t *arena, LLVMContextRef ctx, LLVMModuleRef mod,
+                                     const type_table_t *types, const llvmgen_shape_t *shapes,
+                                     uint32_t nshapes, type_id_t tuple_ty,
+                                     const char **err_out, bool *oom_out) {
+    char pname[48];
+    snprintf(pname, sizeof pname, "xo.print.tuple.%" PRIu32, tuple_ty);
+    LLVMValueRef existing = LLVMGetNamedFunction(mod, pname);
+    if (existing != nullptr) {
+        return existing;
+    }
+    const tuple_sig_t *ts = type_tuple_sig(types, tuple_ty);
+    LLVMTypeRef tup_llvm = lg_pf_type_of_with_nshapes(ctx, types, nshapes, tuple_ty);
+    if (ts == nullptr || tup_llvm == nullptr) {
+        if (err_out != nullptr) {
+            *err_out = lg_fmt_error(arena, "missing LLVM type for tuple %" PRIu32, tuple_ty);
+        }
+        return nullptr;
+    }
+    LLVMTypeRef pfn_ty = LLVMFunctionType(LLVMVoidTypeInContext(ctx), &tup_llvm, 1, 0);
+    LLVMValueRef pfn = LLVMAddFunction(mod, pname, pfn_ty);
+    LLVMSetLinkage(pfn, LLVMInternalLinkage);
+
+    LLVMBuilderRef b = LLVMCreateBuilderInContext(ctx);
+    LLVMBasicBlockRef entry = LLVMAppendBasicBlockInContext(ctx, pfn, "entry");
+    LLVMPositionBuilderAtEnd(b, entry);
+    LLVMValueRef agg = LLVMGetParam(pfn, 0);
+    lg_pf_emit_write_str(mod, ctx, b, "(");
+    for (uint32_t i = 0; i < ts->nelems; i++) {
+        if (i > 0) {
+            lg_pf_emit_write_str(mod, ctx, b, ", ");
+        }
+        LLVMValueRef ev = LLVMBuildExtractValue(b, agg, i, "te");
+        pf_write_value(arena, ctx, mod, b, types, shapes, nshapes, ts->elems[i], ev,
+                       err_out, oom_out);
+    }
+    lg_pf_emit_write_str(mod, ctx, b, ")");
+    LLVMBuildRetVoid(b);
+    LLVMDisposeBuilder(b);
+    return pfn;
+}
+
+LLVMValueRef lg_pf_map_printer_raw(arena_t *arena, LLVMContextRef ctx, LLVMModuleRef mod,
+                                   const type_table_t *types, const llvmgen_shape_t *shapes,
+                                   uint32_t nshapes, type_id_t map_ty,
+                                   const char **err_out, bool *oom_out) {
+    char pname[48];
+    snprintf(pname, sizeof pname, "xo.print.map.%" PRIu32, map_ty);
+    LLVMValueRef existing = LLVMGetNamedFunction(mod, pname);
+    if (existing != nullptr) {
+        return existing;
+    }
+    const map_sig_t *ms = type_map_sig(types, map_ty);
+    LLVMTypeRef klt = ms != nullptr ? lg_pf_type_of_with_nshapes(ctx, types, nshapes, ms->key) : nullptr;
+    LLVMTypeRef vlt = ms != nullptr ? lg_pf_type_of_with_nshapes(ctx, types, nshapes, ms->val) : nullptr;
+    if (ms == nullptr || klt == nullptr || vlt == nullptr) {
+        if (err_out != nullptr) {
+            *err_out = lg_fmt_error(arena, "missing LLVM key/value type for map %" PRIu32, map_ty);
+        }
+        return nullptr;
+    }
+    lg_map_layout_t ml = lg_compute_map_layout_raw(ctx, types, nullptr, nshapes, map_ty);
+    LLVMTypeRef ptr_ty = LLVMPointerTypeInContext(ctx, 0);
+    LLVMTypeRef i8_ty = LLVMInt8TypeInContext(ctx);
+    LLVMTypeRef i64_ty = LLVMInt64TypeInContext(ctx);
+    LLVMTypeRef mhdr_ty = lg_llvm_map_header_type(ctx);
+    LLVMTypeRef pfn_ty = LLVMFunctionType(LLVMVoidTypeInContext(ctx), &ptr_ty, 1, 0);
+    LLVMValueRef pfn = LLVMAddFunction(mod, pname, pfn_ty);
+    LLVMSetLinkage(pfn, LLVMInternalLinkage);
+
+    LLVMBuilderRef b = LLVMCreateBuilderInContext(ctx);
+    LLVMBasicBlockRef entry = LLVMAppendBasicBlockInContext(ctx, pfn, "entry");
+    LLVMBasicBlockRef empty_bb = LLVMAppendBasicBlockInContext(ctx, pfn, "empty");
+    LLVMBasicBlockRef nonempty_bb = LLVMAppendBasicBlockInContext(ctx, pfn, "nonempty");
+    LLVMBasicBlockRef cond = LLVMAppendBasicBlockInContext(ctx, pfn, "cond");
+    LLVMBasicBlockRef body = LLVMAppendBasicBlockInContext(ctx, pfn, "body");
+    LLVMBasicBlockRef live = LLVMAppendBasicBlockInContext(ctx, pfn, "live");
+    LLVMBasicBlockRef sep_bb = LLVMAppendBasicBlockInContext(ctx, pfn, "sep");
+    LLVMBasicBlockRef emit_bb = LLVMAppendBasicBlockInContext(ctx, pfn, "emit");
+    LLVMBasicBlockRef step = LLVMAppendBasicBlockInContext(ctx, pfn, "step");
+    LLVMBasicBlockRef done = LLVMAppendBasicBlockInContext(ctx, pfn, "done");
+
+    LLVMPositionBuilderAtEnd(b, entry);
+    LLVMValueRef mp = LLVMGetParam(pfn, 0);
+    LLVMValueRef idx_slot = LLVMBuildAlloca(b, i64_ty, "i");
+    LLVMValueRef em_slot = LLVMBuildAlloca(b, i64_ty, "em");
+    LLVMValueRef len =
+        LLVMBuildLoad2(b, i64_ty, LLVMBuildStructGEP2(b, mhdr_ty, mp, 2, "lp"), "len");
+    LLVMBuildCondBr(b, LLVMBuildICmp(b, LLVMIntEQ, len, LLVMConstInt(i64_ty, 0, 0), "isz"),
+                    empty_bb, nonempty_bb);
+
+    LLVMPositionBuilderAtEnd(b, empty_bb);
+    lg_pf_emit_write_str(mod, ctx, b, "map{}");
+    LLVMBuildRetVoid(b);
+
+    LLVMPositionBuilderAtEnd(b, nonempty_bb);
+    LLVMValueRef entries =
+        LLVMBuildLoad2(b, ptr_ty, LLVMBuildStructGEP2(b, mhdr_ty, mp, 0, "ep"), "entries");
+    LLVMValueRef used =
+        LLVMBuildLoad2(b, i64_ty, LLVMBuildStructGEP2(b, mhdr_ty, mp, 3, "up"), "used");
+    lg_pf_emit_write_str(mod, ctx, b, "map{ ");
+    LLVMBuildStore(b, LLVMConstInt(i64_ty, 0, 0), idx_slot);
+    LLVMBuildStore(b, LLVMConstInt(i64_ty, 0, 0), em_slot);
+    LLVMBuildBr(b, cond);
+
+    LLVMPositionBuilderAtEnd(b, cond);
+    LLVMValueRef ci = LLVMBuildLoad2(b, i64_ty, idx_slot, "ci");
+    LLVMBuildCondBr(b, LLVMBuildICmp(b, LLVMIntSLT, ci, used, "lt"), body, done);
+
+    LLVMPositionBuilderAtEnd(b, body);
+    LLVMValueRef base_off = LLVMBuildMul(b, ci, LLVMConstInt(i64_ty, ml.entry_sz, 0), "boff");
+    LLVMValueRef aoff = LLVMBuildAdd(b, base_off, LLVMConstInt(i64_ty, 8, 0), "aoff");
+    LLVMValueRef alive =
+        LLVMBuildLoad2(b, i8_ty, LLVMBuildGEP2(b, i8_ty, entries, &aoff, 1, "aptr"), "alive");
+    LLVMBuildCondBr(b, LLVMBuildICmp(b, LLVMIntNE, alive, LLVMConstInt(i8_ty, 0, 0), "islive"),
+                    live, step);
+
+    LLVMPositionBuilderAtEnd(b, live);
+    LLVMValueRef em = LLVMBuildLoad2(b, i64_ty, em_slot, "emv");
+    LLVMBuildCondBr(b, LLVMBuildICmp(b, LLVMIntSGT, em, LLVMConstInt(i64_ty, 0, 0), "gt0"),
+                    sep_bb, emit_bb);
+
+    LLVMPositionBuilderAtEnd(b, sep_bb);
+    lg_pf_emit_write_str(mod, ctx, b, ", ");
+    LLVMBuildBr(b, emit_bb);
+
+    LLVMPositionBuilderAtEnd(b, emit_bb);
+    LLVMValueRef koff = LLVMBuildAdd(b, base_off, LLVMConstInt(i64_ty, ml.key_off, 0), "koff");
+    LLVMValueRef kv =
+        LLVMBuildLoad2(b, klt, LLVMBuildGEP2(b, i8_ty, entries, &koff, 1, "kptr"), "kv");
+    pf_write_value(arena, ctx, mod, b, types, shapes, nshapes, ms->key, kv, err_out, oom_out);
+    lg_pf_emit_write_str(mod, ctx, b, ": ");
+    LLVMValueRef voff = LLVMBuildAdd(b, base_off, LLVMConstInt(i64_ty, ml.val_off, 0), "voff");
+    LLVMValueRef vv =
+        LLVMBuildLoad2(b, vlt, LLVMBuildGEP2(b, i8_ty, entries, &voff, 1, "vptr"), "vv");
+    pf_write_value(arena, ctx, mod, b, types, shapes, nshapes, ms->val, vv, err_out, oom_out);
+    LLVMBuildStore(b, LLVMBuildAdd(b, em, LLVMConstInt(i64_ty, 1, 0), "nem"), em_slot);
+    LLVMBuildBr(b, step);
+
+    LLVMPositionBuilderAtEnd(b, step);
+    LLVMBuildStore(b, LLVMBuildAdd(b, ci, LLVMConstInt(i64_ty, 1, 0), "ni"), idx_slot);
+    LLVMBuildBr(b, cond);
+
+    LLVMPositionBuilderAtEnd(b, done);
+    lg_pf_emit_write_str(mod, ctx, b, " }");
+    LLVMBuildRetVoid(b);
+    LLVMDisposeBuilder(b);
     return pfn;
 }
 

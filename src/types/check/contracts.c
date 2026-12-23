@@ -141,6 +141,7 @@ typedef enum : uint8_t {
     SLEEPS,
     READS_CLOCK,
     CHANGES_LIST,
+    CHANGES_MAP,
     CALLS_VALUE,
     USES_EFFECT,
     USES_TASK,
@@ -152,6 +153,7 @@ static const char *const impurity_reason[] = {
     [SLEEPS] = "sleeps",
     [READS_CLOCK] = "reads the clock",
     [CHANGES_LIST] = "changes a list",
+    [CHANGES_MAP] = "changes a map",
     [CALLS_VALUE] = "calls a function value",
     [USES_EFFECT] = "uses an effect block",
     [USES_TASK] = "spawns or joins a task",
@@ -214,6 +216,9 @@ static void visit_call(purity_t *p, const tree_t *tree, node_id_t id, bool in_cl
         }
         return;
     }
+    if ((flags & RESOLVE_F_MAP_MAKE) != 0) {
+        return;
+    }
     if (id < tree->lo || id - tree->lo >= tree->count) {
         return;
     }
@@ -225,6 +230,39 @@ static void visit_call(purity_t *p, const tree_t *tree, node_id_t id, bool in_cl
     node_id_t at = tree->at != NODE_NONE ? tree->at : id;
     instance_id_t target = tree->targets[id - tree->lo];
     if (target == INSTANCE_NONE) {
+        const ast_node_t *call_node = ast_get(tree->ast, id);
+        const ast_node_t *callee_node =
+            call_node != nullptr ? ast_get(tree->ast, call_node->a) : nullptr;
+        /* Direct call to `map.make()`: allocating an empty map is pure. */
+        if (call_node != nullptr && call_node->a >= tree->lo &&
+            call_node->a - tree->lo < tree->count) {
+            type_id_t cty = tree->types[call_node->a - tree->lo];
+            node_id_t cfn = type_fn_node(&k->c->types, cty);
+            if (cfn != NODE_NONE && k->c->names.fn_index[cfn] < k->c->names.fns.len &&
+                k->c->names.fns.items[k->c->names.fn_index[cfn]].is_map_make) {
+                return;
+            }
+        }
+        /* Built-in map method call (`m.len()`, `m.get(k)`, `m.put(k, v)`, ...). */
+        if (callee_node != nullptr && callee_node->kind == AST_FIELD &&
+            (tree->flags[call_node->a] & RESOLVE_F_MOD_REF) == 0 &&
+            callee_node->a >= tree->lo && callee_node->a - tree->lo < tree->count &&
+            type_is_map(&k->c->types, tree->types[callee_node->a - tree->lo])) {
+            str_t mname = ast_node_text(tree->ast, callee_node->b);
+            bool mutates = str_eq_cstr(mname, "put") || str_eq_cstr(mname, "remove") ||
+                           str_eq_cstr(mname, "seed");
+            if (mutates) {
+                if (!p->report) {
+                    mark(p, CHANGES_MAP);
+                } else if (in_clause) {
+                    REPORT_PERSIST(k, p->inst, at,
+                                   "a contract cannot call 'map.%.*s', which changes a map "
+                                   "(contracts must be pure)",
+                                   STR_ARG(mname));
+                }
+            }
+            return;
+        }
         if (!p->report) {
             mark(p, CALLS_VALUE);
         } else if (in_clause) {

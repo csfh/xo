@@ -122,6 +122,9 @@ instance_id_t check_call_target(const check_t *check, instance_id_t inst, node_i
  */
 bool check_effect_wraps_result(const check_t *check, instance_id_t inst, node_id_t node);
 
+/* True when bound AST_EFFECT `node` in instance `inst` wraps its ok exits in `option(T)`. */
+bool check_effect_wraps_option(const check_t *check, instance_id_t inst, node_id_t node);
+
 /* True when bound handle AST_JOIN `node` in instance `inst` auto-unwraps inside `&`. */
 bool check_join_unwraps(const check_t *check, instance_id_t inst, node_id_t node);
 

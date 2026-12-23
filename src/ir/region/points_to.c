@@ -109,6 +109,7 @@ bool region_solve_points_to(fn_ctx_t *ctx, const call_summary_t *summaries, regi
                     }
                     break;
                 case IR_STRUCT_INIT:
+                case IR_TUPLE_INIT:
                     if (in->result < fn->nvalues) {
                         uint64_t *dst = &pts_val[in->result * nw];
                         for (uint32_t k = 0; k < in->struct_init.arg_count; k++) {
@@ -130,6 +131,7 @@ bool region_solve_points_to(fn_ctx_t *ctx, const call_summary_t *summaries, regi
                     }
                     break;
                 case IR_FIELD_GET:
+                case IR_TUPLE_GET:
                     if (in->result < fn->nvalues && in->field_get.base < fn->nvalues) {
                         changed |= bitset_or(&pts_val[in->result * nw],
                                              &pts_val[in->field_get.base * nw], nw);
@@ -254,6 +256,109 @@ bool region_solve_points_to(fn_ctx_t *ctx, const call_summary_t *summaries, regi
                     }
                     break;
                 }
+                case IR_MAP_PUT: {
+                    ir_val_t mv = in->map_op.map;
+                    ir_val_t kv = in->map_op.key;
+                    ir_val_t vv = in->map_op.val;
+                    if (mv < fn->nvalues && in->result < fn->nvalues) {
+                        changed |= bitset_or(&pts_val[in->result * nw], &pts_val[mv * nw], nw);
+                        if (is_rc_val[mv] && !is_rc_val[in->result]) {
+                            is_rc_val[in->result] = true;
+                            changed = true;
+                        }
+                    }
+                    ir_val_t elems[2] = {kv, vv};
+                    for (uint32_t ei = 0; ei < 2 && mv < fn->nvalues; ei++) {
+                        ir_val_t ev = elems[ei];
+                        if (ev >= fn->nvalues) {
+                            continue;
+                        }
+                        if (is_rc_val[mv]) {
+                            for (uint32_t a = 0; a < nalloc; a++) {
+                                if (bitset_test(&pts_val[ev * nw], a)) {
+                                    changed |= region_promote_alloc_to_rc(a, place_kind, place_ls);
+                                }
+                            }
+                        }
+                        for (uint32_t c = 0; c < nalloc; c++) {
+                            if (!bitset_test(&pts_val[mv * nw], c)) {
+                                continue;
+                            }
+                            changed |= bitset_or(&stored_pts[c * nw], &pts_val[ev * nw], nw);
+                            if (is_rc_val[ev]) {
+                                changed |= region_promote_alloc_to_rc(c, place_kind, place_ls);
+                            }
+                            for (uint32_t a = 0; a < nalloc; a++) {
+                                if (!bitset_test(&pts_val[ev * nw], a)) {
+                                    continue;
+                                }
+                                if (is_rc_val[mv] || place_kind[c] == IR_ALLOC_RC) {
+                                    changed |= region_promote_alloc_to_rc(a, place_kind, place_ls);
+                                } else {
+                                    changed |= region_promote_alloc_to_scope(ctx, a, place_ls[c],
+                                                                      place_kind, place_ls);
+                                }
+                            }
+                        }
+                    }
+                    break;
+                }
+                case IR_MAP_SEED:
+                    if (in->result < fn->nvalues && in->map_op.map < fn->nvalues) {
+                        ir_val_t mv = in->map_op.map;
+                        changed |= bitset_or(&pts_val[in->result * nw], &pts_val[mv * nw], nw);
+                        if (is_rc_val[mv] && !is_rc_val[in->result]) {
+                            is_rc_val[in->result] = true;
+                            changed = true;
+                        }
+                        for (uint32_t a = 0; a < nalloc; a++) {
+                            if (bitset_test(&pts_val[in->result * nw], a) &&
+                                is_rc_val[in->result]) {
+                                changed |= region_promote_alloc_to_rc(a, place_kind, place_ls);
+                            }
+                        }
+                    }
+                    break;
+                case IR_MAP_GET:
+                case IR_MAP_REMOVE:
+                    if (in->result < fn->nvalues && in->map_op.map < fn->nvalues) {
+                        ir_val_t mv = in->map_op.map;
+                        for (uint32_t c = 0; c < nalloc; c++) {
+                            if (bitset_test(&pts_val[mv * nw], c)) {
+                                changed |= bitset_or(&pts_val[in->result * nw],
+                                                     &stored_pts[c * nw], nw);
+                            }
+                        }
+                        if (is_rc_val[mv] && ir_type_is_rc_capable(mod, in->type) &&
+                            !is_rc_val[in->result]) {
+                            is_rc_val[in->result] = true;
+                            changed = true;
+                        }
+                    }
+                    break;
+                case IR_MAP_KEYS:
+                case IR_MAP_VALUES:
+                case IR_MAP_ENTRIES:
+                    if (in->result < fn->nvalues) {
+                        if (!is_rc_val[in->result]) {
+                            is_rc_val[in->result] = true;
+                            changed = true;
+                        }
+                        ir_val_t mv = in->map_op.map;
+                        if (mv < fn->nvalues) {
+                            for (uint32_t c = 0; c < nalloc; c++) {
+                                if (!bitset_test(&pts_val[mv * nw], c)) {
+                                    continue;
+                                }
+                                for (uint32_t a = 0; a < nalloc; a++) {
+                                    if (bitset_test(&stored_pts[c * nw], a)) {
+                                        changed |= region_promote_alloc_to_rc(a, place_kind, place_ls);
+                                    }
+                                }
+                            }
+                        }
+                    }
+                    break;
                 case IR_PTR_STORE:
                     if (in->binop.lhs < fn->nvalues && in->binop.rhs < fn->nvalues) {
                         uint32_t pv = in->binop.lhs;

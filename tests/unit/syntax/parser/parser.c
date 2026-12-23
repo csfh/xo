@@ -621,10 +621,10 @@ static void test_recovery_and_invariants(void) {
     arena_t *arena = arena_create(16 * 1024);
     REQUIRE(arena != nullptr);
 
-    /* Group/index must not preserve commas or spill bindings/args outward. */
+    /* Group/index must not spill bindings/args outward (single expr before `=` in group; comma in index). */
     {
         diag_array_t diags = {0};
-        ast_t ast = parse_text(arena, "~ a = (1, b = 2)\n~ c = x[1, d = 2]\n", &diags);
+        ast_t ast = parse_text(arena, "~ a = (1 b = 2)\n~ c = x[1, d = 2]\n", &diags);
         check_ast_invariants(&ast);
         CHECK(nth_kind(&ast, AST_TILDE_BIND, 2) == nullptr);
         CHECK(!has_ident(&ast, "b") && !has_ident(&ast, "d"));

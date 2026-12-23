@@ -26,6 +26,8 @@ static constexpr size_t MAX_LIST_CAP = 65536;
 
 typedef struct run_val_t run_val_t;
 typedef struct run_list_t run_list_t;
+typedef struct run_map_entry_t run_map_entry_t;
+typedef struct run_map_t run_map_t;
 
 struct run_list_t {
     run_val_t *items;
@@ -43,6 +45,7 @@ struct run_val_t {
             size_t len;
         } str;
         run_list_t *list;
+        run_map_t *map;
         run_val_t *fields;
         struct {
             uint32_t tag;
@@ -57,6 +60,21 @@ struct run_val_t {
     };
 };
 
+struct run_map_entry_t {
+    run_val_t key;
+    run_val_t val;
+    bool alive;
+};
+
+struct run_map_t {
+    run_map_entry_t *entries;
+    size_t len;
+    size_t used;
+    size_t cap;
+    uint64_t k0;
+    uint64_t k1;
+};
+
 typedef struct entry_list_t {
     type_id_t type;
     const char *ref;
@@ -64,6 +82,14 @@ typedef struct entry_list_t {
 } entry_list_t;
 
 typedef array_t(entry_list_t) entry_list_array_t;
+
+typedef struct entry_map_t {
+    type_id_t type;
+    const char *ref;
+    run_map_t *map;
+} entry_map_t;
+
+typedef array_t(entry_map_t) entry_map_array_t;
 
 typedef struct run_ctx_t {
     arena_t *arena;
@@ -74,8 +100,11 @@ typedef struct run_ctx_t {
     smt_site_t target;
 
     entry_list_array_t entry_lists;
+    entry_map_array_t entry_maps;
     smt_sb_t overlong;
+    uint32_t map_witness_groups;
     bool clamped_lists;
+    bool map_witnesses_ready;
     uint32_t steps;
     uint32_t depth;
     uint32_t top_inst;
@@ -303,6 +332,34 @@ static bool default_val(run_ctx_t *ctx, type_id_t type, uint32_t depth, run_val_
         out->list = list;
         return true;
     }
+    if (type_is_map(mod->types, type)) {
+        run_map_t *m = arena_new(ctx->arena, run_map_t);
+        if (m == nullptr) {
+            return false;
+        }
+        m->k0 = UINT64_C(0x0706050403020100);
+        m->k1 = UINT64_C(0x0f0e0d0c0b0a0908);
+        out->map = m;
+        return true;
+    }
+    if (type_is_tuple(mod->types, type)) {
+        const tuple_sig_t *ts = type_tuple_sig(mod->types, type);
+        if (ts == nullptr) {
+            return false;
+        }
+        run_val_t *fields =
+            arena_alloc_zeroed(ctx->arena, ((size_t)ts->nelems + 1) * sizeof *fields);
+        if (fields == nullptr) {
+            return false;
+        }
+        for (uint32_t i = 0; i < ts->nelems; i++) {
+            if (!default_val(ctx, ts->elems[i], depth + 1, &fields[i])) {
+                return false;
+            }
+        }
+        out->fields = fields;
+        return true;
+    }
     if (type_is_shape(mod->types, type)) {
         shape_id_t sid = type_shape_id(mod->types, type);
         uint32_t nfields = mod->shapes->items[sid].nfields;
@@ -333,6 +390,68 @@ static bool default_val(run_ctx_t *ctx, type_id_t type, uint32_t depth, run_val_
     }
     out->fn.target = INSTANCE_NONE;
     return true;
+}
+
+static const char *run_key_sort(run_ctx_t *ctx, type_id_t type) {
+    if (type == TYPE_BOOL || type == TYPE_UNIT) {
+        return "Bool";
+    }
+    if (type == TYPE_STR) {
+        return "String";
+    }
+    if (type_is_int(type)) {
+        return "Int";
+    }
+    return type < ctx->mod->types->types.len ? ctx->script->sorts[type] : nullptr;
+}
+
+static void emit_key_type_bounds(run_ctx_t *ctx, const char *term, type_id_t type,
+                                 const char *guard, uint32_t depth) {
+    const ir_module_t *mod = ctx->mod;
+    if (depth > MAX_DECODE_DEPTH) {
+        return;
+    }
+    if (type_is_int(type)) {
+        const char *lo = nullptr;
+        const char *hi = nullptr;
+        const char *span = nullptr;
+        smt_int_bounds(type, &lo, &hi, &span);
+        if (strcmp(guard, "true") == 0) {
+            smt_sb_printf(&ctx->overlong, "(assert (and (<= %s %s) (<= %s %s)))\n", lo, term, term,
+                          hi);
+        } else {
+            smt_sb_printf(&ctx->overlong, "(assert (=> %s (and (<= %s %s) (<= %s %s))))\n", guard,
+                          lo, term, term, hi);
+        }
+    } else if (type_is_tuple(mod->types, type)) {
+        const tuple_sig_t *ts = type_tuple_sig(mod->types, type);
+        const char *sort = run_key_sort(ctx, type);
+        if (ts == nullptr || sort == nullptr) {
+            return;
+        }
+        for (uint32_t i = 0; i < ts->nelems; i++) {
+            const char *sub = smt_fmt(ctx->arena, "(f%" PRIu32 ".%s %s)", i, sort, term);
+            emit_key_type_bounds(ctx, sub, ts->elems[i], guard, depth + 1);
+        }
+    } else if (type_is_sum(mod->types, type)) {
+        const char *sort = run_key_sort(ctx, type);
+        if (sort == nullptr) {
+            return;
+        }
+        uint32_t nv = type_sum_variant_count(mod->types, type);
+        for (uint32_t v = 0; v < nv; v++) {
+            type_id_t vty = type_sum_variant_type(mod->types, type, v);
+            if (vty == TYPE_UNIT) {
+                continue;
+            }
+            const char *is = smt_fmt(ctx->arena, "((_ is c%" PRIu32 ".%s) %s)", v, sort, term);
+            const char *g = strcmp(guard, "true") == 0
+                                ? is
+                                : smt_fmt(ctx->arena, "(and %s %s)", guard, is);
+            const char *sub = smt_fmt(ctx->arena, "(v%" PRIu32 ".%s %s)", v, sort, term);
+            emit_key_type_bounds(ctx, sub, vty, g, depth + 1);
+        }
+    }
 }
 
 static bool decode_term(run_ctx_t *ctx, const char *term, type_id_t type, uint32_t depth,
@@ -382,6 +501,30 @@ static bool decode_term(run_ctx_t *ctx, const char *term, type_id_t type, uint32
             const char *sub =
                 smt_fmt(ctx->arena, "(%s.%.*s %s)", ctx->prog->shapes[sid], STR_ARG(fname), term);
             if (!decode_term(ctx, sub, ir_field_type(mod, sid, f), depth + 1, &fields[f])) {
+                return false;
+            }
+        }
+        out->fields = fields;
+        return true;
+    }
+    if (type_is_tuple(mod->types, type)) {
+        const tuple_sig_t *ts = type_tuple_sig(mod->types, type);
+        const char *sort =
+            type < mod->types->types.len ? ctx->script->sorts[type] : nullptr;
+        if (ts == nullptr) {
+            return false;
+        }
+        if (sort == nullptr) {
+            return default_val(ctx, type, depth + 1, out);
+        }
+        run_val_t *fields =
+            arena_alloc_zeroed(ctx->arena, ((size_t)ts->nelems + 1) * sizeof *fields);
+        if (fields == nullptr) {
+            return false;
+        }
+        for (uint32_t i = 0; i < ts->nelems; i++) {
+            const char *sub = smt_fmt(ctx->arena, "(f%" PRIu32 ".%s %s)", i, sort, term);
+            if (!decode_term(ctx, sub, ts->elems[i], depth + 1, &fields[i])) {
                 return false;
             }
         }
@@ -487,6 +630,117 @@ static bool decode_term(run_ctx_t *ctx, const char *term, type_id_t type, uint32
         out->list = list;
         return true;
     }
+    if (type_is_map(mod->types, type)) {
+        const char *ref = smt_eval(ctx->arena, ctx->z3, term);
+        if (ref == nullptr || *ref == '\0') {
+            return false;
+        }
+        for (size_t i = 0; i < ctx->entry_maps.len; i++) {
+            const entry_map_t *em = &ctx->entry_maps.items[i];
+            if (em->type == type && strcmp(em->ref, ref) == 0) {
+                out->map = em->map;
+                return true;
+            }
+        }
+        const map_sig_t *ms = type_map_sig(mod->types, type);
+        uint32_t mi = smt_map_index(ctx->prog, type);
+        if (ms == nullptr) {
+            return false;
+        }
+        uint64_t len = 0;
+        const char *len_expr = nullptr;
+        if (mi != UINT32_MAX && ctx->script->mlen0[mi] != nullptr) {
+            len_expr = smt_fmt(ctx->arena, "(select %s %s)", ctx->script->mlen0[mi], term);
+            const char *len_ans = smt_eval(ctx->arena, ctx->z3, len_expr);
+            if (len_ans == nullptr) {
+                return false;
+            }
+            bool parsed = parse_u64_digits(len_ans, &len);
+            if (!parsed && !ctx->clamped_lists) {
+                len = 16;
+            } else if (!parsed) {
+                return false;
+            }
+        }
+        uint32_t max_w = ms->key == TYPE_BOOL ? 2u : 16u;
+        uint32_t gid = ctx->map_witness_groups++;
+        if (len > 0 && !ctx->clamped_lists) {
+            const char *ksort = run_key_sort(ctx, ms->key);
+            if (ksort == nullptr || len_expr == nullptr) {
+                return false;
+            }
+            smt_sb_printf(&ctx->overlong, "(assert (<= %s %" PRIu32 "))\n", len_expr, max_w);
+            for (uint32_t j = 0; j < max_w; j++) {
+                const char *kname =
+                    smt_fmt(ctx->arena, "mkey.%" PRIu32 ".%" PRIu32, gid, j);
+                smt_sb_printf(&ctx->overlong, "(declare-const %s %s)\n", kname, ksort);
+                emit_key_type_bounds(ctx, kname, ms->key, "true", 0);
+                for (uint32_t p = 0; p < j; p++) {
+                    smt_sb_printf(&ctx->overlong,
+                                  "(assert (=> (> %s %" PRIu32 ") (distinct mkey.%" PRIu32
+                                  ".%" PRIu32 " %s)))\n",
+                                  len_expr, j, gid, p, kname);
+                }
+            }
+            if (ctx->script->mhas0[mi] != nullptr) {
+                const char *has_expr =
+                    smt_fmt(ctx->arena, "((as const (Array %s Bool)) false)", ksort);
+                for (uint32_t j = 0; j < max_w; j++) {
+                    has_expr = smt_fmt(ctx->arena,
+                                       "(ite (> %s %" PRIu32
+                                       ") (store %s mkey.%" PRIu32 ".%" PRIu32 " true) %s)",
+                                       len_expr, j, has_expr, gid, j, has_expr);
+                }
+                smt_sb_printf(&ctx->overlong, "(assert (= (select %s %s) %s))\n",
+                              ctx->script->mhas0[mi], term, has_expr);
+            }
+            return false;
+        }
+        if (len > 0 && (!ctx->map_witnesses_ready || len > max_w)) {
+            return false;
+        }
+        run_map_t *m = arena_new(ctx->arena, run_map_t);
+        run_map_entry_t *entries =
+            len > 0 ? arena_alloc_zeroed(ctx->arena, (size_t)len * sizeof *entries) : nullptr;
+        if (m == nullptr || (len > 0 && entries == nullptr)) {
+            return false;
+        }
+        *m = (run_map_t){
+            .entries = entries,
+            .len = (size_t)len,
+            .used = (size_t)len,
+            .cap = (size_t)len,
+            .k0 = UINT64_C(0x0706050403020100),
+            .k1 = UINT64_C(0x0f0e0d0c0b0a0908),
+        };
+        entry_map_t entry = {.type = type, .ref = ref, .map = m};
+        if (!array_push(ctx->arena, &ctx->entry_maps, entry)) {
+            return false;
+        }
+        const char *mval0 =
+            (mi != UINT32_MAX && ctx->script->mval0 != nullptr) ? ctx->script->mval0[mi] : nullptr;
+        for (uint64_t j = 0; j < len; j++) {
+            const char *kname =
+                smt_fmt(ctx->arena, "mkey.%" PRIu32 ".%" PRIu64, gid, j);
+            if (!decode_term(ctx, kname, ms->key, depth + 1, &entries[j].key)) {
+                return false;
+            }
+            bool ok = false;
+            if (mval0 != nullptr) {
+                const char *vexpr =
+                    smt_fmt(ctx->arena, "(select (select %s %s) %s)", mval0, term, kname);
+                ok = decode_term(ctx, vexpr, ms->val, depth + 1, &entries[j].val);
+            } else {
+                ok = default_val(ctx, ms->val, depth + 1, &entries[j].val);
+            }
+            if (!ok) {
+                return false;
+            }
+            entries[j].alive = true;
+        }
+        out->map = m;
+        return true;
+    }
     out->fn.target = INSTANCE_NONE;
     return true;
 }
@@ -523,6 +777,53 @@ static bool values_equal(const ir_module_t *mod, type_id_t ty, run_val_t a, run_
         type_id_t elem = type_list_elem(mod->types, ty);
         for (size_t i = 0; i < a.list->len; i++) {
             if (!values_equal(mod, elem, a.list->items[i], b.list->items[i])) {
+                return false;
+            }
+        }
+        return true;
+    }
+    if (type_is_map(mod->types, ty)) {
+        if (a.map == b.map) {
+            return true;
+        }
+        if (a.map == nullptr || b.map == nullptr || a.map->len != b.map->len) {
+            return false;
+        }
+        const map_sig_t *ms = type_map_sig(mod->types, ty);
+        if (ms == nullptr) {
+            return false;
+        }
+        for (size_t i = 0; i < a.map->used; i++) {
+            if (!a.map->entries[i].alive) {
+                continue;
+            }
+            bool found = false;
+            for (size_t j = 0; j < b.map->used; j++) {
+                if (!b.map->entries[j].alive) {
+                    continue;
+                }
+                if (values_equal(mod, ms->key, a.map->entries[i].key, b.map->entries[j].key)) {
+                    if (!values_equal(mod, ms->val, a.map->entries[i].val,
+                                      b.map->entries[j].val)) {
+                        return false;
+                    }
+                    found = true;
+                    break;
+                }
+            }
+            if (!found) {
+                return false;
+            }
+        }
+        return true;
+    }
+    if (type_is_tuple(mod->types, ty)) {
+        const tuple_sig_t *ts = type_tuple_sig(mod->types, ty);
+        if (ts == nullptr || a.fields == nullptr || b.fields == nullptr) {
+            return false;
+        }
+        for (uint32_t i = 0; i < ts->nelems; i++) {
+            if (!values_equal(mod, ts->elems[i], a.fields[i], b.fields[i])) {
                 return false;
             }
         }
@@ -799,8 +1100,53 @@ static void fmt_value(const ir_module_t *mod, xo_strbuf_t *sb, type_id_t ty, run
             fmt_value(mod, sb, elem, v.list->items[i], true);
         }
         xo_strbuf_str(sb, "]");
+    } else if (type_is_tuple(mod->types, ty)) {
+        const tuple_sig_t *ts = type_tuple_sig(mod->types, ty);
+        xo_strbuf_str(sb, "(");
+        for (uint32_t i = 0; ts != nullptr && v.fields != nullptr && i < ts->nelems; i++) {
+            if (i > 0) {
+                xo_strbuf_str(sb, ", ");
+            }
+            fmt_value(mod, sb, ts->elems[i], v.fields[i], true);
+        }
+        xo_strbuf_str(sb, ")");
+    } else if (type_is_map(mod->types, ty)) {
+        const map_sig_t *ms = type_map_sig(mod->types, ty);
+        if (ms == nullptr || v.map == nullptr || v.map->len == 0) {
+            xo_strbuf_str(sb, "map{}");
+            return;
+        }
+        xo_strbuf_str(sb, "map{ ");
+        bool first = true;
+        for (size_t i = 0; i < v.map->used; i++) {
+            if (!v.map->entries[i].alive) {
+                continue;
+            }
+            if (!first) {
+                xo_strbuf_str(sb, ", ");
+            }
+            first = false;
+            fmt_value(mod, sb, ms->key, v.map->entries[i].key, true);
+            xo_strbuf_str(sb, ": ");
+            fmt_value(mod, sb, ms->val, v.map->entries[i].val, true);
+        }
+        xo_strbuf_str(sb, " }");
     } else if (type_is_sum(mod->types, ty)) {
         bool is_res = type_is_result(mod->types, ty);
+        bool is_opt = type_is_option(mod->types, ty);
+        if (is_opt) {
+            if (v.sum.tag == 1) {
+                xo_strbuf_str(sb, "none");
+            } else {
+                xo_strbuf_str(sb, "some(");
+                type_id_t vty = type_sum_variant_type(mod->types, ty, 0);
+                if (v.sum.payload != nullptr) {
+                    fmt_value(mod, sb, vty, *v.sum.payload, true);
+                }
+                xo_strbuf_str(sb, ")");
+            }
+            return;
+        }
         if (is_res) {
             xo_strbuf_str(sb, v.sum.tag == 0 ? "ok(" : "err(");
         }
@@ -869,6 +1215,31 @@ static bool check_arg_invariants(run_ctx_t *ctx, uint32_t caller_fn_id, uint32_t
                     trap_site(ctx, true, SMT_SITE_ARG_INV, caller_fn_id, caller_inst, clause);
                     return false;
                 }
+            }
+        }
+        return true;
+    }
+    if (type_is_tuple(mod->types, type)) {
+        const tuple_sig_t *ts = type_tuple_sig(mod->types, type);
+        for (uint32_t i = 0; ts != nullptr && val.fields != nullptr && i < ts->nelems; i++) {
+            if (!check_arg_invariants(ctx, caller_fn_id, caller_inst, caller_is_invariant,
+                                      val.fields[i], ts->elems[i], depth + 1)) {
+                return false;
+            }
+        }
+        return true;
+    }
+    if (type_is_map(mod->types, type)) {
+        const map_sig_t *ms = type_map_sig(mod->types, type);
+        for (size_t i = 0; ms != nullptr && val.map != nullptr && i < val.map->used; i++) {
+            if (!val.map->entries[i].alive) {
+                continue;
+            }
+            if (!check_arg_invariants(ctx, caller_fn_id, caller_inst, caller_is_invariant,
+                                      val.map->entries[i].key, ms->key, depth + 1) ||
+                !check_arg_invariants(ctx, caller_fn_id, caller_inst, caller_is_invariant,
+                                      val.map->entries[i].val, ms->val, depth + 1)) {
+                return false;
             }
         }
         return true;
@@ -962,6 +1333,179 @@ static bool exec_fn(run_ctx_t *ctx, const ir_fn_t *fn, const run_val_t *args, ui
             }
             case IR_CONST_UNIT:
                 break;
+            case IR_MAP_NEW: {
+                run_map_t *m = arena_new(ctx->arena, run_map_t);
+                if (m == nullptr) {
+                    stop_run(ctx, SMT_RUN_INCONCLUSIVE);
+                    break;
+                }
+                m->k0 = UINT64_C(0x0706050403020100);
+                m->k1 = UINT64_C(0x0f0e0d0c0b0a0908);
+                out.map = m;
+                break;
+            }
+            case IR_MAP_LEN:
+                out.u = vals[in->map_op.map].map != nullptr
+                            ? (uint64_t)vals[in->map_op.map].map->len
+                            : 0;
+                break;
+            case IR_MAP_HAS: {
+                run_map_t *m = vals[in->map_op.map].map;
+                const map_sig_t *ms = type_map_sig(mod->types, in->aux_type);
+                if (m == nullptr || ms == nullptr) {
+                    stop_run(ctx, SMT_RUN_INCONCLUSIVE);
+                    break;
+                }
+                run_val_t key = vals[in->map_op.key];
+                bool found = false;
+                for (size_t i = 0; i < m->used; i++) {
+                    if (m->entries[i].alive &&
+                        values_equal(mod, ms->key, m->entries[i].key, key)) {
+                        found = true;
+                        break;
+                    }
+                }
+                out.b = found;
+                break;
+            }
+            case IR_MAP_GET:
+            case IR_MAP_REMOVE: {
+                run_map_t *m = vals[in->map_op.map].map;
+                const map_sig_t *ms = type_map_sig(mod->types, in->aux_type);
+                run_val_t *pay = arena_new(ctx->arena, run_val_t);
+                if (m == nullptr || ms == nullptr || pay == nullptr) {
+                    stop_run(ctx, SMT_RUN_INCONCLUSIVE);
+                    break;
+                }
+                run_val_t key = vals[in->map_op.key];
+                bool found = false;
+                for (size_t i = 0; i < m->used; i++) {
+                    if (m->entries[i].alive &&
+                        values_equal(mod, ms->key, m->entries[i].key, key)) {
+                        *pay = m->entries[i].val;
+                        if (in->op == IR_MAP_REMOVE) {
+                            m->entries[i].alive = false;
+                            m->len--;
+                        }
+                        found = true;
+                        break;
+                    }
+                }
+                out.sum.tag = found ? 0u : 1u;
+                out.sum.payload = pay;
+                break;
+            }
+            case IR_MAP_PUT: {
+                run_map_t *m = vals[in->map_op.map].map;
+                const map_sig_t *ms = type_map_sig(mod->types, in->aux_type);
+                if (m == nullptr || ms == nullptr) {
+                    stop_run(ctx, SMT_RUN_INCONCLUSIVE);
+                    break;
+                }
+                run_val_t key = vals[in->map_op.key];
+                run_val_t val = vals[in->map_op.val];
+                bool found = false;
+                for (size_t i = 0; i < m->used; i++) {
+                    if (m->entries[i].alive &&
+                        values_equal(mod, ms->key, m->entries[i].key, key)) {
+                        m->entries[i].val = val;
+                        found = true;
+                        break;
+                    }
+                }
+                if (!found) {
+                    if (m->used >= MAX_LIST_CAP) {
+                        stop_run(ctx, SMT_RUN_INCONCLUSIVE);
+                        break;
+                    }
+                    if (m->used == m->cap) {
+                        size_t next_cap = m->cap < 4 ? 4 : m->cap * 2;
+                        if (next_cap > MAX_LIST_CAP) {
+                            next_cap = MAX_LIST_CAP;
+                        }
+                        run_map_entry_t *entries =
+                            arena_alloc_zeroed(ctx->arena, next_cap * sizeof *entries);
+                        if (entries == nullptr) {
+                            stop_run(ctx, SMT_RUN_INCONCLUSIVE);
+                            break;
+                        }
+                        if (m->used > 0) {
+                            memcpy(entries, m->entries, m->used * sizeof *entries);
+                        }
+                        m->entries = entries;
+                        m->cap = next_cap;
+                    }
+                    m->entries[m->used++] =
+                        (run_map_entry_t){.key = key, .val = val, .alive = true};
+                    m->len++;
+                }
+                out.map = m;
+                break;
+            }
+            case IR_MAP_SEED: {
+                run_map_t *m = vals[in->map_op.map].map;
+                run_val_t *pay = arena_new(ctx->arena, run_val_t);
+                if (m == nullptr || pay == nullptr) {
+                    stop_run(ctx, SMT_RUN_INCONCLUSIVE);
+                    break;
+                }
+                if (m->len == 0) {
+                    m->k0 = vals[in->map_op.key].u;
+                    m->k1 = vals[in->map_op.val].u;
+                    pay->map = m;
+                    out.sum.tag = 0u;
+                    out.sum.payload = pay;
+                } else {
+                    pay->str.ptr = "cannot reseed non-empty map";
+                    pay->str.len = 27;
+                    out.sum.tag = 1u;
+                    out.sum.payload = pay;
+                }
+                break;
+            }
+            case IR_MAP_KEYS:
+            case IR_MAP_VALUES:
+            case IR_MAP_ENTRIES: {
+                run_map_t *m = vals[in->map_op.map].map;
+                if (m == nullptr) {
+                    stop_run(ctx, SMT_RUN_INCONCLUSIVE);
+                    break;
+                }
+                run_list_t *list = arena_new(ctx->arena, run_list_t);
+                run_val_t *items =
+                    m->len > 0 ? arena_alloc_zeroed(ctx->arena, m->len * sizeof *items) : nullptr;
+                if (list == nullptr || (m->len > 0 && items == nullptr)) {
+                    stop_run(ctx, SMT_RUN_INCONCLUSIVE);
+                    break;
+                }
+                size_t w = 0;
+                for (size_t i = 0; i < m->used && w < m->len; i++) {
+                    if (!m->entries[i].alive) {
+                        continue;
+                    }
+                    if (in->op == IR_MAP_KEYS) {
+                        items[w++] = m->entries[i].key;
+                    } else if (in->op == IR_MAP_VALUES) {
+                        items[w++] = m->entries[i].val;
+                    } else {
+                        run_val_t *pair = arena_alloc_zeroed(ctx->arena, 2 * sizeof *pair);
+                        if (pair == nullptr) {
+                            stop_run(ctx, SMT_RUN_INCONCLUSIVE);
+                            break;
+                        }
+                        pair[0] = m->entries[i].key;
+                        pair[1] = m->entries[i].val;
+                        items[w++].fields = pair;
+                    }
+                }
+                *list = (run_list_t){.items = items, .len = w, .cap = m->len};
+                out.list = list;
+                break;
+            }
+            case IR_MAP_HASH_KEY:
+            case IR_MAP_BUCKET_INDEX:
+                stop_run(ctx, SMT_RUN_INCONCLUSIVE);
+                break;
             case IR_CONST_FN:
                 out.fn.target = in->fn_ref.target;
                 break;
@@ -1007,7 +1551,30 @@ static bool exec_fn(run_ctx_t *ctx, const ir_fn_t *fn, const run_val_t *args, ui
             case IR_STORE_SLOT:
                 slots[in->slot_op.slot] = vals[in->slot_op.val];
                 break;
-            case IR_STRUCT_INIT: {
+            case IR_TUPLE_INIT: {
+                uint32_t cnt = in->struct_init.arg_count;
+                run_val_t *fields =
+                    arena_alloc_zeroed(ctx->arena, ((size_t)cnt + 1) * sizeof *fields);
+                if (fields == nullptr) {
+                    stop_run(ctx, SMT_RUN_INCONCLUSIVE);
+                    break;
+                }
+                for (uint32_t i = 0; i < cnt; i++) {
+                    fields[i] = vals[fn->args.items[in->struct_init.arg_start + i]];
+                }
+                out.fields = fields;
+                break;
+            }
+            case IR_TUPLE_GET: {
+                run_val_t base = vals[in->field_get.base];
+                if (base.fields == nullptr) {
+                    stop_run(ctx, SMT_RUN_INCONCLUSIVE);
+                    break;
+                }
+                out = base.fields[in->field_get.field_index];
+                break;
+            }
+        case IR_STRUCT_INIT: {
                 uint32_t cnt = in->struct_init.arg_count;
                 run_val_t *fields = arena_alloc_zeroed(ctx->arena, ((size_t)cnt + 1) * sizeof *fields);
                 if (fields == nullptr) {
@@ -1385,14 +1952,36 @@ static bool valid_entry_value(run_ctx_t *ctx, run_val_t val, type_id_t type, uin
         }
         return true;
     }
+    if (type_is_tuple(mod->types, type)) {
+        const tuple_sig_t *ts = type_tuple_sig(mod->types, type);
+        for (uint32_t i = 0; ts != nullptr && val.fields != nullptr && i < ts->nelems; i++) {
+            if (!valid_entry_value(ctx, val.fields[i], ts->elems[i], depth + 1)) {
+                return false;
+            }
+        }
+        return true;
+    }
+    if (type_is_map(mod->types, type) && val.map != nullptr) {
+        const map_sig_t *ms = type_map_sig(mod->types, type);
+        for (size_t i = 0; ms != nullptr && i < val.map->used; i++) {
+            if (!val.map->entries[i].alive) {
+                continue;
+            }
+            if (!valid_entry_value(ctx, val.map->entries[i].key, ms->key, depth + 1) ||
+                !valid_entry_value(ctx, val.map->entries[i].val, ms->val, depth + 1)) {
+                return false;
+            }
+        }
+        return true;
+    }
     if (type_is_sum(mod->types, type)) {
         type_id_t vty = type_sum_variant_type(mod->types, type, val.sum.tag);
         return vty == TYPE_UNIT || valid_entry_value(ctx, *val.sum.payload, vty, depth + 1);
     }
     if (type_is_list(mod->types, type) && val.list != nullptr) {
         type_id_t elem = type_list_elem(mod->types, type);
-        if (!smt_type_has_list(mod, elem) && !type_is_shape(mod->types, elem) &&
-            !type_is_sum(mod->types, elem)) {
+        if (!smt_type_has_heap(mod, elem) && !type_is_shape(mod->types, elem) &&
+            !type_is_tuple(mod->types, elem) && !type_is_sum(mod->types, elem)) {
             return true;
         }
         for (size_t i = 0; i < val.list->len; i++) {
@@ -1406,6 +1995,8 @@ static bool valid_entry_value(run_ctx_t *ctx, run_val_t val, type_id_t type, uin
 
 static bool decode_entry(run_ctx_t *ctx, const ir_fn_t *fn, run_val_t *args, run_val_t *caps) {
     ctx->entry_lists.len = 0;
+    ctx->entry_maps.len = 0;
+    ctx->map_witness_groups = 0;
     for (uint32_t i = 0; i < fn->nparams; i++) {
         type_id_t pt = fn->slots.items[fn->params[i]].type;
         if (!decode_term(ctx, ctx->script->params[i], pt, 0, &args[i])) {
@@ -1464,7 +2055,9 @@ smt_run_t smt_run_counterexample(arena_t *arena, const smt_program_t *prog,
         }
         const char *refined = "";
         smt_verdict_t v = smt_solve(z3, clamp.data, clamp.len, &refined);
-        if (v == SMT_UNSAT) {
+        if (v == SMT_SAT) {
+            ctx.map_witnesses_ready = true;
+        } else if (v == SMT_UNSAT) {
             static const char pop[] = "(pop 1)\n(check-sat)\n(get-model)\n";
             v = smt_solve(z3, pop, sizeof pop - 1, &refined);
         }

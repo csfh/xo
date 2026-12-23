@@ -1,0 +1,22 @@
+; std/collections/map - Reference-semantic hash map.
+;
+; Public API:
+;   \ make, from_indexed
+
+/ runtime
+
+$ make = () {
+  ^ runtime.map_make()
+}
+
+$ from_indexed = (xs) {
+  $ m = make()
+  ~ i = 0
+  * v: xs {
+    m.put(i, v)
+    ~ i = i + 1
+  }
+  ^ m
+}
+
+\ make, from_indexed

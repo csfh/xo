@@ -38,6 +38,7 @@ static bool rc_capable_rec(const ir_module_t *mod, type_id_t tid, uint32_t depth
         return false;
     }
     if (tid == TYPE_STR || type_is_list(mod->types, tid) ||
+        type_is_map(mod->types, tid) ||
         type_is_closure(mod->types, tid) || type_is_task(mod->types, tid) ||
         is_capturing_fn_type(mod, tid)) {
         return true;
@@ -53,6 +54,21 @@ static bool rc_capable_rec(const ir_module_t *mod, type_id_t tid, uint32_t depth
                 return true;
             }
         }
+    }
+    if (type_is_option(mod->types, tid)) {
+        return rc_capable_rec(mod, type_option_elem(mod->types, tid), depth + 1);
+    }
+    if (type_is_tuple(mod->types, tid)) {
+        const tuple_sig_t *ts = type_tuple_sig(mod->types, tid);
+        if (ts == nullptr) {
+            return false;
+        }
+        for (uint32_t i = 0; i < ts->nelems; i++) {
+            if (rc_capable_rec(mod, ts->elems[i], depth + 1)) {
+                return true;
+            }
+        }
+        return false;
     }
     if (type_is_result(mod->types, tid)) {
         const result_sig_t *rs = type_result_sig(mod->types, tid);
@@ -82,8 +98,8 @@ bool ir_type_is_rc_capable(const ir_module_t *mod, type_id_t tid) {
 
 bool ir_inst_allocates(const ir_inst_t *in) {
     return in != nullptr &&
-           (in->op == IR_ALLOC || in->op == IR_LIST_NEW || in->op == IR_STR_BUILD ||
-            in->op == IR_CLOSURE_NEW);
+           (in->op == IR_ALLOC || in->op == IR_LIST_NEW || in->op == IR_MAP_NEW ||
+            in->op == IR_STR_BUILD || in->op == IR_CLOSURE_NEW);
 }
 
 ir_alloc_kind_t ir_inst_alloc_kind(const ir_inst_t *in) {
@@ -95,6 +111,8 @@ ir_alloc_kind_t ir_inst_alloc_kind(const ir_inst_t *in) {
         return in->alloc.kind;
     case IR_LIST_NEW:
         return in->list_new.kind;
+    case IR_MAP_NEW:
+        return in->map_new.kind;
     case IR_STR_BUILD:
         return in->str_build.kind;
     case IR_CLOSURE_NEW:
@@ -113,6 +131,8 @@ uint32_t ir_inst_alloc_scope(const ir_inst_t *in) {
         return in->alloc.scope_id;
     case IR_LIST_NEW:
         return in->list_new.scope_id;
+    case IR_MAP_NEW:
+        return in->map_new.scope_id;
     case IR_STR_BUILD:
         return in->str_build.scope_id;
     case IR_CLOSURE_NEW:
@@ -134,6 +154,10 @@ void ir_inst_set_alloc(ir_inst_t *in, ir_alloc_kind_t kind, uint32_t scope_id) {
     case IR_LIST_NEW:
         in->list_new.kind = kind;
         in->list_new.scope_id = scope_id;
+        break;
+    case IR_MAP_NEW:
+        in->map_new.kind = kind;
+        in->map_new.scope_id = scope_id;
         break;
     case IR_STR_BUILD:
         in->str_build.kind = kind;

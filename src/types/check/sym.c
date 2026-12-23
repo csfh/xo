@@ -295,6 +295,29 @@ bool ck_is_printable_type(const type_table_t *types, type_id_t ty) {
     if (t->kind == TYPE_KIND_LIST) {
         return ck_is_printable_type(types, t->elem_type);
     }
+    if (t->kind == TYPE_KIND_MAP_PENDING) {
+        return true;
+    }
+    if (t->kind == TYPE_KIND_MAP) {
+        const map_sig_t *ms = type_map_sig(types, ty);
+        return ms != nullptr && ck_is_printable_type(types, ms->key) &&
+               ck_is_printable_type(types, ms->val);
+    }
+    if (t->kind == TYPE_KIND_TUPLE) {
+        const tuple_sig_t *ts = type_tuple_sig(types, ty);
+        if (ts == nullptr) {
+            return false;
+        }
+        for (uint32_t i = 0; i < ts->nelems; i++) {
+            if (!ck_is_printable_type(types, ts->elems[i])) {
+                return false;
+            }
+        }
+        return true;
+    }
+    if (t->kind == TYPE_KIND_OPTION) {
+        return t->elem_type == TYPE_UNIT || ck_is_printable_type(types, t->elem_type);
+    }
     if (t->kind == TYPE_KIND_RESULT) {
         const result_sig_t *rs = type_result_sig(types, ty);
         if (rs == nullptr) {
@@ -329,6 +352,35 @@ static bool sum_eq_rec(const checker_t *k, type_id_t ty, uint32_t depth) {
     }
     if (type_is_list(types, ty)) {
         return sum_eq_rec(k, type_list_elem(types, ty), depth + 1);
+    }
+    if (type_is_map_pending(types, ty)) {
+        type_id_t mk = TYPE_NONE;
+        type_id_t mv = TYPE_NONE;
+        if (!ck_map_query_kv(k, ty, &mk, &mv)) {
+            return false;
+        }
+        return (mk == TYPE_NONE || sum_eq_rec(k, mk, depth + 1)) &&
+               (mv == TYPE_NONE || sum_eq_rec(k, mv, depth + 1));
+    }
+    if (type_is_map(types, ty)) {
+        const map_sig_t *ms = type_map_sig(types, ty);
+        return ms != nullptr && sum_eq_rec(k, ms->key, depth + 1) &&
+               sum_eq_rec(k, ms->val, depth + 1);
+    }
+    if (type_is_tuple(types, ty)) {
+        const tuple_sig_t *ts = type_tuple_sig(types, ty);
+        if (ts == nullptr) {
+            return false;
+        }
+        for (uint32_t i = 0; i < ts->nelems; i++) {
+            if (!sum_eq_rec(k, ts->elems[i], depth + 1)) {
+                return false;
+            }
+        }
+        return true;
+    }
+    if (type_is_option(types, ty)) {
+        return sum_eq_rec(k, type_option_elem(types, ty), depth + 1);
     }
     if (type_is_result(types, ty)) {
         const result_sig_t *rs = type_result_sig(types, ty);
@@ -423,7 +475,8 @@ bool ck_class_accepts(const type_table_t *types, op_class_t cls, type_id_t type)
         return type == TYPE_BOOL;
     case OPS_EQUALITY:
         return type_is_primitive(type) || type == TYPE_STR || type_is_list(types, type) ||
-               type_is_result(types, type) || type_is_union(types, type);
+               ck_is_map_like(types, type) || type_is_tuple(types, type) ||
+               type_is_sum(types, type);
     }
     return false;
 }

@@ -222,7 +222,7 @@ for where in live dead; do
             [ "$(grep -c 'nesting too deep to check' "$tmp_err")" -eq 1 ] && echo y)
     else
         ok=$([ "$(grep -c ': error: ' "$tmp_err")" -eq 2 ] &&
-            [ "$(grep -c "'f' returns values but can also reach its end" "$tmp_err")" -eq 1 ] &&
+            [ "$(grep -c "return type mismatch: this '\\^' returns option(i64)" "$tmp_err")" -eq 1 ] &&
             [ "$(grep -c 'unreachable code' "$tmp_err")" -eq 1 ] && echo y)
     fi
     if [ "$rc" -eq 1 ] && [ "$ok" = y ]; then

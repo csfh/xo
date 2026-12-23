@@ -1,0 +1,76 @@
+/ std/io
+
+$ find_pos = (n) {
+  ? n > 0 {
+    ^ n * 10
+  }
+  ^
+}
+
+$ fall_pos = (n) {
+  ? n > 0 {
+    ^ n
+  }
+}
+
+$ parse_opt = (n) {
+  ? n < 0 {
+    ! 'negative'
+  }
+  ? n == 0 {
+    ^
+  }
+  ^ "val:{n}"
+}
+
+$ r1 = find_pos(3)
+$ r2 = find_pos(-1)
+$ r3 = fall_pos(5)
+$ r4 = fall_pos(0)
+io.print(r1)
+io.print(r2)
+io.print(r3)
+io.print(r4)
+io.print(r1 == find_pos(3))
+io.print(r1 == r3)
+io.print(r2 == r4)
+| r1 {
+  $ v {
+    io.print("hit {v}")
+  }
+  : {
+    io.print('miss')
+  }
+}
+| r2 {
+  $ v {
+    io.print("hit {v}")
+  }
+  : {
+    io.print('miss')
+  }
+}
+
+; `&` auto-unwrapping option(T) and result(option(T), str).
+$ add_opts = (a, b) {
+  & out = {
+    $ x = find_pos(a)
+    $ y = find_pos(b)
+    ^ x + y
+  }
+  ^ out
+}
+io.print(add_opts(2, 4))
+io.print(add_opts(2, -1))
+
+$ combine_res_opt = (a, b) {
+  & out = {
+    $ sa = parse_opt(a)
+    $ sb = parse_opt(b)
+    ^ "{sa},{sb}"
+  }
+  ^ out
+}
+io.print(combine_res_opt(1, 2))
+io.print(combine_res_opt(1, 0))
+io.print(combine_res_opt(-1, 2))

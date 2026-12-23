@@ -1,0 +1,110 @@
+/ std/io
+/ std/collections/map
+
+; Basic insert, overwrite, lookup, remove, snapshots, and printing.
+$ m = map.make()
+io.print(m)
+io.print(m.is_empty())
+m.put('a', 1).put('b', 2).put('c', 3)
+io.print(m)
+io.print("interp: {m}")
+io.print(m.len())
+io.print(m.has('b'))
+io.print(m.has('z'))
+io.print(m.is_empty())
+io.print(m.get('b'))
+io.print(m.get('z'))
+io.print(m.remove('b'))
+io.print(m.remove('z'))
+io.print(m.len())
+io.print(m.has('b'))
+m.put('a', 15)
+io.print(m.get('a'))
+io.print(m.bucket_index('a') >= 0)
+io.print(m.keys())
+io.print(m.values())
+io.print(m.entries())
+* (k, v): m.to_list() {
+  io.print("{k}:{v}")
+}
+
+; Untouched empty map settles to map(i64, i64).
+$ untouched = map.make()
+io.print("untouched empty={untouched.is_empty()} len={untouched.len()} str={untouched}")
+
+; Seed rules: ok on empty, err on non-empty.
+$ s1 = map.make()
+io.print(s1.seed(11, 22))
+s1.put('k', 9)
+io.print(s1.seed(33, 44))
+
+; Mixed int, str, and bool keys on one map stay distinct.
+$ mix = map.make()
+mix.put(1, 'int').put('1', 'str').put(|, 'true').put(_, 'false')
+io.print("mix len={mix.len()} i={mix.get(1)} s={mix.get('1')} b={mix.get(|)}")
+
+; Tuple keys with bool padding and heap strings + tuple destructuring.
+$ tm = map.make()
+$ pfx = 'al'
+tm.put((|, "{pfx}pha"), 100)
+tm.put((_, "{pfx}pha"), 200)
+io.print("tm={tm.get((|, 'alpha'))} {tm.get((_, 'alpha'))}")
+$ nested = ((10, 'hi'), (20, |))
+io.print("proj={nested.0.1} {nested.1.0}")
+$ ((a0, _), (b0, b1)) = nested
+~ (x0, y0) = (a0, b0)
+~ (x0, y0) = (y0, x0)
+io.print("destr={x0},{y0},{b1}")
+
+; Heap string growth + tombstone churn across multiple rehashes.
+$ big = map.make()
+* i: 0..79 {
+  big.put("key-{i}", "val-{i}")
+}
+* i: 0..59 {
+  big.remove("key-{i}")
+}
+* i: 80..119 {
+  big.put("key-{i}", "val-{i}")
+}
+io.print("big len={big.len()} k0={big.get('key-0')} k65={big.get('key-65')} k119={big.get('key-119')}")
+
+; Order-independent structural equality across different insertion orders and seeds.
+$ ea = map.make()
+ea.seed(1, 2)
+ea.put('x', [1, 2]).put('y', [3, 4])
+$ eb = map.make()
+eb.seed(99, 100)
+eb.put('y', [3, 4]).put('x', [1, 2])
+io.print("eq={ea == eb} neq={ea != eb}")
+eb.put('x', [1, 9])
+io.print("eq2={ea == eb}")
+
+; map.from_indexed and `&` option auto-unwrap.
+$ idx = map.from_indexed(['zero', 'one', 'two'])
+io.print(idx)
+
+$ lookup_pair = (tbl, k1, k2) {
+  & res = {
+    $ v1 = tbl.get(k1)
+    $ v2 = tbl.get(k2)
+    ^ "{v1}+{v2}"
+  }
+  ^ res
+}
+io.print(lookup_pair(idx, 0, 2))
+io.print(lookup_pair(idx, 0, 9))
+
+; Passing a built map into a spawned task and joining the result.
+$ shared = map.make()
+shared.put('left', 19).put('right', 23)
++ th = {
+  & got = {
+    $ a = shared.get('left')
+    $ b = shared.get('right')
+    ^ a + b
+  }
+  ^ got
+}
+- tres = th
+io.print("task={tres}")

@@ -89,12 +89,19 @@ typedef struct fn_info_t {
     bool has_val_return;
 
     /*
-     * True when the checker cannot know the function's return type: a
-     * `^ value` and either a bare `^` or an end that can be reached
-     * (option-shaped), `^ value` only in unreachable code, or code that
-     * can run where the pass stopped at its depth limit. The resolve pass
-     * reports why, and every instance gets TYPE_ERROR as its return type
-     * without another message.
+     * True when the function is option-shaped: it has a reachable `^ value`
+     * and also a reachable bare `^` or falls off the end (returning `none`).
+     */
+    bool is_option;
+
+    /* True when this 0-arg stdlib constructor directly returns `runtime.map_make()`. */
+    bool is_map_make;
+
+    /*
+     * True when the checker cannot know the function's return type:
+     * `^ value` only in unreachable code, or code that can run where the pass
+     * stopped at its depth limit. The resolve pass reports why, and every
+     * instance gets TYPE_ERROR as its return type without another message.
      */
     bool return_unsupported;
 } fn_info_t;
@@ -158,6 +165,9 @@ enum : uint16_t {
 
     /* Effect node: control can fall off the end of its block (succeeding with unit). */
     RESOLVE_F_FALLS_OFF = 1u << 9,
+
+    /* Call node: direct call to privileged `runtime.map_make()`. */
+    RESOLVE_F_MAP_MAKE = 1u << 10,
 };
 
 /*

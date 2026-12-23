@@ -13,6 +13,14 @@ type_id_t ck_check_field_value(checker_t *k, shape_id_t sid, const shape_member_
     const shape_info_t *shape = &k->c->names.shapes.items[sid];
     uint32_t fi = mem->field_index;
     type_id_t ft = k->c->shape_field_types[sid][fi];
+    if (ft != TYPE_NONE && !type_is_sentinel(ft) && ck_type_has_pending(&k->c->types, ft)) {
+        type_id_t uft = ck_unwrap_pending(k, ft);
+        if (uft != ft) {
+            k->c->shape_field_types[sid][fi] = uft;
+            ft = uft;
+            k->field_progress = true;
+        }
+    }
     char a[32];
     char b[32];
 
@@ -83,7 +91,25 @@ type_id_t ck_check_field_value(checker_t *k, shape_id_t sid, const shape_member_
     if (ft == TYPE_UNKNOWN) {
         k->c->shape_field_types[sid][fi] = vty;
         k->field_progress = true;
+        if (ck_type_has_pending(&k->c->types, vty)) {
+            ck_saw_unknown(k);
+        }
         return vty;
+    }
+    if (ft != TYPE_ERROR && ck_is_map_like(&k->c->types, ft) &&
+        ck_is_map_like(&k->c->types, vty)) {
+        type_id_t unified = ck_unify_map_types(k, val_id, ft, vty);
+        if (unified == TYPE_ERROR) {
+            return TYPE_ERROR;
+        }
+        if (unified != ft) {
+            k->c->shape_field_types[sid][fi] = unified;
+            k->field_progress = true;
+        }
+        if (ck_type_has_pending(&k->c->types, unified)) {
+            ck_saw_unknown(k);
+        }
+        return unified;
     }
     if (ft != TYPE_ERROR && ft != vty) {
         type_id_t unified = ck_unify_shape_types(k, ft, vty);
@@ -227,7 +253,11 @@ type_id_t ck_check_field_or_receiver(checker_t *k, node_id_t id, const ast_node_
         return TYPE_ERROR;
     }
     type_id_t ft = k->c->shape_field_types[sid][mem->field_index];
-    if (ft == TYPE_UNKNOWN) {
+    if (ft != TYPE_NONE && !type_is_sentinel(ft) && ck_type_has_pending(&k->c->types, ft)) {
+        ft = ck_unwrap_pending(k, ft);
+        k->c->shape_field_types[sid][mem->field_index] = ft;
+    }
+    if (ft == TYPE_UNKNOWN || ck_type_has_pending(&k->c->types, ft)) {
         ck_saw_unknown(k);
     }
     return ft;

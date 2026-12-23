@@ -133,6 +133,9 @@ typedef struct smt_script_t {
     const char **captures;
     const char **len0;
     const char **data0;
+    const char **mlen0;
+    const char **mhas0;
+    const char **mval0;
     const char **sorts;
 
     smt_obligation_array_t obligations;

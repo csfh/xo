@@ -125,7 +125,27 @@ node_id_t ps_parse_delimited(parser_t *p, ast_kind_t kind, node_id_t base, bool 
         if (write && is(p, TOK_RBRACKET)) {
             ps_node(p, id)->flags = AST_F_APPEND;
         } else if (kind == AST_GROUP) {
-            ps_set_a(p, id, ps_parse_expression(p));
+            node_id_t first = ps_parse_expression(p);
+            ps_skip_nl(p);
+            if (is(p, TOK_COMMA)) {
+                ps_node(p, id)->kind = AST_TUPLE;
+                ps_add_kid(p, id, first);
+                p->in_comma = true;
+                while (ps_tick(p) && is(p, TOK_COMMA)) {
+                    uint32_t comma = p->pos;
+                    ps_advance(p);
+                    ps_skip_nl(p);
+                    if (is(p, TOK_RPAREN)) {
+                        ps_diagnose_at(p, comma, "trailing comma");
+                        break;
+                    }
+                    ps_add_kid(p, id, ps_parse_expression(p));
+                    ps_skip_nl(p);
+                }
+                p->in_comma = false;
+            } else {
+                ps_set_a(p, id, first);
+            }
         } else {
             ps_set_b(p, id, ps_parse_expression(p));
         }
@@ -141,8 +161,66 @@ node_id_t ps_parse_delimited(parser_t *p, ast_kind_t kind, node_id_t base, bool 
     return id;
 }
 
-/* fieldAccess = ".", ident ; with the "." on the line of `base`. */
+/*
+ * Parses a numeric tuple index after `.` (such as `t.0` or nested `t.0.1`,
+ * which the context-free lexer scans as one `NUMBER` token `"0.1"`).
+ */
+static bool parse_u32_slice(const char *s, size_t len, uint32_t *out) {
+    if (len == 0) {
+        return false;
+    }
+    uint64_t val = 0;
+    for (size_t i = 0; i < len; i++) {
+        if (s[i] < '0' || s[i] > '9') {
+            return false;
+        }
+        val = val * 10 + (uint64_t)(s[i] - '0');
+        if (val > UINT32_MAX) {
+            return false;
+        }
+    }
+    *out = (uint32_t)val;
+    return true;
+}
+
+/* fieldAccess = ".", ( ident | int | int "." int ) ; with the "." on the line of `base`. */
 node_id_t ps_parse_field_access(parser_t *p, node_id_t base) {
+    if (here(p, TOK_DOT) && peek_n(p, 1) == TOK_NUMBER) {
+        uint32_t dot_pos = p->pos;
+        ps_advance(p);
+        uint32_t num_pos = p->pos;
+        str_t txt = token_text(p->ast->src, &p->t[num_pos]);
+        const char *dot = memchr(txt.ptr, '.', txt.len);
+        if (dot != nullptr) {
+            uint32_t i0 = 0, i1 = 0;
+            size_t len0 = (size_t)(dot - txt.ptr);
+            size_t len1 = txt.len - len0 - 1;
+            if (parse_u32_slice(txt.ptr, len0, &i0) &&
+                parse_u32_slice(dot + 1, len1, &i1)) {
+                ps_advance(p);
+                node_id_t n0 = ps_add_node(p, AST_TUPLE_INDEX, dot_pos);
+                ps_set_base(p, n0, base);
+                ps_node(p, n0)->aux_token = i0;
+                ps_stretch(p, n0, num_pos);
+                node_id_t n1 = ps_add_node(p, AST_TUPLE_INDEX, num_pos);
+                ps_set_base(p, n1, n0);
+                ps_node(p, n1)->aux_token = i1;
+                ps_stretch(p, n1, num_pos);
+                return n1;
+            }
+        }
+        uint32_t idx = 0;
+        if (parse_u32_slice(txt.ptr, txt.len, &idx)) {
+            ps_advance(p);
+            node_id_t n = ps_add_node(p, AST_TUPLE_INDEX, dot_pos);
+            ps_set_base(p, n, base);
+            ps_node(p, n)->aux_token = idx;
+            ps_stretch(p, n, num_pos);
+            return n;
+        }
+        ps_advance(p);
+        return ps_recover(p, "expected field name or tuple index");
+    }
     node_id_t field = ps_take(p, AST_FIELD);
     ps_set_base(p, field, base);
     ps_set_b(p, field, ps_parse_field_name(p));

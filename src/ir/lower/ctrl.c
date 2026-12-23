@@ -63,6 +63,47 @@ uint32_t lw_lower_if_chain(lower_t *l, node_list_t stmts, uint32_t start) {
 }
 
 
+void lw_lower_tuple_pat_store(lower_t *l, node_id_t pat_id, ir_val_t val, type_id_t val_ty) {
+    const ast_node_t *pat = ast_get(l->check->ast, pat_id);
+    if (pat == nullptr || pat->kind != AST_TUPLE_PAT) {
+        return;
+    }
+    const tuple_sig_t *ts = type_tuple_sig(&l->check->types, val_ty);
+    if (ts == nullptr) {
+        lw_fail(l, "tuple destructuring on non-tuple type %" PRIu32, val_ty);
+        return;
+    }
+    node_list_t elems = ast_kids(l->check->ast, pat_id);
+    for (uint32_t i = 0; i < elems.len && i < ts->nelems; i++) {
+        const ast_node_t *el = ast_get(l->check->ast, elems.items[i]);
+        if (el == nullptr || el->kind == AST_FALSE) {
+            continue;
+        }
+        type_id_t et = ts->elems[i];
+        ir_inst_t get_in = {
+            .op = IR_TUPLE_GET,
+            .tok_op = TOK_EOF,
+            .type = et,
+            .aux_type = val_ty,
+            .field_get = {.base = val, .shape = SHAPE_NONE, .field_index = i},
+        };
+        ir_val_t ev = lw_emit_inst(l, get_in, true);
+        if (el->kind == AST_TUPLE_PAT) {
+            lw_lower_tuple_pat_store(l, elems.items[i], ev, et);
+        } else if (el->kind == AST_IDENT) {
+            symbol_id_t s = l->check->names.symbol_of[elems.items[i]];
+            if (s != SYMBOL_NONE && s < l->check->names.symbols.len) {
+                const symbol_t *sym = &l->check->names.symbols.items[s];
+                if (sym->fn == l->inst->key.fn.node && sym->slot.index < l->inst->nslots) {
+                    type_id_t st = l->inst->slot_types[sym->slot.index];
+                    ev = lw_maybe_wrap_sum(l, ev, et, st);
+                }
+            }
+            lw_store_symbol(l, s, ev);
+        }
+    }
+}
+
 /*
  * Lowers a for-in loop (`* x: a..b { ... }` or `* x: xs { ... }`).
  *
@@ -74,13 +115,21 @@ uint32_t lw_lower_if_chain(lower_t *l, node_list_t stmts, uint32_t start) {
 void lw_lower_for_in(lower_t *l, const ast_node_t *node) {
     const ast_t *ast = l->check->ast;
     const ast_node_t *iter = ast_get(ast, node->b);
-    symbol_id_t vsym = l->check->names.symbol_of[node->a];
-    if (vsym == SYMBOL_NONE) {
-        lw_fail(l, "missing symbol for for-in variable #%" PRIu32, node->a);
-        return;
+    const ast_node_t *pat_node = ast_get(ast, node->a);
+    bool is_pat = pat_node != nullptr && pat_node->kind == AST_TUPLE_PAT;
+    const symbol_t *sym = nullptr;
+    type_id_t elem_ty = TYPE_NONE;
+    if (is_pat) {
+        elem_ty = check_type_of(l->check, l->inst->id, node->a);
+    } else {
+        symbol_id_t vsym = l->check->names.symbol_of[node->a];
+        if (vsym == SYMBOL_NONE) {
+            lw_fail(l, "missing symbol for for-in variable #%" PRIu32, node->a);
+            return;
+        }
+        sym = &l->check->names.symbols.items[vsym];
+        elem_ty = l->inst->slot_types[sym->slot.index];
     }
-    const symbol_t *sym = &l->check->names.symbols.items[vsym];
-    type_id_t elem_ty = l->inst->slot_types[sym->slot.index];
     uint32_t body_scope = node->c < ast->nodes.len ? l->check->names.scope_of[node->c] : UINT32_MAX;
     uint32_t outer_depth = (uint32_t)l->scope_stack.len;
 
@@ -223,7 +272,12 @@ void lw_lower_for_in(lower_t *l, const ast_node_t *node) {
     ir_val_t biv = lw_emit_load_slot(l, idx_slot, TYPE_I64);
     ir_inst_t get_in = {.op = IR_LIST_GET, .tok_op = TOK_EOF, .type = elem_ty,
                         .aux_type = TYPE_I64, .binop = {.lhs = blv, .rhs = biv}};
-    lw_emit_store_slot(l, sym->slot.index, lw_emit_inst(l, get_in, true));
+    ir_val_t elem_v = lw_emit_inst(l, get_in, true);
+    if (is_pat) {
+        lw_lower_tuple_pat_store(l, node->a, elem_v, elem_ty);
+    } else {
+        lw_emit_store_slot(l, sym->slot.index, elem_v);
+    }
     lw_lower_stmts(l, node->c);
     if (pushed) {
         if (!lw_cur_terminated(l)) {
@@ -381,12 +435,18 @@ void lw_lower_match(lower_t *l, node_id_t id, const ast_node_t *node) {
         if (arm->kind == AST_ARM_DOLLAR || arm->kind == AST_ARM_BANG) {
             bool is_ok = arm->kind == AST_ARM_DOLLAR;
             uint32_t vidx = is_ok ? 0 : 1;
-            const result_sig_t *rs = type_result_sig(&l->check->types, subj_ty);
-            if (rs == nullptr) {
-                lw_fail(l, "result match arm on non-result subject at #%" PRIu32, arm_id);
-                return;
+            bool is_opt = type_is_option(&l->check->types, subj_ty);
+            type_id_t bind_ty = TYPE_ERROR;
+            if (is_opt && is_ok) {
+                bind_ty = type_option_elem(&l->check->types, subj_ty);
+            } else {
+                const result_sig_t *rs = type_result_sig(&l->check->types, subj_ty);
+                if (rs == nullptr) {
+                    lw_fail(l, "result match arm on non-result subject at #%" PRIu32, arm_id);
+                    return;
+                }
+                bind_ty = is_ok ? rs->ok : rs->err;
             }
-            type_id_t bind_ty = is_ok ? rs->ok : rs->err;
             bool is_last = (is_ok && saw_bang) || (!is_ok && saw_dollar);
             if (is_ok) {
                 saw_dollar = true;

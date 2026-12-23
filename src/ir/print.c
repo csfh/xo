@@ -159,6 +159,59 @@ bool ir_print(const ir_module_t *mod, FILE *out) {
                 case IR_CONST_UNIT:
                     fprintf(out, "%%%" PRIu32 " = const.unit", in->result);
                     break;
+                case IR_MAP_NEW:
+                    fprintf(out, "%%%" PRIu32 " = map.new %s", in->result,
+                            type_name(mod->types, in->type, a, sizeof a));
+                    if (in->map_new.kind == IR_ALLOC_REGION) {
+                        fprintf(out, " region %" PRIu32, in->map_new.scope_id);
+                    } else if (in->map_new.kind == IR_ALLOC_RC) {
+                        fputs(" rc", out);
+                    }
+                    break;
+                case IR_MAP_PUT:
+                    fprintf(out, "%%%" PRIu32 " = map.put %%%" PRIu32 ", %%%" PRIu32 ", %%%" PRIu32,
+                            in->result, in->map_op.map, in->map_op.key, in->map_op.val);
+                    break;
+                case IR_MAP_GET:
+                    fprintf(out, "%%%" PRIu32 " = map.get %%%" PRIu32 ", %%%" PRIu32,
+                            in->result, in->map_op.map, in->map_op.key);
+                    break;
+                case IR_MAP_REMOVE:
+                    fprintf(out, "%%%" PRIu32 " = map.remove %%%" PRIu32 ", %%%" PRIu32,
+                            in->result, in->map_op.map, in->map_op.key);
+                    break;
+                case IR_MAP_HAS:
+                    fprintf(out, "%%%" PRIu32 " = map.has %%%" PRIu32 ", %%%" PRIu32,
+                            in->result, in->map_op.map, in->map_op.key);
+                    break;
+                case IR_MAP_LEN:
+                    fprintf(out, "%%%" PRIu32 " = map.len %%%" PRIu32,
+                            in->result, in->map_op.map);
+                    break;
+                case IR_MAP_SEED:
+                    fprintf(out, "%%%" PRIu32 " = map.seed %%%" PRIu32 ", %%%" PRIu32 ", %%%" PRIu32,
+                            in->result, in->map_op.map, in->map_op.key, in->map_op.val);
+                    break;
+                case IR_MAP_HASH_KEY:
+                    fprintf(out, "%%%" PRIu32 " = map.hash_key %%%" PRIu32 ", %%%" PRIu32,
+                            in->result, in->map_op.map, in->map_op.key);
+                    break;
+                case IR_MAP_BUCKET_INDEX:
+                    fprintf(out, "%%%" PRIu32 " = map.bucket_index %%%" PRIu32 ", %%%" PRIu32,
+                            in->result, in->map_op.map, in->map_op.key);
+                    break;
+                case IR_MAP_KEYS:
+                    fprintf(out, "%%%" PRIu32 " = map.keys %%%" PRIu32,
+                            in->result, in->map_op.map);
+                    break;
+                case IR_MAP_VALUES:
+                    fprintf(out, "%%%" PRIu32 " = map.values %%%" PRIu32,
+                            in->result, in->map_op.map);
+                    break;
+                case IR_MAP_ENTRIES:
+                    fprintf(out, "%%%" PRIu32 " = map.entries %%%" PRIu32,
+                            in->result, in->map_op.map);
+                    break;
                 case IR_CONST_FN:
                     if (in->fn_ref.target != INSTANCE_NONE) {
                         fprintf(out, "%%%" PRIu32 " = const.fn fn %" PRIu32 " %s", in->result,
@@ -318,6 +371,19 @@ bool ir_print(const ir_module_t *mod, FILE *out) {
                 case IR_STORE_SLOT:
                     fprintf(out, "store slot %" PRIu32 ", %%%" PRIu32,
                             in->slot_op.slot, in->slot_op.val);
+                    break;
+                case IR_TUPLE_INIT: {
+                    fprintf(out, "%%%" PRIu32 " = tuple.init(", in->result);
+                    for (uint32_t k = 0; k < in->struct_init.arg_count; k++) {
+                        fprintf(out, "%s%%%" PRIu32, k > 0 ? ", " : "",
+                                fn->args.items[in->struct_init.arg_start + k]);
+                    }
+                    fputc(')', out);
+                    break;
+                }
+                case IR_TUPLE_GET:
+                    fprintf(out, "%%%" PRIu32 " = tuple.get %%%" PRIu32 ".%" PRIu32,
+                            in->result, in->field_get.base, in->field_get.field_index);
                     break;
                 case IR_STRUCT_INIT: {
                     const shape_info_t *shape = &mod->shapes->items[in->struct_init.shape];

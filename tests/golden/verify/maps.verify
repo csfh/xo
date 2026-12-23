@@ -1,0 +1,16 @@
+ok      main: 4 obligations
+ok      put_get_ok(str, i64): 2 obligations
+ok      tuple_option_ok(i64, i64): 2 obligations
+ok      remove_seed_ok(): 2 obligations
+FAIL    entry_map_fail(map(str, i64))
+  maps.xo:58: postcondition of 'entry_map_fail' failed: ^ . == 0, at maps.xo:61
+    counterexample: <values>
+unknown card_spurious_unknown(map(str, i64))
+  maps.xo:69: postcondition of 'card_spurious_unknown': ^ !m.has('b'), at maps.xo:71: cannot be proven; the counterexample could not be run
+unknown race_map_unknown()
+  maps.xo:75: postcondition of 'race_map_unknown': ^ . == 1, at maps.xo:93: cannot be proven; it depends on a map concurrently written by a task
+unknown modular_race_map_unknown()
+  maps.xo:118: a call of 'put_and_read_one': it calls a function that reads a map concurrently written by a task
+  maps.xo:111: postcondition of 'modular_race_map_unknown': ^ . == 1, at maps.xo:120: cannot be proven; it depends on a map concurrently written by a task
+ok      put_and_read_one(map(str, i64)): 2 obligations
+5 ok, 1 failed, 3 unknown

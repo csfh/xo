@@ -94,8 +94,25 @@ static const char *mangle(smt_enc_t *e, type_id_t type, uint32_t depth) {
     switch (t->kind) {
     case TYPE_KIND_LIST:
         return smt_fmt(e->arena, "L<%s>", mangle(e, t->elem_type, depth + 1));
+    case TYPE_KIND_MAP: {
+        const map_sig_t *ms = type_map_sig(types, type);
+        return ms == nullptr ? "M"
+                             : smt_fmt(e->arena, "M<%s*%s>", mangle(e, ms->key, depth + 1),
+                                       mangle(e, ms->val, depth + 1));
+    }
     case TYPE_KIND_SHAPE:
         return e->prog->shapes[t->shape_id];
+    case TYPE_KIND_TUPLE: {
+        const tuple_sig_t *ts = type_tuple_sig(types, type);
+        const char *name = "T<";
+        for (uint32_t i = 0; ts != nullptr && i < ts->nelems; i++) {
+            name = smt_fmt(e->arena, "%s%s%s", name, i > 0 ? "*" : "",
+                           mangle(e, ts->elems[i], depth + 1));
+        }
+        return smt_fmt(e->arena, "%s>", name);
+    }
+    case TYPE_KIND_OPTION:
+        return smt_fmt(e->arena, "O<%s>", mangle(e, t->elem_type, depth + 1));
     case TYPE_KIND_RESULT: {
         const result_sig_t *rs = type_result_sig(types, type);
         return rs == nullptr ? "R"
@@ -146,6 +163,14 @@ const char *smt_shape_cons(smt_enc_t *e, shape_id_t sid) {
     return smt_fmt(e->arena, "mk.%s", e->prog->shapes[sid]);
 }
 
+const char *smt_tuple_cons(smt_enc_t *e, type_id_t tuple_ty) {
+    return smt_fmt(e->arena, "mk.%s", smt_sort(e, tuple_ty));
+}
+
+const char *smt_tuple_field(smt_enc_t *e, type_id_t tuple_ty, uint32_t idx) {
+    return smt_fmt(e->arena, "f%" PRIu32 ".%s", idx, smt_sort(e, tuple_ty));
+}
+
 const char *smt_variant_cons(smt_enc_t *e, type_id_t sum, uint32_t variant) {
     return smt_fmt(e->arena, "c%" PRIu32 ".%s", variant, smt_sort(e, sum));
 }
@@ -163,16 +188,17 @@ const char *smt_sort(smt_enc_t *e, type_id_t type) {
         return "String";
     }
     const type_t *t = type_get(mod->types, type);
-    if (t == nullptr || (t->kind != TYPE_KIND_SHAPE && t->kind != TYPE_KIND_RESULT &&
+    if (t == nullptr || (t->kind != TYPE_KIND_SHAPE && t->kind != TYPE_KIND_TUPLE &&
+                         t->kind != TYPE_KIND_OPTION && t->kind != TYPE_KIND_RESULT &&
                          t->kind != TYPE_KIND_UNION)) {
-        /* Integers; floats, function values and lists as opaque integers. */
+        /* Integers; floats, function values, lists and maps as opaque integers. */
         return "Int";
     }
     if (e->sorts[type] != nullptr) {
         return e->sorts[type];
     }
     const char *name = mangle(e, type, 0);
-    /* Shapes cannot contain themselves by value, so this ends. */
+    /* Shapes and tuples cannot contain themselves by value, so this ends. */
     e->sorts[type] = name;
 
     smt_sb_t ctors = {.arena = e->arena};
@@ -182,6 +208,14 @@ const char *smt_sort(smt_enc_t *e, type_id_t type) {
         for (uint32_t f = 0; f < shape->nfields; f++) {
             const char *sort = smt_sort(e, ir_field_type(mod, t->shape_id, f));
             smt_sb_printf(&ctors, " (%s %s)", smt_field_name(e, t->shape_id, f), sort);
+        }
+        smt_sb_add(&ctors, ")");
+    } else if (t->kind == TYPE_KIND_TUPLE) {
+        const tuple_sig_t *ts = type_tuple_sig(mod->types, type);
+        smt_sb_printf(&ctors, "(mk.%s", name);
+        for (uint32_t i = 0; ts != nullptr && i < ts->nelems; i++) {
+            const char *sort = smt_sort(e, ts->elems[i]);
+            smt_sb_printf(&ctors, " (f%" PRIu32 ".%s %s)", i, name, sort);
         }
         smt_sb_add(&ctors, ")");
     } else {
@@ -217,6 +251,43 @@ const char *smt_data0(smt_enc_t *e, uint32_t list) {
         e->data0[list] = name;
     }
     return e->data0[list];
+}
+
+const char *smt_mlen0(smt_enc_t *e, uint32_t map_idx) {
+    if (e->mlen0[map_idx] == nullptr) {
+        type_id_t mty = e->prog->maps[map_idx];
+        const char *name = smt_fmt(e->arena, "mlen0.%s", mangle(e, mty, 0));
+        smt_sb_printf(&e->prelude, "(declare-const %s (Array Int Int))\n", name);
+        e->mlen0[map_idx] = name;
+    }
+    return e->mlen0[map_idx];
+}
+
+const char *smt_mhas0(smt_enc_t *e, uint32_t map_idx) {
+    if (e->mhas0[map_idx] == nullptr) {
+        type_id_t mty = e->prog->maps[map_idx];
+        const map_sig_t *ms = type_map_sig(e->prog->mod->types, mty);
+        const char *ksort = smt_sort(e, ms->key);
+        const char *name = smt_fmt(e->arena, "mhas0.%s", mangle(e, mty, 0));
+        smt_sb_printf(&e->prelude, "(declare-const %s (Array Int (Array %s Bool)))\n", name,
+                      ksort);
+        e->mhas0[map_idx] = name;
+    }
+    return e->mhas0[map_idx];
+}
+
+const char *smt_mval0(smt_enc_t *e, uint32_t map_idx) {
+    if (e->mval0[map_idx] == nullptr) {
+        type_id_t mty = e->prog->maps[map_idx];
+        const map_sig_t *ms = type_map_sig(e->prog->mod->types, mty);
+        const char *ksort = smt_sort(e, ms->key);
+        const char *vsort = smt_sort(e, ms->val);
+        const char *name = smt_fmt(e->arena, "mval0.%s", mangle(e, mty, 0));
+        smt_sb_printf(&e->prelude, "(declare-const %s (Array Int (Array %s %s)))\n", name,
+                      ksort, vsort);
+        e->mval0[map_idx] = name;
+    }
+    return e->mval0[map_idx];
 }
 
 /* ---- Literals ---- */

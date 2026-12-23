@@ -287,6 +287,33 @@ static void lower_fn(lower_t *l, const fn_instance_t *inst, ir_fn_t *fn) {
                 lw_emit_scope_exit(l, body_scope);
             }
             lw_emit_ret(l, IR_VAL_NONE);
+        } else if (!l->is_main && inst->is_option &&
+                   type_is_option(&l->check->types, inst->return_type)) {
+            /* Option-shaped function falling off the end returns `none`. */
+            ir_inst_t u = {.op = IR_CONST_UNIT, .tok_op = TOK_EOF, .type = TYPE_UNIT,
+                           .aux_type = TYPE_NONE};
+            ir_val_t unit_v = lw_emit_inst(l, u, true);
+            ir_val_t wrapped = lw_emit_union_wrap(l, unit_v, TYPE_UNIT, inst->return_type, 1);
+            if (pushed) {
+                lw_emit_scope_exit(l, body_scope);
+            }
+            lw_emit_ret(l, wrapped);
+        } else if (!l->is_main && inst->has_err_return &&
+                   type_is_result(&l->check->types, inst->return_type) &&
+                   type_is_option(&l->check->types,
+                                  type_result_sig(&l->check->types, inst->return_type)->ok) &&
+                   inst->is_option) {
+            /* Result-of-option function falling off the end returns `ok(none)`. */
+            type_id_t opt_ty = type_result_sig(&l->check->types, inst->return_type)->ok;
+            ir_inst_t u = {.op = IR_CONST_UNIT, .tok_op = TOK_EOF, .type = TYPE_UNIT,
+                           .aux_type = TYPE_NONE};
+            ir_val_t unit_v = lw_emit_inst(l, u, true);
+            ir_val_t none_v = lw_emit_union_wrap(l, unit_v, TYPE_UNIT, opt_ty, 1);
+            ir_val_t wrapped = lw_emit_union_wrap(l, none_v, opt_ty, inst->return_type, 0);
+            if (pushed) {
+                lw_emit_scope_exit(l, body_scope);
+            }
+            lw_emit_ret(l, wrapped);
         } else if (!l->is_main && inst->has_err_return &&
                    type_is_result(&l->check->types, inst->return_type) &&
                    (type_result_sig(&l->check->types, inst->return_type)->ok == TYPE_UNIT ||

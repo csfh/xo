@@ -143,6 +143,8 @@ for name in \
     closure_result \
     results \
     unions \
+    option \
+    map \
     sums_rc \
     effects \
     effects_rc \
@@ -262,6 +264,8 @@ for name in \
     effects_rc \
     effects_top_err \
     closure_result \
+    option \
+    map \
     top_err \
     tasks \
     tasks_stress \

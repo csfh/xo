@@ -81,11 +81,40 @@ static void hash_type(xo_blake3_t *h, const ir_module_t *mod, type_id_t tid, uin
         hash_type(h, mod, type_list_elem(mod->types, tid), depth + 1);
         return;
     }
+    if (type_is_map(mod->types, tid)) {
+        const map_sig_t *ms = type_map_sig(mod->types, tid);
+        xo_blake3_u8(h, 'M');
+        if (ms != nullptr) {
+            hash_type(h, mod, ms->key, depth + 1);
+            hash_type(h, mod, ms->val, depth + 1);
+        } else {
+            xo_blake3_u32(h, UINT32_MAX);
+        }
+        return;
+    }
     if (type_is_shape(mod->types, tid)) {
         hash_shape(h, mod, type_shape_id(mod->types, tid), depth);
         return;
     }
     const type_t *t = type_get(mod->types, tid);
+    if (t != nullptr && t->kind == TYPE_KIND_TUPLE) {
+        const tuple_sig_t *ts = type_tuple_sig(mod->types, tid);
+        xo_blake3_u8(h, 'X');
+        if (ts != nullptr) {
+            xo_blake3_u32(h, ts->nelems);
+            for (uint32_t i = 0; i < ts->nelems; i++) {
+                hash_type(h, mod, ts->elems[i], depth + 1);
+            }
+        } else {
+            xo_blake3_u32(h, 0);
+        }
+        return;
+    }
+    if (t != nullptr && t->kind == TYPE_KIND_OPTION) {
+        xo_blake3_u8(h, 'O');
+        hash_type(h, mod, t->elem_type, depth + 1);
+        return;
+    }
     if (t != nullptr && t->kind == TYPE_KIND_RESULT) {
         const result_sig_t *rs = type_result_sig(mod->types, tid);
         xo_blake3_u8(h, 'R');
@@ -342,6 +371,33 @@ void hash_fn_stream(arena_t *arena, xo_blake3_t *h, const ir_module_t *mod,
                 break;
             case IR_CONST_UNIT:
                 break;
+            case IR_MAP_NEW:
+                xo_blake3_u8(h, (uint8_t)in->map_new.kind);
+                xo_blake3_u32(h, in->map_new.kind == IR_ALLOC_REGION
+                                     ? canon_id(&scopes, in->map_new.scope_id)
+                                     : UINT32_MAX);
+                break;
+            case IR_MAP_PUT:
+            case IR_MAP_GET:
+            case IR_MAP_REMOVE:
+            case IR_MAP_HAS:
+            case IR_MAP_LEN:
+            case IR_MAP_SEED:
+            case IR_MAP_HASH_KEY:
+            case IR_MAP_BUCKET_INDEX:
+            case IR_MAP_KEYS:
+            case IR_MAP_VALUES:
+            case IR_MAP_ENTRIES:
+                hash_type(h, mod, in->map_op.key_type, 0);
+                hash_type(h, mod, in->map_op.val_type, 0);
+                xo_blake3_u32(h, canon_id(&vals, in->map_op.map));
+                xo_blake3_u32(h, in->map_op.key == IR_VAL_NONE
+                                     ? UINT32_MAX
+                                     : canon_id(&vals, in->map_op.key));
+                xo_blake3_u32(h, in->map_op.val == IR_VAL_NONE
+                                     ? UINT32_MAX
+                                     : canon_id(&vals, in->map_op.val));
+                break;
             case IR_CONST_FN:
                 if (in->fn_ref.target != INSTANCE_NONE) {
                     xo_blake3_u8(h, 'T');
@@ -471,12 +527,22 @@ void hash_fn_stream(arena_t *arena, xo_blake3_t *h, const ir_module_t *mod,
                 hash_str_id(h, mod, clause->msg);
                 break;
             }
+            case IR_TUPLE_INIT:
+                xo_blake3_u32(h, in->struct_init.arg_count);
+                for (uint32_t k = 0; k < in->struct_init.arg_count; k++) {
+                    xo_blake3_u32(h, canon_id(&vals, fn->args.items[in->struct_init.arg_start + k]));
+                }
+                break;
             case IR_STRUCT_INIT:
                 hash_shape(h, mod, in->struct_init.shape, 0);
                 xo_blake3_u32(h, in->struct_init.arg_count);
                 for (uint32_t k = 0; k < in->struct_init.arg_count; k++) {
                     xo_blake3_u32(h, canon_id(&vals, fn->args.items[in->struct_init.arg_start + k]));
                 }
+                break;
+            case IR_TUPLE_GET:
+                xo_blake3_u32(h, canon_id(&vals, in->field_get.base));
+                xo_blake3_u32(h, in->field_get.field_index);
                 break;
             case IR_FIELD_GET:
                 xo_blake3_u32(h, canon_id(&vals, in->field_get.base));

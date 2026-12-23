@@ -17,7 +17,7 @@ import run as bench_run
 class BenchmarkHarnessUnitTests(unittest.TestCase):
     def test_discover_benchmarks_and_sources(self) -> None:
         benches = bench_run.discover_benchmarks()
-        self.assertEqual(benches, ["fib", "fib_iter", "quicksort", "sieve"])
+        self.assertEqual(benches, ["fib", "fib_iter", "maps", "quicksort", "sieve"])
         exts = sorted({spec.ext for spec in bench_run.IMPLS})
         for name in benches:
             for ext in exts:

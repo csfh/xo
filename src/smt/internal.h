@@ -50,11 +50,12 @@ typedef struct smt_origin_t {
     uint32_t path[SMT_MAX_PATH];
 } smt_origin_t;
 
-/* A list a function may change. */
+/* A list or map a function may change. */
 typedef struct smt_write_t {
-    type_id_t elem;
-    bool len;  /* a push: the length changes too */
-    bool any;  /* which list is not known */
+    type_id_t elem; /* list element type, or map type when `is_map` */
+    bool is_map;
+    bool len;  /* a push or map put/remove: the length changes too */
+    bool any;  /* which container is not known */
     uint32_t param;
     uint32_t path_len;
     uint32_t path[SMT_MAX_PATH];
@@ -83,9 +84,13 @@ struct smt_program_t {
     bool *is_invariant;    /* per function: a shape invariant's method */
     const char **shapes;   /* per shape: its symbol, unique */
 
-    /* The element type of every list type: the parts of the heap. */
+    /* The element type of every list type: the parts of the list heap. */
     type_id_t *lists;
     uint32_t nlists;
+
+    /* Every map(K, V) type: the parts of the map heap. */
+    type_id_t *maps;
+    uint32_t nmaps;
 
     bool oom;
 };
@@ -129,14 +134,20 @@ bool smt_params_private(arena_t *arena, const ir_module_t *mod, const ir_fn_t *f
                         type_id_t list_type, uint32_t call);
 /* True when values of `type` hold a list, directly or inside. */
 bool smt_type_has_list(const ir_module_t *mod, type_id_t type);
-/* True when values of `type` hold `list_type`, directly or inside. */
+/* True when values of `type` hold a map, directly or inside. */
+bool smt_type_has_map(const ir_module_t *mod, type_id_t type);
+/* True when values of `type` hold a list or map, directly or inside. */
+bool smt_type_has_heap(const ir_module_t *mod, type_id_t type);
+/* True when values of `type` hold `list_type` (or `map_type`), directly or inside. */
 bool smt_type_has_list_of(const ir_module_t *mod, type_id_t type, type_id_t list_type);
 /* True when values of `type` hold a function or closure, directly or inside. */
 bool smt_type_has_fn(const ir_module_t *mod, type_id_t type);
 /* True when comparing values of `type` may compare floats. */
 bool smt_type_has_float(const ir_module_t *mod, type_id_t type);
-/* The index in prog->lists of list type `list_type`, or UINT32_MAX. */
+/* The index in prog->lists of list element type `elem`, or UINT32_MAX. */
 uint32_t smt_list_index(const smt_program_t *prog, type_id_t elem);
+/* The index in prog->maps of map type `map_type`, or UINT32_MAX. */
+uint32_t smt_map_index(const smt_program_t *prog, type_id_t map_type);
 
 /* ---- One script ---- */
 
@@ -182,12 +193,15 @@ typedef struct smt_arr_t {
     const smt_writer_t *writers;
 } smt_arr_t;
 
-/* The frame slots and the list heap at a point. */
+/* The frame slots and the list/map heap at a point. */
 typedef struct smt_state_t {
     smt_sym_t *slots;
     uint32_t nslots;
     smt_arr_t *len;  /* per prog->lists */
     smt_arr_t *data;
+    smt_arr_t *mlen; /* per prog->maps */
+    smt_arr_t *mhas;
+    smt_arr_t *mval;
     const smt_jframe_t *join_frames;
     /*
      * Why a counterexample on a path to here may not be real: something
@@ -248,6 +262,9 @@ typedef struct smt_enc_t {
     const char **sorts; /* per type id: its sort, once declared */
     const char **len0;  /* per prog->lists: the heap on entry, once used */
     const char **data0;
+    const char **mlen0; /* per prog->maps: the map heap on entry, once used */
+    const char **mhas0;
+    const char **mval0;
     map_t ufuns;        /* declared uninterpreted functions */
     map_t entries;      /* terms naming values from before the function ran */
 
@@ -293,11 +310,16 @@ const char *smt_sort(smt_enc_t *e, type_id_t type);
 /* The accessor, constructor and tester names of a datatype. */
 const char *smt_field_name(smt_enc_t *e, shape_id_t sid, uint32_t field);
 const char *smt_shape_cons(smt_enc_t *e, shape_id_t sid);
+const char *smt_tuple_cons(smt_enc_t *e, type_id_t tuple_ty);
+const char *smt_tuple_field(smt_enc_t *e, type_id_t tuple_ty, uint32_t idx);
 const char *smt_variant_cons(smt_enc_t *e, type_id_t sum, uint32_t variant);
 const char *smt_variant_field(smt_enc_t *e, type_id_t sum, uint32_t variant);
 /* The heap on entry. */
 const char *smt_len0(smt_enc_t *e, uint32_t list);
 const char *smt_data0(smt_enc_t *e, uint32_t list);
+const char *smt_mlen0(smt_enc_t *e, uint32_t map_idx);
+const char *smt_mhas0(smt_enc_t *e, uint32_t map_idx);
+const char *smt_mval0(smt_enc_t *e, uint32_t map_idx);
 const char *smt_int_literal(smt_enc_t *e, type_id_t type, uint64_t bits);
 const char *smt_str_literal(smt_enc_t *e, const char *s, size_t len);
 /* The bounds of integer type `type`, and its width. */
@@ -337,6 +359,9 @@ bool smt_may_alias(const smt_enc_t *e, const char *a, const char *b);
 /* The current term of a heap array. */
 const char *smt_len_term(smt_enc_t *e, const smt_state_t *st, uint32_t list);
 const char *smt_data_term(smt_enc_t *e, const smt_state_t *st, uint32_t list);
+const char *smt_mlen_term(smt_enc_t *e, const smt_state_t *st, uint32_t map_idx);
+const char *smt_mhas_term(smt_enc_t *e, const smt_state_t *st, uint32_t map_idx);
+const char *smt_mval_term(smt_enc_t *e, const smt_state_t *st, uint32_t map_idx);
 /* Why the content of list `ref` is in doubt, or NULL. */
 const char *smt_taint_of(const smt_enc_t *e, const smt_arr_t *arr, const char *ref);
 void smt_taint(smt_enc_t *e, smt_arr_t *arr, const char *ref, const char *why);
@@ -351,6 +376,9 @@ void smt_narrow_joined_writers(smt_frame_t *f, const char *hterm);
 void smt_forget_arr_ref(smt_frame_t *f, uint32_t list, bool is_len, const char *ref,
                         const char *why);
 void smt_forget_arr_ref_if(smt_frame_t *f, uint32_t list, bool is_len, const char *ref,
+                           const char *cond, const char *why);
+void smt_forget_map_ref(smt_frame_t *f, uint32_t map_idx, const char *ref, const char *why);
+void smt_forget_map_ref_if(smt_frame_t *f, uint32_t map_idx, const char *ref,
                            const char *cond, const char *why);
 
 typedef struct smt_returned_t {
@@ -394,6 +422,8 @@ void smt_join(smt_frame_t *f, const ir_inst_t *in);
 void smt_join_frame_enter(smt_frame_t *f, const ir_inst_t *in);
 void smt_join_frame_exit(smt_frame_t *f, const ir_inst_t *in);
 void smt_invalidate_tasks(smt_frame_t *f, uint32_t list, const char *ref, const char *why);
+void smt_invalidate_map_tasks(smt_frame_t *f, uint32_t map_idx, const char *ref,
+                              const char *why);
 /*
  * The value of clause `id`'s predicate with its slots taken from `st`, its
  * params from `args` (NULL: from `st` too) and `.` from `result`.

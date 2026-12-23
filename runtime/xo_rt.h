@@ -191,6 +191,71 @@ void xo_list_drop_plain(void *payload);
 void xo_list_free_data(void *data);
 
 /*
+ * Heap map header (`xo_map_t`).
+ *
+ * Reference-semantic hash map with compact insertion-ordered entries and a
+ * power-of-two open-addressed index table (`-1` empty, `-2` tombstone, `>= 0`
+ * entry index). Each entry begins with `{ uint64_t hash; uint8_t alive; ... }`.
+ */
+typedef struct xo_map_t {
+    void *entries;
+    int32_t *buckets;
+    int64_t len;
+    int64_t used;
+    int64_t entry_cap;
+    int64_t bucket_cap;
+    uint64_t k0;
+    uint64_t k1;
+    void *owner;
+    xo_region_t *region;
+} xo_map_t;
+
+static_assert(sizeof(xo_map_t) == 10 * sizeof(void *),
+              "xo_map_t ABI layout changed; update llvmgen map type");
+
+uint64_t xo_map_siphash24(uint64_t k0, uint64_t k1, uint8_t tag, const void *data,
+                          uint64_t len);
+xo_map_t *xo_map_new_region(xo_region_t *r, uint64_t entry_size, uint64_t entry_align);
+xo_map_t *xo_map_new_rc(uint64_t entry_size, uint64_t entry_align,
+                        void (*drop_fn)(void *payload));
+void xo_map_rehash(xo_map_t *m, int64_t new_bucket_cap, uint64_t entry_size);
+void xo_map_grow_entries(xo_map_t *m, uint64_t entry_size, uint64_t entry_align);
+void xo_map_free_buffers(xo_map_t *m);
+void xo_map_drop_plain(void *payload);
+int64_t xo_map_len(const xo_map_t *m);
+int64_t xo_map_bucket_index(const xo_map_t *m, uint64_t hash);
+uint8_t xo_map_seed(xo_map_t *m, uint64_t k0, uint64_t k1);
+int32_t xo_map_find(const xo_map_t *m, uint64_t hash, uint64_t entry_size,
+                    uint64_t key_off, const void *key_ptr,
+                    bool (*eq_fn)(const void *a, const void *b));
+int32_t xo_map_insert_entry(xo_map_t *m, uint64_t hash, uint64_t entry_size,
+                            uint64_t entry_align, uint64_t key_off, void *key_ptr,
+                            uint64_t key_size, uint64_t val_off, const void *val_ptr,
+                            uint64_t val_size,
+                            bool (*eq_fn)(const void *a, const void *b),
+                            void (*key_drop_fn)(void *p),
+                            void (*val_drop_fn)(void *p));
+int32_t xo_map_remove_entry(xo_map_t *m, uint64_t hash, uint64_t entry_size,
+                            uint64_t key_off, const void *key_ptr,
+                            uint64_t val_off, void *out_val, uint64_t val_size,
+                            bool (*eq_fn)(const void *a, const void *b),
+                            void (*key_drop_fn)(void *p));
+xo_list_t *xo_map_keys(const xo_map_t *m, uint64_t entry_size, uint64_t key_off,
+                       uint64_t key_size, uint64_t key_align,
+                       void (*elem_retain_fn)(void *p),
+                       void (*drop_fn)(void *payload));
+xo_list_t *xo_map_values(const xo_map_t *m, uint64_t entry_size, uint64_t val_off,
+                         uint64_t val_size, uint64_t val_align,
+                         void (*elem_retain_fn)(void *p),
+                         void (*drop_fn)(void *payload));
+xo_list_t *xo_map_entries(const xo_map_t *m, uint64_t entry_size, uint64_t key_off,
+                          uint64_t key_size, uint64_t val_off, uint64_t val_size,
+                          uint64_t pair_val_off, uint64_t pair_size, uint64_t pair_align,
+                          void (*key_retain_fn)(void *p),
+                          void (*val_retain_fn)(void *p),
+                          void (*drop_fn)(void *payload));
+
+/*
  * Caller-owned growable scratch string builder used by interpolated strings
  * (`str.build`). Shares exact number/bool/quoted-str formatting with
  * `xo_write_*`.

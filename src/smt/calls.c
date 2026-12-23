@@ -43,6 +43,11 @@ smt_sym_t smt_eval_clause(smt_enc_t *e, uint32_t id, const smt_state_t *st,
         memcpy(entry.len, st->len, e->prog->nlists * sizeof *entry.len);
         memcpy(entry.data, st->data, e->prog->nlists * sizeof *entry.data);
     }
+    if (e->prog->nmaps > 0) {
+        memcpy(entry.mlen, st->mlen, e->prog->nmaps * sizeof *entry.mlen);
+        memcpy(entry.mhas, st->mhas, e->prog->nmaps * sizeof *entry.mhas);
+        memcpy(entry.mval, st->mval, e->prog->nmaps * sizeof *entry.mval);
+    }
     if (args == nullptr) {
         for (uint32_t s = 0; s < c->nshared && s < st->nslots; s++) {
             entry.slots[s] = st->slots[s];
@@ -86,6 +91,14 @@ static void each_invariant(smt_enc_t *e, const char *term, type_id_t type, const
             for (size_t i = 0; i < list->len; i++) {
                 each(ctx, list->items[i], term, guard);
             }
+        }
+        return;
+    }
+    if (type_is_tuple(mod->types, type)) {
+        const tuple_sig_t *ts = type_tuple_sig(mod->types, type);
+        for (uint32_t i = 0; ts != nullptr && i < ts->nelems; i++) {
+            each_invariant(e, smt_fmt(e->arena, "(%s %s)", smt_tuple_field(e, type, i), term),
+                           ts->elems[i], guard, depth + 1, parts, each, ctx);
         }
         return;
     }
@@ -154,6 +167,27 @@ static void type_facts(smt_enc_t *e, const smt_state_t *st, const char *term, ty
             smt_assume(e, guard,
                        smt_fmt(e->arena, "(and (<= 0 %s) (<= %s 4611686018427387904))", len,
                                len));
+        }
+    } else if (type_is_map(mod->types, type)) {
+        uint32_t mi = smt_map_index(e->prog, type);
+        const map_sig_t *ms = type_map_sig(mod->types, type);
+        bool before = (flags & SMT_FACT_PARAM) != 0 || e->allocs == 0;
+        smt_assume(e, guard,
+                   before ? smt_fmt(e->arena, "(<= 0 %s)", term)
+                          : smt_fmt(e->arena, "(<= (- %" PRIu32 ") %s)", e->allocs, term));
+        if (mi != UINT32_MAX && ms != nullptr) {
+            const char *len =
+                smt_fmt(e->arena, "(select %s %s)", smt_mlen_term(e, st, mi), term);
+            const char *max_b = ms->key == TYPE_BOOL ? "2" : "4611686018427387904";
+            smt_assume(e, guard,
+                       smt_fmt(e->arena, "(and (<= 0 %s) (<= %s %s))", len, len, max_b));
+        }
+    } else if (type_is_tuple(mod->types, type)) {
+        const tuple_sig_t *ts = type_tuple_sig(mod->types, type);
+        (void)smt_sort(e, type);
+        for (uint32_t i = 0; ts != nullptr && i < ts->nelems; i++) {
+            type_facts(e, st, smt_fmt(e->arena, "(%s %s)", smt_tuple_field(e, type, i), term),
+                       ts->elems[i], flags, guard, depth + 1, parts);
         }
     } else if (type_is_shape(mod->types, type)) {
         shape_id_t sid = type_shape_id(mod->types, type);
@@ -234,6 +268,11 @@ static bool inline_call(smt_frame_t *f, const ir_fn_t *fn, smt_mode_t mode,
         memcpy(entry.len, f->st.len, e->prog->nlists * sizeof *entry.len);
         memcpy(entry.data, f->st.data, e->prog->nlists * sizeof *entry.data);
     }
+    if (e->prog->nmaps > 0) {
+        memcpy(entry.mlen, f->st.mlen, e->prog->nmaps * sizeof *entry.mlen);
+        memcpy(entry.mhas, f->st.mhas, e->prog->nmaps * sizeof *entry.mhas);
+        memcpy(entry.mval, f->st.mval, e->prog->nmaps * sizeof *entry.mval);
+    }
     entry.join_frames = f->st.join_frames;
     entry.doubt = f->st.doubt;
     for (uint32_t i = 0; i < fn->nparams && i < nargs; i++) {
@@ -252,42 +291,72 @@ static bool inline_call(smt_frame_t *f, const ir_fn_t *fn, smt_mode_t mode,
         return false;
     }
     f->st.doubt = either(f->st.doubt, out.state.doubt);
-    /* A pure walk defines terms; it changes no list the caller can see. */
+    /* A pure walk defines terms; it changes no list or map the caller can see. */
     if (mode != SMT_WALK_PURE && e->prog->nlists > 0) {
         memcpy(f->st.len, out.state.len, e->prog->nlists * sizeof *f->st.len);
         memcpy(f->st.data, out.state.data, e->prog->nlists * sizeof *f->st.data);
     }
+    if (mode != SMT_WALK_PURE && e->prog->nmaps > 0) {
+        memcpy(f->st.mlen, out.state.mlen, e->prog->nmaps * sizeof *f->st.mlen);
+        memcpy(f->st.mhas, out.state.mhas, e->prog->nmaps * sizeof *f->st.mhas);
+        memcpy(f->st.mval, out.state.mval, e->prog->nmaps * sizeof *f->st.mval);
+    }
     *ret = fn->return_type == TYPE_UNIT ? (smt_sym_t){.term = "true"} : out.ret;
     return true;
+}
+
+static const char *project_path_term(smt_enc_t *e, const char *ref, type_id_t type,
+                                     const uint32_t *path, uint32_t path_len) {
+    const ir_module_t *mod = e->prog->mod;
+    for (uint32_t p = 0; p < path_len; p++) {
+        if (type_is_tuple(mod->types, type)) {
+            const tuple_sig_t *ts = type_tuple_sig(mod->types, type);
+            if (ts == nullptr || path[p] >= ts->nelems) {
+                return nullptr;
+            }
+            ref = smt_fmt(e->arena, "(%s %s)", smt_tuple_field(e, type, path[p]), ref);
+            type = ts->elems[path[p]];
+            continue;
+        }
+        shape_id_t sid = type_shape_id(mod->types, type);
+        if (sid == UINT32_MAX) {
+            return nullptr;
+        }
+        ref = smt_fmt(e->arena, "(%s %s)", smt_field_name(e, sid, path[p]), ref);
+        type = ir_field_type(mod, sid, path[p]);
+    }
+    return ref;
 }
 
 /* Registers any escaped background writers spawned by `fn` on `f->st`. */
 static void register_callee_spawn_writers(smt_frame_t *f, const ir_fn_t *fn,
                                           const smt_sym_t *args, uint32_t nargs) {
     smt_enc_t *e = f->e;
-    const ir_module_t *mod = e->prog->mod;
     const smt_write_array_t *writes = &e->prog->fx[fn->id].spawn_writes;
     uint32_t frame_uid = f->st.join_frames != nullptr ? f->st.join_frames->uid : UINT32_MAX;
     const char *why = "depends on a list concurrently written by a task";
+    const char *mwhy = "depends on a map concurrently written by a task";
     for (size_t k = 0; k < writes->len; k++) {
         const smt_write_t *w = &writes->items[k];
+        const char *ref = nullptr;
+        if (!w->any && w->param < nargs && w->param < fn->nparams) {
+            ref = project_path_term(e, args[w->param].term,
+                                    fn->slots.items[fn->params[w->param]].type, w->path,
+                                    w->path_len);
+        }
+        if (w->is_map) {
+            uint32_t mi = smt_map_index(e->prog, w->elem);
+            if (mi == UINT32_MAX) {
+                continue;
+            }
+            smt_add_writer(e, &f->st.mlen[mi], UINT32_MAX, frame_uid, ref, f->pc, mwhy);
+            smt_add_writer(e, &f->st.mhas[mi], UINT32_MAX, frame_uid, ref, f->pc, mwhy);
+            smt_add_writer(e, &f->st.mval[mi], UINT32_MAX, frame_uid, ref, f->pc, mwhy);
+            continue;
+        }
         uint32_t list = smt_list_index(e->prog, w->elem);
         if (list == UINT32_MAX) {
             continue;
-        }
-        const char *ref = nullptr;
-        if (!w->any && w->param < nargs && w->param < fn->nparams) {
-            ref = args[w->param].term;
-            type_id_t type = fn->slots.items[fn->params[w->param]].type;
-            for (uint32_t p = 0; p < w->path_len; p++) {
-                shape_id_t sid = type_shape_id(mod->types, type);
-                if (sid == UINT32_MAX) {
-                    ref = nullptr;
-                    break;
-                }
-                ref = smt_fmt(e->arena, "(%s %s)", smt_field_name(e, sid, w->path[p]), ref);
-                type = ir_field_type(mod, sid, w->path[p]);
-            }
         }
         if (w->len) {
             smt_add_writer(e, &f->st.len[list], UINT32_MAX, frame_uid, ref, f->pc, why);
@@ -296,31 +365,32 @@ static void register_callee_spawn_writers(smt_frame_t *f, const ir_fn_t *fn,
     }
 }
 
-/* Forgets the lists that `fn` may write when called with `args`. */
+/* Forgets the lists and maps that `fn` may write when called with `args`. */
 static void forget_writes(smt_frame_t *f, const ir_fn_t *fn, const smt_sym_t *args,
                           uint32_t nargs, const char *why) {
     smt_enc_t *e = f->e;
-    const ir_module_t *mod = e->prog->mod;
     const smt_write_array_t *writes = &e->prog->fx[fn->id].writes;
     for (size_t k = 0; k < writes->len; k++) {
         const smt_write_t *w = &writes->items[k];
+        const char *ref = nullptr;
+        if (!w->any && w->param < nargs && w->param < fn->nparams) {
+            ref = project_path_term(e, args[w->param].term,
+                                    fn->slots.items[fn->params[w->param]].type, w->path,
+                                    w->path_len);
+        }
+        if (w->is_map) {
+            uint32_t mi = smt_map_index(e->prog, w->elem);
+            if (mi == UINT32_MAX) {
+                continue;
+            }
+            smt_forget_map_ref(f, mi, ref, why);
+            smt_invalidate_map_tasks(f, mi, ref,
+                                     "depends on a map concurrently written while a task runs");
+            continue;
+        }
         uint32_t list = smt_list_index(e->prog, w->elem);
         if (list == UINT32_MAX) {
             continue;
-        }
-        const char *ref = nullptr;
-        if (!w->any && w->param < nargs && w->param < fn->nparams) {
-            ref = args[w->param].term;
-            type_id_t type = fn->slots.items[fn->params[w->param]].type;
-            for (uint32_t p = 0; p < w->path_len; p++) {
-                shape_id_t sid = type_shape_id(mod->types, type);
-                if (sid == UINT32_MAX) {
-                    ref = nullptr;
-                    break;
-                }
-                ref = smt_fmt(e->arena, "(%s %s)", smt_field_name(e, sid, w->path[p]), ref);
-                type = ir_field_type(mod, sid, w->path[p]);
-            }
         }
         const char *sort = smt_sort(e, w->elem);
         if (w->len) {
@@ -363,11 +433,11 @@ static bool is_function(const smt_enc_t *e, const ir_fn_t *fn) {
     const ir_module_t *mod = e->prog->mod;
     const smt_fx_t *fx = &e->prog->fx[fn->id];
     if (fx->nondet || fx->reads_heap || fn->ncaptures > 0 ||
-        smt_type_has_list(mod, fn->return_type)) {
+        smt_type_has_heap(mod, fn->return_type)) {
         return false;
     }
     for (uint32_t i = 0; i < fn->nparams; i++) {
-        if (smt_type_has_list(mod, fn->slots.items[fn->params[i]].type)) {
+        if (smt_type_has_heap(mod, fn->slots.items[fn->params[i]].type)) {
             return false;
         }
     }
@@ -443,7 +513,7 @@ static void assume_posts(smt_frame_t *f, const ir_fn_t *fn, const smt_sym_t *arg
     }
 }
 
-/* Adds to `out`, where `guard` holds, that no list of `own_type` in `term` is `own_term`. */
+/* Adds to `out`, where `guard` holds, that no container of `own_type` in `term` is `own_term`. */
 static void differs_one(smt_enc_t *e, const char *term, type_id_t type, const char *guard,
                         const char *own_term, type_id_t own_type, uint32_t depth,
                         uint32_t *parts, smt_sb_t *out) {
@@ -461,7 +531,13 @@ static void differs_one(smt_enc_t *e, const char *term, type_id_t type, const ch
                         ir_field_type(mod, sid, i), guard, own_term, own_type, depth + 1,
                         parts, out);
         }
-    } else if (!type_is_list(mod->types, type)) {
+    } else if (type_is_tuple(mod->types, type)) {
+        const tuple_sig_t *ts = type_tuple_sig(mod->types, type);
+        for (uint32_t i = 0; ts != nullptr && i < ts->nelems; i++) {
+            differs_one(e, smt_fmt(e->arena, "(%s %s)", smt_tuple_field(e, type, i), term),
+                        ts->elems[i], guard, own_term, own_type, depth + 1, parts, out);
+        }
+    } else if (!type_is_list(mod->types, type) && !type_is_map(mod->types, type)) {
         uint32_t n = type_sum_variant_count(mod->types, type);
         for (uint32_t v = 0; v < n; v++) {
             const char *is = smt_fmt(e->arena, "((_ is %s) %s)",
@@ -473,18 +549,18 @@ static void differs_one(smt_enc_t *e, const char *term, type_id_t type, const ch
     }
 }
 
-/* Walks every list inside `own_term` (`own_type`) and keeps `ret` off it. */
+/* Walks every list or map inside `own_term` (`own_type`) and keeps `ret` off it. */
 static void differs_owned(smt_frame_t *f, uint32_t call, const char *ret, type_id_t ret_type,
                           smt_own_kind_t kind, const char *own_term, type_id_t own_type,
                           const char *own_guard, uint32_t depth, uint32_t *parts,
                           smt_sb_t *out) {
     smt_enc_t *e = f->e;
     const ir_module_t *mod = e->prog->mod;
-    if (depth > MAX_FACT_DEPTH || *parts == 0 || !smt_type_has_list(mod, own_type)) {
+    if (depth > MAX_FACT_DEPTH || *parts == 0 || !smt_type_has_heap(mod, own_type)) {
         return;
     }
     (*parts)--;
-    if (type_is_list(mod->types, own_type)) {
+    if (type_is_list(mod->types, own_type) || type_is_map(mod->types, own_type)) {
         if (kind == SMT_OWN_PARAM &&
             !smt_params_private(e->arena, mod, f->fn, own_type, call)) {
             return;
@@ -497,6 +573,14 @@ static void differs_owned(smt_frame_t *f, uint32_t call, const char *ret, type_i
             differs_owned(f, call, ret, ret_type, kind,
                           smt_fmt(e->arena, "(%s %s)", smt_field_name(e, sid, i), own_term),
                           ir_field_type(mod, sid, i), own_guard, depth + 1, parts, out);
+        }
+    } else if (type_is_tuple(mod->types, own_type)) {
+        const tuple_sig_t *ts = type_tuple_sig(mod->types, own_type);
+        for (uint32_t i = 0; ts != nullptr && i < ts->nelems; i++) {
+            differs_owned(f, call, ret, ret_type, kind,
+                          smt_fmt(e->arena, "(%s %s)", smt_tuple_field(e, own_type, i),
+                                  own_term),
+                          ts->elems[i], own_guard, depth + 1, parts, out);
         }
     } else {
         uint32_t n = type_sum_variant_count(mod->types, own_type);
@@ -512,18 +596,18 @@ static void differs_owned(smt_frame_t *f, uint32_t call, const char *ret, type_i
     }
 }
 
-/* True when every list inside `callee`'s return value must be newly allocated. */
+/* True when every list or map inside `callee`'s return value must be newly allocated. */
 static bool returns_fresh_lists(const smt_enc_t *e, const ir_fn_t *callee) {
     const ir_module_t *mod = e->prog->mod;
     const smt_fx_t *fx = &e->prog->fx[callee->id];
     if (callee->ncaptures > 0 || fx->indirect ||
-        !smt_type_has_list(mod, callee->return_type) ||
+        !smt_type_has_heap(mod, callee->return_type) ||
         smt_type_has_fn(mod, callee->return_type)) {
         return false;
     }
     for (uint32_t i = 0; i < callee->nparams; i++) {
         type_id_t pt = callee->slots.items[callee->params[i]].type;
-        if (smt_type_has_list(mod, pt) || smt_type_has_fn(mod, pt)) {
+        if (smt_type_has_heap(mod, pt) || smt_type_has_fn(mod, pt)) {
             return false;
         }
     }
@@ -531,14 +615,14 @@ static bool returns_fresh_lists(const smt_enc_t *e, const ir_fn_t *callee) {
 }
 
 /*
- * A contract cannot say that a list it returns is new, so the solver may take
- * it for one of the caller's. Call `in` cannot return those it never got.
+ * A contract cannot say that a list or map it returns is new, so the solver may
+ * take it for one of the caller's. Call `in` cannot return those it never got.
  */
 static void keep_apart(smt_frame_t *f, const ir_inst_t *in, const ir_fn_t *callee,
                        const char *ret, type_id_t type) {
     smt_enc_t *e = f->e;
     const ir_module_t *mod = e->prog->mod;
-    if (f != e->top || !smt_type_has_list(mod, type)) {
+    if (f != e->top || !smt_type_has_heap(mod, type)) {
         return;
     }
     smt_sb_t facts = {.arena = e->arena};
@@ -602,7 +686,8 @@ static const char *call_live_writer(smt_frame_t *f, const ir_fn_t *fn,
     smt_enc_t *e = f->e;
     const ir_module_t *mod = e->prog->mod;
     const smt_fx_t *fx = &e->prog->fx[fn->id];
-    if ((!fx->reads_heap && !fx->indirect) || e->prog->nlists == 0) {
+    if ((!fx->reads_heap && !fx->indirect) ||
+        (e->prog->nlists == 0 && e->prog->nmaps == 0)) {
         return nullptr;
     }
     const char *acc = nullptr;
@@ -617,6 +702,21 @@ static const char *call_live_writer(smt_frame_t *f, const ir_fn_t *fn,
             if (rl) {
                 add_cond(e, &acc,
                          smt_live_writer_cond(e, &f->st.len[list], nullptr, out_why));
+            }
+            if (acc != nullptr && strcmp(acc, "true") == 0) {
+                return "true";
+            }
+        }
+        for (uint32_t mi = 0; mi < e->prog->nmaps; mi++) {
+            if (rd) {
+                add_cond(e, &acc,
+                         smt_live_writer_cond(e, &f->st.mhas[mi], nullptr, out_why));
+                add_cond(e, &acc,
+                         smt_live_writer_cond(e, &f->st.mval[mi], nullptr, out_why));
+            }
+            if (rl) {
+                add_cond(e, &acc,
+                         smt_live_writer_cond(e, &f->st.mlen[mi], nullptr, out_why));
             }
             if (acc != nullptr && strcmp(acc, "true") == 0) {
                 return "true";
@@ -639,6 +739,25 @@ static const char *call_live_writer(smt_frame_t *f, const ir_fn_t *fn,
             }
             if (fx->reads_len) {
                 add_cond(e, &acc, smt_live_writer_cond(e, &f->st.len[list], ref, out_why));
+            }
+            if (acc != nullptr && strcmp(acc, "true") == 0) {
+                return "true";
+            }
+        }
+        for (uint32_t mi = 0; mi < e->prog->nmaps; mi++) {
+            type_id_t mty = e->prog->maps[mi];
+            const char *ref = nullptr;
+            if (pt == mty) {
+                ref = args[i].term;
+            } else if (!smt_type_has_list_of(mod, pt, mty) && !smt_type_has_fn(mod, pt)) {
+                continue;
+            }
+            if (fx->reads_data) {
+                add_cond(e, &acc, smt_live_writer_cond(e, &f->st.mhas[mi], ref, out_why));
+                add_cond(e, &acc, smt_live_writer_cond(e, &f->st.mval[mi], ref, out_why));
+            }
+            if (fx->reads_len) {
+                add_cond(e, &acc, smt_live_writer_cond(e, &f->st.mlen[mi], ref, out_why));
             }
             if (acc != nullptr && strcmp(acc, "true") == 0) {
                 return "true";
@@ -715,14 +834,19 @@ void smt_call(smt_frame_t *f, const ir_inst_t *in) {
     if (live_cond != nullptr && checking) {
         const char *call = smt_fmt(e->arena, "%s: a call of '%.*s'",
                                    smt_line(e, in->node), STR_ARG(fn->name));
+        bool is_map_race = live_why != nullptr && strstr(live_why, "map") != nullptr;
         if (live_always) {
-            smt_oblige(f, SMT_SITE_NONE, UINT32_MAX, call, call, nullptr, "false", nullptr,
-                       "it calls a function that reads a list concurrently written by a task");
+            smt_oblige(
+                f, SMT_SITE_NONE, UINT32_MAX, call, call, nullptr, "false", nullptr,
+                is_map_race ? "it calls a function that reads a map concurrently written by a task"
+                            : "it calls a function that reads a list concurrently written by a task");
         } else {
-            smt_oblige(f, SMT_SITE_NONE, UINT32_MAX, call, call, nullptr,
-                       smt_fmt(e->arena, "(not %s)", live_cond),
-                       "calls a function that reads a list concurrently written by a task",
-                       nullptr);
+            smt_oblige(
+                f, SMT_SITE_NONE, UINT32_MAX, call, call, nullptr,
+                smt_fmt(e->arena, "(not %s)", live_cond),
+                is_map_race ? "calls a function that reads a map concurrently written by a task"
+                            : "calls a function that reads a list concurrently written by a task",
+                nullptr);
         }
     }
     if (!(!live_always && bare && small &&
@@ -795,6 +919,21 @@ static bool type_holds_elem_list(const ir_module_t *mod, type_id_t type, type_id
     if (t->kind == TYPE_KIND_LIST) {
         return t->elem_type == elem || type_holds_elem_list(mod, t->elem_type, elem, depth + 1);
     }
+    if (t->kind == TYPE_KIND_MAP) {
+        const map_sig_t *ms = type_map_sig(mod->types, type);
+        return ms != nullptr &&
+               (type_holds_elem_list(mod, ms->key, elem, depth + 1) ||
+                type_holds_elem_list(mod, ms->val, elem, depth + 1));
+    }
+    if (t->kind == TYPE_KIND_TUPLE) {
+        const tuple_sig_t *ts = type_tuple_sig(mod->types, type);
+        for (uint32_t i = 0; ts != nullptr && i < ts->nelems; i++) {
+            if (type_holds_elem_list(mod, ts->elems[i], elem, depth + 1)) {
+                return true;
+            }
+        }
+        return false;
+    }
     if (t->kind == TYPE_KIND_SHAPE) {
         const shape_info_t *shape = &mod->shapes->items[t->shape_id];
         for (uint32_t f = 0; f < shape->nfields; f++) {
@@ -860,15 +999,58 @@ void smt_invalidate_tasks(smt_frame_t *f, uint32_t list, const char *ref, const 
     }
 }
 
+static bool task_may_hold_map(const smt_enc_t *e, const ir_fn_t *target, const smt_sym_t *caps,
+                              uint32_t ncaps, type_id_t mty, const char *write_ref) {
+    const ir_module_t *mod = e->prog->mod;
+    if (!e->prog->fx[target->id].reads_heap) {
+        return false;
+    }
+    for (uint32_t i = 0; i < target->ncaptures; i++) {
+        type_id_t cty = target->slots.items[target->captures[i]].type;
+        if (cty == mty) {
+            if (write_ref == nullptr || i >= ncaps || caps[i].term == nullptr ||
+                smt_may_alias(e, write_ref, caps[i].term)) {
+                return true;
+            }
+            continue;
+        }
+        if (smt_type_has_list_of(mod, cty, mty) || smt_type_has_fn(mod, cty)) {
+            return true;
+        }
+    }
+    return false;
+}
+
+void smt_invalidate_map_tasks(smt_frame_t *f, uint32_t map_idx, const char *ref,
+                              const char *why) {
+    smt_enc_t *e = f->e;
+    const ir_module_t *mod = e->prog->mod;
+    if (map_idx >= e->prog->nmaps) {
+        return;
+    }
+    type_id_t mty = e->prog->maps[map_idx];
+    for (size_t i = 0; i < e->tasks.len; i++) {
+        smt_task_rec_t *rec = &e->tasks.items[i];
+        if (!rec->has_outcome || rec->target_id >= mod->fns.len) {
+            continue;
+        }
+        const ir_fn_t *target = &mod->fns.items[rec->target_id];
+        if (task_may_hold_map(e, target, rec->caps, rec->ncaps, mty, ref)) {
+            rec->has_outcome = false;
+            rec->invalidated_why = why;
+        }
+    }
+}
+
 /*
- * Records in `write_data` / `write_len` every list partition written on any CFG
- * path in `fn` reachable after `(start_block, start_inst)` before `spawn_val` is
- * definitely joined (via `spawn_val`, a single-assignment slot holding it, or an
- * `IR_JOIN_FRAME_EXIT` matching `stop_frame_id`).
+ * Records in `write_data` / `write_len` / `write_map` every list or map
+ * partition written on any CFG path in `fn` reachable after
+ * `(start_block, start_inst)` before `spawn_val` is definitely joined.
  */
 static void scan_future_writes_in_fn(smt_enc_t *e, const ir_fn_t *fn, uint32_t start_block,
                                      uint32_t start_inst, ir_val_t spawn_val,
-                                     uint32_t stop_frame_id, bool *write_data, bool *write_len) {
+                                     uint32_t stop_frame_id, bool *write_data, bool *write_len,
+                                     bool *write_map) {
     uint32_t nb = (uint32_t)fn->blocks.len;
     if (start_block >= nb) {
         return;
@@ -907,6 +1089,7 @@ static void scan_future_writes_in_fn(smt_enc_t *e, const ir_fn_t *fn, uint32_t s
         return;
     }
     uint32_t nlists = e->prog->nlists;
+    uint32_t nmaps = e->prog->nmaps;
     uint32_t top = 0;
     bool first_pass = true;
     uint32_t cur_b = start_block;
@@ -945,9 +1128,21 @@ static void scan_future_writes_in_fn(smt_enc_t *e, const ir_fn_t *fn, uint32_t s
                     write_data[list] = true;
                     write_len[list] = true;
                 }
+            } else if (in->op == IR_MAP_PUT || in->op == IR_MAP_REMOVE) {
+                uint32_t mi = smt_map_index(e->prog, in->aux_type);
+                if (mi < nmaps) {
+                    write_map[mi] = true;
+                }
             } else if (in->op == IR_CALL && in->call.target < e->prog->mod->fns.len) {
                 const smt_write_array_t *ws = &e->prog->fx[in->call.target].writes;
                 for (size_t k = 0; k < ws->len; k++) {
+                    if (ws->items[k].is_map) {
+                        uint32_t mi = smt_map_index(e->prog, ws->items[k].elem);
+                        if (mi < nmaps) {
+                            write_map[mi] = true;
+                        }
+                        continue;
+                    }
                     uint32_t list = smt_list_index(e->prog, ws->items[k].elem);
                     if (list < nlists) {
                         write_data[list] = true;
@@ -959,6 +1154,13 @@ static void scan_future_writes_in_fn(smt_enc_t *e, const ir_fn_t *fn, uint32_t s
             } else if (in->op == IR_SPAWN && in->spawn.target < e->prog->mod->fns.len) {
                 const smt_write_array_t *ws = &e->prog->fx[in->spawn.target].writes;
                 for (size_t k = 0; k < ws->len; k++) {
+                    if (ws->items[k].is_map) {
+                        uint32_t mi = smt_map_index(e->prog, ws->items[k].elem);
+                        if (mi < nmaps) {
+                            write_map[mi] = true;
+                        }
+                        continue;
+                    }
                     uint32_t list = smt_list_index(e->prog, ws->items[k].elem);
                     if (list < nlists) {
                         write_data[list] = true;
@@ -971,6 +1173,9 @@ static void scan_future_writes_in_fn(smt_enc_t *e, const ir_fn_t *fn, uint32_t s
                 for (uint32_t l = 0; l < nlists; l++) {
                     write_data[l] = true;
                     write_len[l] = true;
+                }
+                for (uint32_t m = 0; m < nmaps; m++) {
+                    write_map[m] = true;
                 }
             }
         }
@@ -994,8 +1199,8 @@ static void scan_future_writes_in_fn(smt_enc_t *e, const ir_fn_t *fn, uint32_t s
 }
 
 /*
- * Forgets in `entry` any list partition that `target` may read and that the
- * spawner (or a sibling task / callee) may write before `target` is joined.
+ * Forgets in `entry` any list or map partition that `target` may read and that
+ * the spawner (or a sibling task / callee) may write before `target` is joined.
  */
 static void forget_future_concurrent_writes(smt_frame_t *f, const ir_inst_t *spawn_in,
                                             const ir_fn_t *target, const smt_sym_t *caps,
@@ -1003,20 +1208,22 @@ static void forget_future_concurrent_writes(smt_frame_t *f, const ir_inst_t *spa
                                             smt_state_t *entry) {
     smt_enc_t *e = f->e;
     uint32_t nlists = e->prog->nlists;
-    if (nlists == 0 || !e->prog->fx[target->id].reads_heap) {
+    uint32_t nmaps = e->prog->nmaps;
+    if ((nlists == 0 && nmaps == 0) || !e->prog->fx[target->id].reads_heap) {
         return;
     }
     bool *write_data = arena_alloc_zeroed(e->arena, (size_t)nlists + 1);
     bool *write_len = arena_alloc_zeroed(e->arena, (size_t)nlists + 1);
-    if (write_data == nullptr || write_len == nullptr) {
+    bool *write_map = arena_alloc_zeroed(e->arena, (size_t)nmaps + 1);
+    if (write_data == nullptr || write_len == nullptr || write_map == nullptr) {
         e->script->oom = true;
         return;
     }
     scan_future_writes_in_fn(e, f->fn, f->block, f->cur_inst, spawn_in->result, frame_id,
-                             write_data, write_len);
+                             write_data, write_len, write_map);
     if (f != e->top && e->top != nullptr) {
         scan_future_writes_in_fn(e, e->top->fn, e->top->block, e->top->cur_inst, IR_VAL_NONE,
-                                 UINT32_MAX, write_data, write_len);
+                                 UINT32_MAX, write_data, write_len, write_map);
     }
     const char *why = "depends on a list concurrently written while a task runs";
     for (uint32_t list = 0; list < nlists; list++) {
@@ -1044,10 +1251,40 @@ static void forget_future_concurrent_writes(smt_frame_t *f, const ir_inst_t *spa
             smt_add_writer(e, &entry->data[list], UINT32_MAX, UINT32_MAX, nullptr, f->pc, why);
         }
     }
+    const char *mwhy = "depends on a map concurrently written while a task runs";
+    for (uint32_t mi = 0; mi < nmaps; mi++) {
+        if (!write_map[mi]) {
+            continue;
+        }
+        type_id_t mty = e->prog->maps[mi];
+        const map_sig_t *ms = type_map_sig(e->prog->mod->types, mty);
+        if (ms == nullptr || !task_may_hold_map(e, target, caps, ncaps, mty, nullptr)) {
+            continue;
+        }
+        const char *ksort = smt_sort(e, ms->key);
+        const char *vsort = smt_sort(e, ms->val);
+        const char *fl = smt_fresh(e, "heap");
+        const char *fh = smt_fresh(e, "heap");
+        const char *fv = smt_fresh(e, "heap");
+        smt_sb_printf(&e->body,
+                      "(declare-const %s (Array Int Int))\n"
+                      "(declare-const %s (Array Int (Array %s Bool)))\n"
+                      "(declare-const %s (Array Int (Array %s %s)))\n",
+                      fl, fh, ksort, fv, ksort, vsort);
+        entry->mlen[mi].term = fl;
+        entry->mhas[mi].term = fh;
+        entry->mval[mi].term = fv;
+        smt_taint(e, &entry->mlen[mi], nullptr, mwhy);
+        smt_taint(e, &entry->mhas[mi], nullptr, mwhy);
+        smt_taint(e, &entry->mval[mi], nullptr, mwhy);
+        smt_add_writer(e, &entry->mlen[mi], UINT32_MAX, UINT32_MAX, nullptr, f->pc, mwhy);
+        smt_add_writer(e, &entry->mhas[mi], UINT32_MAX, UINT32_MAX, nullptr, f->pc, mwhy);
+        smt_add_writer(e, &entry->mval[mi], UINT32_MAX, UINT32_MAX, nullptr, f->pc, mwhy);
+    }
 }
 
 /*
- * Forgets and taints every list that task `fn` may write through its captures.
+ * Forgets and taints every list or map that task `fn` may write through its captures.
  * When `register_task != UINT32_MAX`, also registers `register_task` as a live
  * concurrent writer on `f->st` until it is joined or `frame_uid` exits.
  */
@@ -1055,27 +1292,38 @@ static void forget_task_writes(smt_frame_t *f, const ir_fn_t *fn, const smt_sym_
                                uint32_t ncaps, uint32_t register_task, uint32_t frame_uid,
                                const char *why) {
     smt_enc_t *e = f->e;
-    const ir_module_t *mod = e->prog->mod;
     const smt_write_array_t *writes = &e->prog->fx[fn->id].writes;
+    const char *mwhy = strstr(why, "joined") != nullptr
+                           ? "depends on a map written by a joined task"
+                       : strstr(why, "join block") != nullptr
+                           ? "depends on a map written by a task in this join block"
+                           : "depends on a map concurrently written by a task";
     for (size_t k = 0; k < writes->len; k++) {
         const smt_write_t *w = &writes->items[k];
+        const char *ref = nullptr;
+        if (!w->any && w->param < ncaps && w->param < fn->ncaptures) {
+            ref = project_path_term(e, caps[w->param].term,
+                                    fn->slots.items[fn->captures[w->param]].type, w->path,
+                                    w->path_len);
+        }
+        if (w->is_map) {
+            uint32_t mi = smt_map_index(e->prog, w->elem);
+            if (mi == UINT32_MAX) {
+                continue;
+            }
+            smt_forget_map_ref(f, mi, ref, mwhy);
+            if (register_task != UINT32_MAX) {
+                smt_add_writer(e, &f->st.mlen[mi], register_task, frame_uid, ref, f->pc, mwhy);
+                smt_add_writer(e, &f->st.mhas[mi], register_task, frame_uid, ref, f->pc, mwhy);
+                smt_add_writer(e, &f->st.mval[mi], register_task, frame_uid, ref, f->pc, mwhy);
+            }
+            smt_invalidate_map_tasks(f, mi, ref,
+                                     "depends on a map concurrently written by a sibling task");
+            continue;
+        }
         uint32_t list = smt_list_index(e->prog, w->elem);
         if (list == UINT32_MAX) {
             continue;
-        }
-        const char *ref = nullptr;
-        if (!w->any && w->param < ncaps && w->param < fn->ncaptures) {
-            ref = caps[w->param].term;
-            type_id_t type = fn->slots.items[fn->captures[w->param]].type;
-            for (uint32_t p = 0; p < w->path_len; p++) {
-                shape_id_t sid = type_shape_id(mod->types, type);
-                if (sid == UINT32_MAX) {
-                    ref = nullptr;
-                    break;
-                }
-                ref = smt_fmt(e->arena, "(%s %s)", smt_field_name(e, sid, w->path[p]), ref);
-                type = ir_field_type(mod, sid, w->path[p]);
-            }
         }
         if (w->len) {
             smt_forget_arr_ref(f, list, true, ref, why);
@@ -1180,6 +1428,11 @@ void smt_spawn(smt_frame_t *f, const ir_inst_t *in) {
             if (e->prog->nlists > 0) {
                 memcpy(entry.len, f->st.len, e->prog->nlists * sizeof *entry.len);
                 memcpy(entry.data, f->st.data, e->prog->nlists * sizeof *entry.data);
+            }
+            if (e->prog->nmaps > 0) {
+                memcpy(entry.mlen, f->st.mlen, e->prog->nmaps * sizeof *entry.mlen);
+                memcpy(entry.mhas, f->st.mhas, e->prog->nmaps * sizeof *entry.mhas);
+                memcpy(entry.mval, f->st.mval, e->prog->nmaps * sizeof *entry.mval);
             }
             entry.join_frames = nullptr;
             entry.doubt = f->st.doubt;
@@ -1335,6 +1588,16 @@ void smt_join_frame_exit(smt_frame_t *f, const ir_inst_t *in) {
                                           "depends on a list written by a task in this join block");
                     smt_invalidate_tasks(f, list, w->ref,
                                          "depends on a list written by a task in this join block");
+                }
+            }
+        }
+        for (uint32_t mi = 0; mi < e->prog->nmaps; mi++) {
+            for (const smt_writer_t *w = f->st.mlen[mi].writers; w != nullptr; w = w->next) {
+                if (w->task_idx == UINT32_MAX && w->frame_uid == frame_uid) {
+                    smt_forget_map_ref_if(f, mi, w->ref, w->active,
+                                          "depends on a map written by a task in this join block");
+                    smt_invalidate_map_tasks(
+                        f, mi, w->ref, "depends on a map written by a task in this join block");
                 }
             }
         }

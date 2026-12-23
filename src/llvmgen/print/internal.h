@@ -36,6 +36,22 @@ LLVMValueRef lg_pf_sum_fmt_raw(arena_t *arena, LLVMContextRef ctx, LLVMModuleRef
                                const type_table_t *types, const llvmgen_shape_t *shapes,
                                uint32_t nshapes, type_id_t sum_ty,
                                const char **err_out, bool *oom_out);
+LLVMValueRef lg_pf_tuple_printer_raw(arena_t *arena, LLVMContextRef ctx, LLVMModuleRef mod,
+                                     const type_table_t *types, const llvmgen_shape_t *shapes,
+                                     uint32_t nshapes, type_id_t tuple_ty,
+                                     const char **err_out, bool *oom_out);
+LLVMValueRef lg_pf_tuple_fmt_raw(arena_t *arena, LLVMContextRef ctx, LLVMModuleRef mod,
+                                 const type_table_t *types, const llvmgen_shape_t *shapes,
+                                 uint32_t nshapes, type_id_t tuple_ty,
+                                 const char **err_out, bool *oom_out);
+LLVMValueRef lg_pf_map_printer_raw(arena_t *arena, LLVMContextRef ctx, LLVMModuleRef mod,
+                                   const type_table_t *types, const llvmgen_shape_t *shapes,
+                                   uint32_t nshapes, type_id_t map_ty,
+                                   const char **err_out, bool *oom_out);
+LLVMValueRef lg_pf_map_fmt_raw(arena_t *arena, LLVMContextRef ctx, LLVMModuleRef mod,
+                               const type_table_t *types, const llvmgen_shape_t *shapes,
+                               uint32_t nshapes, type_id_t map_ty,
+                               const char **err_out, bool *oom_out);
 LLVMTypeRef lg_pf_type_of_with_nshapes(LLVMContextRef ctx, const type_table_t *types,
                                              uint32_t nshapes, type_id_t id);
 

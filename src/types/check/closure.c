@@ -47,6 +47,65 @@ bool ck_is_callable_type(const type_table_t *types, type_id_t ty) {
            t->kind == TYPE_KIND_FN_PENDING;
 }
 
+typedef struct map_group_t {
+    instance_id_t owner_inst;
+    node_id_t call_at;
+    type_id_t self_type;
+    type_id_t key_type;
+    type_id_t val_type;
+    type_id_t resolved_map;
+    node_id_t key_needed_at;
+    node_id_t val_needed_at;
+    uint32_t merged_into;
+    bool has_error;
+} map_group_t;
+
+static uint32_t map_group_root(const checker_t *k, uint32_t gid) {
+    while ((size_t)gid < k->map_groups_len &&
+           k->map_groups_items[gid].merged_into != UINT32_MAX) {
+        gid = k->map_groups_items[gid].merged_into;
+    }
+    return gid;
+}
+
+bool ck_is_map_like(const type_table_t *types, type_id_t ty) {
+    return type_is_map(types, ty) || type_is_map_pending(types, ty);
+}
+
+bool ck_is_valid_map_key(const type_table_t *types, type_id_t ty, uint32_t depth) {
+    if (depth > 32) {
+        return false;
+    }
+    if (type_is_int(ty) || ty == TYPE_BOOL || ty == TYPE_STR) {
+        return true;
+    }
+    if (type_is_tuple(types, ty)) {
+        const tuple_sig_t *ts = type_tuple_sig(types, ty);
+        if (ts == nullptr || ts->nelems < 2) {
+            return false;
+        }
+        for (uint32_t i = 0; i < ts->nelems; i++) {
+            if (!ck_is_valid_map_key(types, ts->elems[i], depth + 1)) {
+                return false;
+            }
+        }
+        return true;
+    }
+    if (type_is_union(types, ty)) {
+        const union_sig_t *us = type_union_sig(types, ty);
+        if (us == nullptr || us->nvariants == 0) {
+            return false;
+        }
+        for (uint32_t i = 0; i < us->nvariants; i++) {
+            if (!ck_is_valid_map_key(types, us->variants[i], depth + 1)) {
+                return false;
+            }
+        }
+        return true;
+    }
+    return false;
+}
+
 static uint32_t group_root(const checker_t *k, uint32_t gid) {
     while (gid < k->fn_groups.len && k->fn_groups.items[gid].merged_into != UINT32_MAX) {
         gid = k->fn_groups.items[gid].merged_into;
@@ -64,9 +123,28 @@ static bool type_has_pending_rec(const type_table_t *types, type_id_t ty, uint32
     }
     switch (t->kind) {
     case TYPE_KIND_FN_PENDING:
+    case TYPE_KIND_MAP_PENDING:
         return true;
+    case TYPE_KIND_MAP: {
+        const map_sig_t *ms = type_map_sig(types, ty);
+        return ms != nullptr && (type_has_pending_rec(types, ms->key, depth + 1) ||
+                                 type_has_pending_rec(types, ms->val, depth + 1));
+    }
     case TYPE_KIND_LIST:
+    case TYPE_KIND_OPTION:
         return type_has_pending_rec(types, t->elem_type, depth + 1);
+    case TYPE_KIND_TUPLE: {
+        const tuple_sig_t *ts = type_tuple_sig(types, ty);
+        if (ts == nullptr) {
+            return false;
+        }
+        for (uint32_t i = 0; i < ts->nelems; i++) {
+            if (type_has_pending_rec(types, ts->elems[i], depth + 1)) {
+                return true;
+            }
+        }
+        return false;
+    }
     case TYPE_KIND_RESULT: {
         const result_sig_t *rs = type_result_sig(types, ty);
         return rs != nullptr && (type_has_pending_rec(types, rs->ok, depth + 1) ||
@@ -116,6 +194,62 @@ bool ck_type_has_pending(const type_table_t *types, type_id_t ty) {
  * While type-checking (`!finalizing`), groups with `has_error` stay pending so
  * re-checks do not emit secondary signature diagnostics after the first mismatch.
  */
+static type_id_t unwrap_pending_rec(checker_t *k, type_id_t ty, bool finalizing, uint32_t depth);
+
+static type_id_t finalize_one_map_group(checker_t *k, uint32_t gid, uint32_t depth) {
+    if (depth > 32 || (size_t)gid >= k->map_groups_len) {
+        return TYPE_ERROR;
+    }
+    map_group_t *g = &k->map_groups_items[gid];
+    if (g->merged_into != UINT32_MAX) {
+        return finalize_one_map_group(k, map_group_root(k, gid), depth + 1);
+    }
+    if (g->has_error) {
+        return TYPE_ERROR;
+    }
+    if (g->resolved_map != TYPE_NONE) {
+        return g->resolved_map;
+    }
+    if (g->key_type != TYPE_NONE) {
+        g->key_type = unwrap_pending_rec(k, g->key_type, true, depth + 1);
+        if (g->key_type == TYPE_ERROR) {
+            g->has_error = true;
+            return TYPE_ERROR;
+        }
+    }
+    if (g->val_type != TYPE_NONE) {
+        g->val_type = unwrap_pending_rec(k, g->val_type, true, depth + 1);
+        if (g->val_type == TYPE_ERROR) {
+            g->has_error = true;
+            return TYPE_ERROR;
+        }
+    }
+    const fn_instance_t *owner = g->owner_inst < k->c->instances.len
+                                     ? k->c->instances.items[g->owner_inst]
+                                     : nullptr;
+    if (g->val_needed_at != NODE_NONE && g->val_type == TYPE_NONE) {
+        REPORT_PERSIST(k, owner, g->val_needed_at,
+                       "cannot infer value type of empty map");
+        g->has_error = true;
+        return TYPE_ERROR;
+    }
+    if (g->key_needed_at != NODE_NONE && g->key_type == TYPE_NONE) {
+        REPORT_PERSIST(k, owner, g->key_needed_at,
+                       "cannot infer key type of empty map");
+        g->has_error = true;
+        return TYPE_ERROR;
+    }
+    type_id_t fk = g->key_type != TYPE_NONE ? g->key_type : TYPE_I64;
+    type_id_t fv = g->val_type != TYPE_NONE ? g->val_type : TYPE_I64;
+    g->resolved_map = type_map(&k->c->types, fk, fv);
+    if (g->resolved_map == TYPE_NONE) {
+        ck_set_oom(k);
+        g->has_error = true;
+        return TYPE_ERROR;
+    }
+    return g->resolved_map;
+}
+
 static type_id_t unwrap_pending_rec(checker_t *k, type_id_t ty, bool finalizing, uint32_t depth) {
     if (depth > 32) {
         return ty;
@@ -138,6 +272,36 @@ static type_id_t unwrap_pending_rec(checker_t *k, type_id_t ty, bool finalizing,
         }
         return ty;
     }
+    if (t->kind == TYPE_KIND_MAP_PENDING) {
+        uint32_t gid = map_group_root(k, t->pending_id);
+        if ((size_t)gid < k->map_groups_len) {
+            if (finalizing) {
+                return finalize_one_map_group(k, gid, depth + 1);
+            }
+            return k->map_groups_items[gid].self_type;
+        }
+        return ty;
+    }
+    if (t->kind == TYPE_KIND_MAP) {
+        const map_sig_t *ms = type_map_sig(&k->c->types, ty);
+        if (ms == nullptr) {
+            return ty;
+        }
+        type_id_t nk = unwrap_pending_rec(k, ms->key, finalizing, depth + 1);
+        type_id_t nv = unwrap_pending_rec(k, ms->val, finalizing, depth + 1);
+        if (nk == TYPE_ERROR || nv == TYPE_ERROR) {
+            return TYPE_ERROR;
+        }
+        if (nk != ms->key || nv != ms->val) {
+            type_id_t mty = type_map(&k->c->types, nk, nv);
+            if (mty == TYPE_NONE) {
+                ck_set_oom(k);
+                return TYPE_ERROR;
+            }
+            return mty;
+        }
+        return ty;
+    }
     if (t->kind == TYPE_KIND_LIST) {
         type_id_t inner = unwrap_pending_rec(k, t->elem_type, finalizing, depth + 1);
         if (inner == TYPE_ERROR) {
@@ -150,6 +314,52 @@ static type_id_t unwrap_pending_rec(checker_t *k, type_id_t ty, bool finalizing,
                 return TYPE_ERROR;
             }
             return list_ty;
+        }
+        return ty;
+    }
+    if (t->kind == TYPE_KIND_TUPLE) {
+        const tuple_sig_t *ts = type_tuple_sig(&k->c->types, ty);
+        if (ts == nullptr) {
+            return ty;
+        }
+        bool changed = false;
+        type_id_t *elems = arena_alloc(k->c->arena, ts->nelems * sizeof(type_id_t));
+        if (elems == nullptr) {
+            ck_set_oom(k);
+            return TYPE_ERROR;
+        }
+        for (uint32_t i = 0; i < ts->nelems; i++) {
+            type_id_t ne = unwrap_pending_rec(k, ts->elems[i], finalizing, depth + 1);
+            if (ne == TYPE_ERROR) {
+                return TYPE_ERROR;
+            }
+            if (ne != ts->elems[i]) {
+                changed = true;
+            }
+            elems[i] = ne;
+        }
+        if (changed) {
+            type_id_t tty = type_tuple(&k->c->types, elems, ts->nelems);
+            if (tty == TYPE_NONE) {
+                ck_set_oom(k);
+                return TYPE_ERROR;
+            }
+            return tty;
+        }
+        return ty;
+    }
+    if (t->kind == TYPE_KIND_OPTION) {
+        type_id_t inner = unwrap_pending_rec(k, t->elem_type, finalizing, depth + 1);
+        if (inner == TYPE_ERROR) {
+            return TYPE_ERROR;
+        }
+        if (inner != t->elem_type) {
+            type_id_t opt_ty = type_option(&k->c->types, inner);
+            if (opt_ty == TYPE_NONE) {
+                ck_set_oom(k);
+                return TYPE_ERROR;
+            }
+            return opt_ty;
         }
         return ty;
     }
@@ -217,7 +427,7 @@ static type_id_t unwrap_pending_rec(checker_t *k, type_id_t ty, bool finalizing,
             if (uw == TYPE_ERROR) {
                 return TYPE_ERROR;
             }
-            if (type_is_fn_pending(&k->c->types, uw)) {
+            if (ck_type_has_pending(&k->c->types, uw)) {
                 still_pending = true;
             }
             if (uw != orig) {
@@ -1087,7 +1297,7 @@ type_id_t ck_call_pending_group(checker_t *k, node_id_t at, type_id_t callee,
  */
 void ck_finalize_fn_groups(checker_t *k) {
     check_t *c = k->c;
-    if (k->fn_groups.len == 0) {
+    if (k->fn_groups.len == 0 && k->map_groups_len == 0) {
         return;
     }
     for (uint32_t gid = 0; gid < k->fn_groups.len && !c->oom; gid++) {
@@ -1104,6 +1314,12 @@ void ck_finalize_fn_groups(checker_t *k) {
                 g->has_error = true;
             }
         }
+    }
+    for (size_t gid = 0; gid < k->map_groups_len && !c->oom; gid++) {
+        if (k->map_groups_items[gid].merged_into != UINT32_MAX) {
+            continue;
+        }
+        (void)finalize_one_map_group(k, (uint32_t)gid, 0);
     }
     for (size_t i = 0; i < c->instances.len && !c->oom; i++) {
         fn_instance_t *inst = c->instances.items[i];
@@ -1196,4 +1412,419 @@ void ck_finalize_fn_groups(checker_t *k) {
             }
         }
     }
+}
+
+/* ---- Pending map specialization groups ---- */
+
+static map_group_t *alloc_map_group(checker_t *k, instance_id_t owner_inst, node_id_t call_at) {
+    if (k->map_groups_len >= k->map_groups_cap) {
+        size_t ncap = k->map_groups_cap == 0 ? 8 : k->map_groups_cap * 2;
+        map_group_t *nitems = arena_alloc(k->c->arena, ncap * sizeof *nitems);
+        if (nitems == nullptr) {
+            ck_set_oom(k);
+            return nullptr;
+        }
+        if (k->map_groups_len > 0) {
+            memcpy(nitems, k->map_groups_items, k->map_groups_len * sizeof *nitems);
+        }
+        k->map_groups_items = nitems;
+        k->map_groups_cap = ncap;
+    }
+    uint32_t gid = (uint32_t)k->map_groups_len;
+    type_id_t self = type_map_pending(&k->c->types, gid);
+    if (self == TYPE_NONE) {
+        ck_set_oom(k);
+        return nullptr;
+    }
+    map_group_t *g = &k->map_groups_items[k->map_groups_len++];
+    *g = (map_group_t){
+        .owner_inst = owner_inst,
+        .call_at = call_at,
+        .self_type = self,
+        .key_type = TYPE_NONE,
+        .val_type = TYPE_NONE,
+        .resolved_map = TYPE_NONE,
+        .key_needed_at = NODE_NONE,
+        .val_needed_at = NODE_NONE,
+        .merged_into = UINT32_MAX,
+        .has_error = false,
+    };
+    return g;
+}
+
+static bool widen_map_key_types(checker_t *k, type_id_t a, type_id_t b, type_id_t *out) {
+    if (a == TYPE_NONE) {
+        *out = b;
+        return true;
+    }
+    if (b == TYPE_NONE || a == b) {
+        *out = a;
+        return true;
+    }
+    type_id_t pair[2] = {a, b};
+    type_id_t u = type_union(&k->c->types, pair, 2);
+    if (u == TYPE_NONE) {
+        ck_set_oom(k);
+        return false;
+    }
+    *out = u;
+    return true;
+}
+
+static bool unify_map_val_types(checker_t *k, node_id_t at, node_id_t val_node,
+                                type_id_t cur_v, type_id_t new_v, type_id_t *out) {
+    if (type_fn_node(&k->c->types, new_v) != NODE_NONE && val_node != NODE_NONE) {
+        type_id_t wrapped = ck_wrap_escaping_closure(k, val_node, new_v, cur_v);
+        if (wrapped == TYPE_ERROR) {
+            return false;
+        }
+        if (wrapped == TYPE_UNKNOWN) {
+            ck_saw_unknown(k);
+            *out = cur_v;
+            return true;
+        }
+        new_v = wrapped;
+    }
+    if (cur_v == TYPE_NONE) {
+        *out = new_v;
+        return true;
+    }
+    if (new_v == TYPE_NONE || cur_v == new_v) {
+        *out = cur_v;
+        return true;
+    }
+    if (ck_is_callable_type(&k->c->types, cur_v) && ck_is_callable_type(&k->c->types, new_v)) {
+        type_id_t u = ck_unify_callable(k, val_node != NODE_NONE ? val_node : at, cur_v, new_v);
+        if (u == TYPE_ERROR) {
+            return false;
+        }
+        if (u == TYPE_UNKNOWN) {
+            ck_saw_unknown(k);
+            *out = cur_v;
+            return true;
+        }
+        if (val_node != NODE_NONE && type_is_closure(&k->c->types, u)) {
+            (void)ck_coerce_expr_to_closure(k, val_node, new_v, u);
+        }
+        *out = u;
+        return true;
+    }
+    if (ck_is_map_like(&k->c->types, cur_v) && ck_is_map_like(&k->c->types, new_v)) {
+        type_id_t u = ck_unify_map_types(k, val_node != NODE_NONE ? val_node : at, cur_v, new_v);
+        if (u == TYPE_ERROR) {
+            return false;
+        }
+        *out = u;
+        return true;
+    }
+    type_id_t su = ck_unify_shape_types(k, cur_v, new_v);
+    if (su == TYPE_ERROR) {
+        return false;
+    }
+    if (su != TYPE_NONE) {
+        *out = su;
+        return true;
+    }
+    char ab[64];
+    char bb[64];
+    REPORT(k, val_node != NODE_NONE ? val_node : at,
+           "map value has type %s, expected %s",
+           ck_tname(k, new_v, ab), ck_tname(k, cur_v, bb));
+    return false;
+}
+
+type_id_t ck_map_make_pending(checker_t *k, node_id_t call_at, type_id_t hint) {
+    instance_id_t owner_id = (k->inst != nullptr && k->inst != k->scratch)
+                                 ? k->inst->id
+                                 : INSTANCE_NONE;
+    map_group_t *g = nullptr;
+    if (owner_id != INSTANCE_NONE) {
+        for (size_t i = 0; i < k->map_groups_len; i++) {
+            if (k->map_groups_items[i].owner_inst == owner_id &&
+                k->map_groups_items[i].call_at == call_at) {
+                uint32_t root = map_group_root(k, (uint32_t)i);
+                g = &k->map_groups_items[root];
+                break;
+            }
+        }
+    }
+    if (g == nullptr) {
+        g = alloc_map_group(k, owner_id, call_at);
+        if (g == nullptr) {
+            return TYPE_ERROR;
+        }
+    }
+    type_id_t self = g->self_type;
+    if (hint != TYPE_NONE && ck_is_map_like(&k->c->types, hint)) {
+        type_id_t u = ck_unify_map_types(k, call_at, self, hint);
+        if (u != TYPE_ERROR) {
+            return u;
+        }
+    }
+    return self;
+}
+
+bool ck_map_query_kv(const checker_t *k, type_id_t mty, type_id_t *out_k, type_id_t *out_v) {
+    if (type_is_map(&k->c->types, mty)) {
+        const map_sig_t *ms = type_map_sig(&k->c->types, mty);
+        if (ms == nullptr) {
+            return false;
+        }
+        *out_k = ms->key;
+        *out_v = ms->val;
+        return true;
+    }
+    if (type_is_map_pending(&k->c->types, mty)) {
+        uint32_t gid = map_group_root(k, type_map_pending_id(&k->c->types, mty));
+        if ((size_t)gid >= k->map_groups_len) {
+            return false;
+        }
+        const map_group_t *g = &k->map_groups_items[gid];
+        *out_k = g->key_type;
+        *out_v = g->val_type;
+        return true;
+    }
+    return false;
+}
+
+void ck_map_mark_needed(checker_t *k, type_id_t mty, node_id_t at, bool need_k, bool need_v) {
+    if (!type_is_map_pending(&k->c->types, mty)) {
+        return;
+    }
+    uint32_t gid = map_group_root(k, type_map_pending_id(&k->c->types, mty));
+    if ((size_t)gid >= k->map_groups_len) {
+        return;
+    }
+    map_group_t *g = &k->map_groups_items[gid];
+    if (need_k && g->key_needed_at == NODE_NONE) {
+        g->key_needed_at = at;
+    }
+    if (need_v && g->val_needed_at == NODE_NONE) {
+        g->val_needed_at = at;
+    }
+}
+
+type_id_t ck_map_constrain_put(checker_t *k, node_id_t call_at, node_id_t key_node,
+                               node_id_t val_node, type_id_t mty, type_id_t kty, type_id_t vty) {
+    char kb[64];
+    char vb[64];
+    if (!ck_is_valid_map_key(&k->c->types, kty, 0)) {
+        REPORT(k, key_node, "cannot use value of type %s as a map key",
+               ck_tname(k, kty, kb));
+        return TYPE_ERROR;
+    }
+    if (vty == TYPE_UNIT) {
+        REPORT(k, val_node, "cannot store a value of type unit in a map");
+        return TYPE_ERROR;
+    }
+    if (type_is_map(&k->c->types, mty)) {
+        const map_sig_t *ms = type_map_sig(&k->c->types, mty);
+        if (ms == nullptr) {
+            return TYPE_ERROR;
+        }
+        bool key_ok = kty == ms->key ||
+                      (type_is_union(&k->c->types, ms->key) &&
+                       type_union_variant_index(&k->c->types, ms->key, kty) != UINT32_MAX);
+        if (!key_ok) {
+            REPORT(k, key_node, "map key has type %s, expected %s",
+                   ck_tname(k, kty, kb), ck_tname(k, ms->key, vb));
+            return TYPE_ERROR;
+        }
+        if (type_is_closure(&k->c->types, ms->val) &&
+            (type_fn_node(&k->c->types, vty) != NODE_NONE ||
+             type_is_fn_pending(&k->c->types, vty))) {
+            vty = ck_coerce_expr_to_closure(k, val_node, vty, ms->val);
+        }
+        bool val_ok = vty == ms->val ||
+                      (type_is_union(&k->c->types, ms->val) &&
+                       type_union_variant_index(&k->c->types, ms->val, vty) != UINT32_MAX);
+        if (!val_ok) {
+            REPORT(k, val_node, "map value has type %s, expected %s",
+                   ck_tname(k, vty, kb), ck_tname(k, ms->val, vb));
+            return TYPE_ERROR;
+        }
+        return mty;
+    }
+    if (!type_is_map_pending(&k->c->types, mty)) {
+        return TYPE_ERROR;
+    }
+    uint32_t gid = map_group_root(k, type_map_pending_id(&k->c->types, mty));
+    if ((size_t)gid >= k->map_groups_len) {
+        return TYPE_ERROR;
+    }
+    type_id_t old_k = k->map_groups_items[gid].key_type;
+    type_id_t old_v = k->map_groups_items[gid].val_type;
+    type_id_t next_k = old_k;
+    if (!widen_map_key_types(k, old_k, kty, &next_k)) {
+        k->map_groups_items[gid].has_error = true;
+        return TYPE_ERROR;
+    }
+    type_id_t next_v = old_v;
+    if (!unify_map_val_types(k, call_at, val_node, old_v, vty, &next_v)) {
+        k->map_groups_items[gid].has_error = true;
+        return TYPE_ERROR;
+    }
+    map_group_t *g = &k->map_groups_items[gid];
+    if (next_k != old_k || next_v != old_v) {
+        g->key_type = next_k;
+        g->val_type = next_v;
+        k->field_progress = true;
+        ck_saw_unknown(k);
+    }
+    return g->self_type;
+}
+
+bool ck_map_constrain_lookup_key(checker_t *k, node_id_t key_node, type_id_t mty,
+                                 type_id_t *io_kty) {
+    char kb[64];
+    char eb[64];
+    type_id_t cur_k = TYPE_NONE;
+    type_id_t cur_v = TYPE_NONE;
+    if (!ck_map_query_kv(k, mty, &cur_k, &cur_v)) {
+        return false;
+    }
+    if (cur_k != TYPE_NONE && type_is_int(cur_k) && ck_int_literal(k, key_node) != NODE_NONE) {
+        *io_kty = ck_check_literal_as(k, key_node, cur_k);
+    }
+    type_id_t kty = *io_kty;
+    if (type_is_sentinel(kty)) {
+        if (kty == TYPE_UNKNOWN) {
+            ck_saw_unknown(k);
+        }
+        return false;
+    }
+    if (!ck_is_valid_map_key(&k->c->types, kty, 0)) {
+        REPORT(k, key_node, "cannot use value of type %s as a map key",
+               ck_tname(k, kty, kb));
+        return false;
+    }
+    if (type_is_map(&k->c->types, mty)) {
+        bool key_ok = kty == cur_k ||
+                      (type_is_union(&k->c->types, cur_k) &&
+                       type_union_variant_index(&k->c->types, cur_k, kty) != UINT32_MAX);
+        if (!key_ok) {
+            REPORT(k, key_node, "map key has type %s, expected %s",
+                   ck_tname(k, kty, kb), ck_tname(k, cur_k, eb));
+            return false;
+        }
+        return true;
+    }
+    uint32_t gid = map_group_root(k, type_map_pending_id(&k->c->types, mty));
+    if ((size_t)gid >= k->map_groups_len) {
+        return false;
+    }
+    type_id_t next_k = cur_k;
+    if (!widen_map_key_types(k, cur_k, kty, &next_k)) {
+        k->map_groups_items[gid].has_error = true;
+        return false;
+    }
+    if (next_k != cur_k) {
+        k->map_groups_items[gid].key_type = next_k;
+        k->field_progress = true;
+        ck_saw_unknown(k);
+    }
+    return true;
+}
+
+type_id_t ck_unify_map_types(checker_t *k, node_id_t at, type_id_t a, type_id_t b) {
+    if (a == b) {
+        return a;
+    }
+    if (type_is_map(&k->c->types, a) && type_is_map(&k->c->types, b)) {
+        char ab[64];
+        char bb[64];
+        REPORT(k, at, "incompatible map types %s and %s",
+               ck_tname(k, a, ab), ck_tname(k, b, bb));
+        return TYPE_ERROR;
+    }
+    if (type_is_map(&k->c->types, b) && type_is_map_pending(&k->c->types, a)) {
+        type_id_t tmp = a;
+        a = b;
+        b = tmp;
+    }
+    if (type_is_map(&k->c->types, a) && type_is_map_pending(&k->c->types, b)) {
+        const map_sig_t *ms = type_map_sig(&k->c->types, a);
+        uint32_t gid = map_group_root(k, type_map_pending_id(&k->c->types, b));
+        if (ms == nullptr || (size_t)gid >= k->map_groups_len) {
+            return TYPE_ERROR;
+        }
+        type_id_t old_k = k->map_groups_items[gid].key_type;
+        type_id_t old_v = k->map_groups_items[gid].val_type;
+        if (old_k != TYPE_NONE && old_k != ms->key &&
+            !(type_is_union(&k->c->types, ms->key) &&
+              type_union_variant_index(&k->c->types, ms->key, old_k) != UINT32_MAX)) {
+            char ab[64];
+            char bb[64];
+            REPORT(k, at, "map key type %s does not match expected %s",
+                   ck_tname(k, old_k, ab), ck_tname(k, ms->key, bb));
+            k->map_groups_items[gid].has_error = true;
+            return TYPE_ERROR;
+        }
+        type_id_t next_v = ms->val;
+        if (old_v != TYPE_NONE && !unify_map_val_types(k, at, NODE_NONE, ms->val, old_v, &next_v)) {
+            k->map_groups_items[gid].has_error = true;
+            return TYPE_ERROR;
+        }
+        if (next_v != ms->val) {
+            char ab[64];
+            char bb[64];
+            REPORT(k, at, "map value type %s does not match expected %s",
+                   ck_tname(k, old_v, ab), ck_tname(k, ms->val, bb));
+            k->map_groups_items[gid].has_error = true;
+            return TYPE_ERROR;
+        }
+        if (old_k != ms->key || old_v != ms->val) {
+            k->map_groups_items[gid].key_type = ms->key;
+            k->map_groups_items[gid].val_type = ms->val;
+            k->field_progress = true;
+            ck_saw_unknown(k);
+        }
+        return a;
+    }
+    if (!type_is_map_pending(&k->c->types, a) || !type_is_map_pending(&k->c->types, b)) {
+        return TYPE_ERROR;
+    }
+    uint32_t ga = map_group_root(k, type_map_pending_id(&k->c->types, a));
+    uint32_t gb = map_group_root(k, type_map_pending_id(&k->c->types, b));
+    if ((size_t)ga >= k->map_groups_len || (size_t)gb >= k->map_groups_len) {
+        return TYPE_ERROR;
+    }
+    if (ga == gb) {
+        return k->map_groups_items[ga].self_type;
+    }
+    /* Merge higher id into lower id for determinism across passes. */
+    if (ga > gb) {
+        uint32_t tmp = ga;
+        ga = gb;
+        gb = tmp;
+    }
+    type_id_t ka = k->map_groups_items[ga].key_type;
+    type_id_t kb_ty = k->map_groups_items[gb].key_type;
+    type_id_t va = k->map_groups_items[ga].val_type;
+    type_id_t vb_ty = k->map_groups_items[gb].val_type;
+    type_id_t next_k = ka;
+    if (!widen_map_key_types(k, ka, kb_ty, &next_k)) {
+        k->map_groups_items[ga].has_error = true;
+        return TYPE_ERROR;
+    }
+    type_id_t next_v = va;
+    if (!unify_map_val_types(k, at, NODE_NONE, va, vb_ty, &next_v)) {
+        k->map_groups_items[ga].has_error = true;
+        return TYPE_ERROR;
+    }
+    map_group_t *ra = &k->map_groups_items[ga];
+    map_group_t *rb = &k->map_groups_items[gb];
+    ra->key_type = next_k;
+    ra->val_type = next_v;
+    if (ra->key_needed_at == NODE_NONE) {
+        ra->key_needed_at = rb->key_needed_at;
+    }
+    if (ra->val_needed_at == NODE_NONE) {
+        ra->val_needed_at = rb->val_needed_at;
+    }
+    ra->has_error = ra->has_error || rb->has_error;
+    rb->merged_into = ga;
+    k->field_progress = true;
+    ck_saw_unknown(k);
+    return ra->self_type;
 }

@@ -162,13 +162,15 @@ static void exec_binop(smt_frame_t *f, const ir_inst_t *in) {
             opaque(f, in, "depends on comparing floats");
             return;
         }
-        if (smt_type_has_list(e->prog->mod, type)) {
-            /* Lists compare by content: one list is equal to itself. */
+        if (smt_type_has_heap(e->prog->mod, type)) {
+            /* Lists and maps compare by content: one container is equal to itself. */
             const char *same = smt_declare(e, TYPE_BOOL);
             smt_assume(e, f->pc,
                        smt_fmt(e->arena, "(=> (= %s %s) %s)", x.term, y.term, same));
-            define(f, in, ne ? smt_fmt(e->arena, "(not %s)", same) : same,
-                   "depends on comparing lists by content");
+            const char *cwhy = smt_type_has_map(e->prog->mod, type)
+                                   ? "depends on comparing maps by content"
+                                   : "depends on comparing lists by content";
+            define(f, in, ne ? smt_fmt(e->arena, "(not %s)", same) : same, cwhy);
             return;
         }
         define(f, in,
@@ -500,6 +502,308 @@ static void exec_list_push(smt_frame_t *f, const ir_inst_t *in) {
                          "depends on a list concurrently written while a task runs");
 }
 
+/* ---- Map operations ---- */
+
+static uint32_t map_of(const smt_frame_t *f, type_id_t map_type) {
+    return smt_map_index(f->e->prog, map_type);
+}
+
+static const char *map_length_of(smt_frame_t *f, uint32_t mi, const char *ref) {
+    smt_enc_t *e = f->e;
+    const map_sig_t *ms = type_map_sig(e->prog->mod->types, e->prog->maps[mi]);
+    const char *max_b = (ms != nullptr && ms->key == TYPE_BOOL) ? "2" : MAX_LEN;
+    const char *len =
+        smt_define(e, "Int", smt_fmt(e->arena, "(select %s %s)", smt_mlen_term(e, &f->st, mi), ref));
+    smt_assume(e, f->pc, smt_fmt(e->arena, "(and (<= 0 %s) (<= %s %s))", len, len, max_b));
+    return len;
+}
+
+static const char *read_map_length_of(smt_frame_t *f, uint32_t mi, const char *ref,
+                                      const char **out_doubt) {
+    smt_enc_t *e = f->e;
+    const map_sig_t *ms = type_map_sig(e->prog->mod->types, e->prog->maps[mi]);
+    const char *max_b = (ms != nullptr && ms->key == TYPE_BOOL) ? "2" : MAX_LEN;
+    const char *lw_why = nullptr;
+    const char *lw_cond =
+        f->mode != SMT_WALK_PURE ? smt_live_writer_cond(e, &f->st.mlen[mi], ref, &lw_why) : nullptr;
+    if (lw_cond != nullptr) {
+        const char *n = smt_declare(e, TYPE_I64);
+        smt_assume(e, f->pc, smt_fmt(e->arena, "(and (<= 0 %s) (<= %s %s))", n, n, max_b));
+        if (out_doubt != nullptr) {
+            *out_doubt = lw_why;
+        }
+        if (strcmp(lw_cond, "true") == 0) {
+            return n;
+        }
+        const char *base = map_length_of(f, mi, ref);
+        return smt_define(e, "Int", smt_fmt(e->arena, "(ite %s %s %s)", lw_cond, n, base));
+    }
+    if (out_doubt != nullptr) {
+        *out_doubt = smt_taint_of(e, &f->st.mlen[mi], ref);
+    }
+    return map_length_of(f, mi, ref);
+}
+
+static const char *read_map_has_of(smt_frame_t *f, uint32_t mi, const char *ref, const char *key,
+                                   const char **out_doubt) {
+    smt_enc_t *e = f->e;
+    const char *hw_why = nullptr;
+    const char *hw_cond =
+        f->mode != SMT_WALK_PURE ? smt_live_writer_cond(e, &f->st.mhas[mi], ref, &hw_why) : nullptr;
+    const char *len = map_length_of(f, mi, ref);
+    const char *raw =
+        smt_define(e, "Bool",
+                   smt_fmt(e->arena, "(select (select %s %s) %s)", smt_mhas_term(e, &f->st, mi),
+                           ref, key));
+    smt_assume(e, f->pc, smt_fmt(e->arena, "(=> (= %s 0) (not %s))", len, raw));
+    smt_assume(e, f->pc, smt_fmt(e->arena, "(=> %s (> %s 0))", raw, len));
+    if (hw_cond != nullptr) {
+        const char *fresh = smt_declare(e, TYPE_BOOL);
+        if (out_doubt != nullptr) {
+            *out_doubt = hw_why;
+        }
+        if (strcmp(hw_cond, "true") == 0) {
+            return fresh;
+        }
+        return smt_define(e, "Bool", smt_fmt(e->arena, "(ite %s %s %s)", hw_cond, fresh, raw));
+    }
+    if (out_doubt != nullptr) {
+        *out_doubt = either(smt_taint_of(e, &f->st.mhas[mi], ref),
+                            smt_taint_of(e, &f->st.mlen[mi], ref));
+    }
+    return raw;
+}
+
+static const char *read_map_val_of(smt_frame_t *f, uint32_t mi, type_id_t val_ty, const char *ref,
+                                   const char *key, const char *has_guard,
+                                   const char **out_doubt) {
+    smt_enc_t *e = f->e;
+    const char *vw_why = nullptr;
+    const char *vw_cond =
+        f->mode != SMT_WALK_PURE ? smt_live_writer_cond(e, &f->st.mval[mi], ref, &vw_why) : nullptr;
+    const char *vsort = smt_sort(e, val_ty);
+    const char *guard = smt_and(e, f->pc, has_guard);
+    if (vw_cond != nullptr) {
+        const char *fresh = smt_declare(e, val_ty);
+        const char *term =
+            strcmp(vw_cond, "true") == 0
+                ? fresh
+                : smt_define(e, vsort,
+                             smt_fmt(e->arena, "(ite %s %s (select (select %s %s) %s))", vw_cond,
+                                     fresh, smt_mval_term(e, &f->st, mi), ref, key));
+        if (out_doubt != nullptr) {
+            *out_doubt = vw_why;
+        }
+        const char *lossy = smt_facts(e, &f->st, term, val_ty, SMT_FACT_INVARIANTS, guard);
+        f->st.doubt = either(f->st.doubt, lossy);
+        return term;
+    }
+    const char *term =
+        smt_define(e, vsort,
+                   smt_fmt(e->arena, "(select (select %s %s) %s)", smt_mval_term(e, &f->st, mi),
+                           ref, key));
+    if (out_doubt != nullptr) {
+        *out_doubt = smt_taint_of(e, &f->st.mval[mi], ref);
+    }
+    const char *lossy = smt_facts(e, &f->st, term, val_ty,
+                                  f->mode == SMT_WALK_PURE ? 0 : SMT_FACT_INVARIANTS, guard);
+    f->st.doubt = either(f->st.doubt, lossy);
+    return term;
+}
+
+static void exec_map_new(smt_frame_t *f, const ir_inst_t *in) {
+    smt_enc_t *e = f->e;
+    uint32_t mi = map_of(f, in->type);
+    const char *ref = smt_fmt(e->arena, "(- %" PRIu32 ")", ++e->allocs);
+    f->vals[in->result] = (smt_sym_t){.term = ref};
+    if (f == e->top) {
+        smt_own_t own = {
+            .kind = SMT_OWN_ALLOC,
+            .inst = (uint32_t)(in - f->fn->insts.items),
+            .term = ref,
+            .type = in->type,
+        };
+        if (!array_push(e->arena, &e->own, own)) {
+            e->script->oom = true;
+        }
+    }
+    if (mi == UINT32_MAX) {
+        return;
+    }
+    const map_sig_t *ms = type_map_sig(e->prog->mod->types, in->type);
+    if (ms == nullptr) {
+        return;
+    }
+    const char *ksort = smt_sort(e, ms->key);
+    f->st.mlen[mi].term = smt_define(
+        e, "(Array Int Int)",
+        smt_fmt(e->arena, "(store %s %s 0)", smt_mlen_term(e, &f->st, mi), ref));
+    f->st.mhas[mi].term = smt_define(
+        e, smt_fmt(e->arena, "(Array Int (Array %s Bool))", ksort),
+        smt_fmt(e->arena, "(store %s %s ((as const (Array %s Bool)) false))",
+                smt_mhas_term(e, &f->st, mi), ref, ksort));
+}
+
+static void exec_map_put(smt_frame_t *f, const ir_inst_t *in) {
+    smt_enc_t *e = f->e;
+    smt_sym_t ref = value(f, in->map_op.map);
+    smt_sym_t key = value(f, in->map_op.key);
+    smt_sym_t val = value(f, in->map_op.val);
+    f->vals[in->result] = ref;
+    uint32_t mi = map_of(f, in->aux_type);
+    if (mi == UINT32_MAX) {
+        return;
+    }
+    const map_sig_t *ms = type_map_sig(e->prog->mod->types, in->aux_type);
+    if (ms == nullptr) {
+        return;
+    }
+    const char *has_doubt = nullptr;
+    const char *was_in = read_map_has_of(f, mi, ref.term, key.term, &has_doubt);
+    const char *len_doubt = nullptr;
+    const char *old_len = read_map_length_of(f, mi, ref.term, &len_doubt);
+    const char *ksort = smt_sort(e, ms->key);
+    const char *vsort = smt_sort(e, ms->val);
+    const char *mhas = smt_mhas_term(e, &f->st, mi);
+    const char *mval = smt_mval_term(e, &f->st, mi);
+    const char *mlen = smt_mlen_term(e, &f->st, mi);
+
+    f->st.mhas[mi].term = smt_define(
+        e, smt_fmt(e->arena, "(Array Int (Array %s Bool))", ksort),
+        smt_fmt(e->arena, "(store %s %s (store (select %s %s) %s true))", mhas, ref.term, mhas,
+                ref.term, key.term));
+    f->st.mval[mi].term = smt_define(
+        e, smt_fmt(e->arena, "(Array Int (Array %s %s))", ksort, vsort),
+        smt_fmt(e->arena, "(store %s %s (store (select %s %s) %s %s))", mval, ref.term, mval,
+                ref.term, key.term, val.term));
+    f->st.mlen[mi].term = smt_define(
+        e, "(Array Int Int)",
+        smt_fmt(e->arena, "(store %s %s (ite %s %s (+ %s 1)))", mlen, ref.term, was_in, old_len,
+                old_len));
+
+    const char *rk_doubt = either(ref.doubt, key.doubt);
+    smt_taint(e, &f->st.mhas[mi], ref.term, rk_doubt);
+    smt_taint(e, &f->st.mval[mi], ref.term, either(val.doubt, rk_doubt));
+    smt_taint(e, &f->st.mlen[mi], ref.term, either(has_doubt, either(len_doubt, rk_doubt)));
+
+    if (f->mode != SMT_WALK_PURE) {
+        const char *lw_why = nullptr;
+        const char *lw_cond = smt_live_writer_cond(e, &f->st.mlen[mi], ref.term, &lw_why);
+        if (lw_cond != nullptr) {
+            smt_forget_map_ref_if(f, mi, ref.term, lw_cond, lw_why);
+        }
+    }
+    smt_invalidate_map_tasks(f, mi, ref.term,
+                             "depends on a map concurrently written while a task runs");
+}
+
+static void exec_map_get(smt_frame_t *f, const ir_inst_t *in, bool do_remove) {
+    smt_enc_t *e = f->e;
+    smt_sym_t ref = value(f, in->map_op.map);
+    smt_sym_t key = value(f, in->map_op.key);
+    uint32_t mi = map_of(f, in->aux_type);
+    if (mi == UINT32_MAX) {
+        opaque(f, in, "depends on an unmodeled map");
+        return;
+    }
+    const map_sig_t *ms = type_map_sig(e->prog->mod->types, in->aux_type);
+    if (ms == nullptr) {
+        opaque(f, in, "depends on an unmodeled map");
+        return;
+    }
+    const char *has_doubt = nullptr;
+    const char *has_k = read_map_has_of(f, mi, ref.term, key.term, &has_doubt);
+    const char *val_doubt = nullptr;
+    const char *val_k = read_map_val_of(f, mi, ms->val, ref.term, key.term, has_k, &val_doubt);
+    const char *some_cons = smt_variant_cons(e, in->type, 0);
+    const char *none_cons = smt_variant_cons(e, in->type, 1);
+    const char *rk_doubt = either(ref.doubt, key.doubt);
+    define(f, in,
+           smt_fmt(e->arena, "(ite %s (%s %s) (%s true))", has_k, some_cons, val_k, none_cons),
+           either(has_doubt, either(val_doubt, rk_doubt)));
+
+    if (!do_remove) {
+        return;
+    }
+    const char *len_doubt = nullptr;
+    const char *old_len = read_map_length_of(f, mi, ref.term, &len_doubt);
+    const char *ksort = smt_sort(e, ms->key);
+    const char *mhas = smt_mhas_term(e, &f->st, mi);
+    const char *mlen = smt_mlen_term(e, &f->st, mi);
+    f->st.mhas[mi].term = smt_define(
+        e, smt_fmt(e->arena, "(Array Int (Array %s Bool))", ksort),
+        smt_fmt(e->arena, "(store %s %s (store (select %s %s) %s false))", mhas, ref.term, mhas,
+                ref.term, key.term));
+    f->st.mlen[mi].term = smt_define(
+        e, "(Array Int Int)",
+        smt_fmt(e->arena, "(store %s %s (ite %s (- %s 1) %s))", mlen, ref.term, has_k, old_len,
+                old_len));
+    smt_taint(e, &f->st.mhas[mi], ref.term, rk_doubt);
+    smt_taint(e, &f->st.mlen[mi], ref.term, either(has_doubt, either(len_doubt, rk_doubt)));
+
+    if (f->mode != SMT_WALK_PURE) {
+        const char *lw_why = nullptr;
+        const char *lw_cond = smt_live_writer_cond(e, &f->st.mlen[mi], ref.term, &lw_why);
+        if (lw_cond != nullptr) {
+            smt_forget_map_ref_if(f, mi, ref.term, lw_cond, lw_why);
+        }
+    }
+    smt_invalidate_map_tasks(f, mi, ref.term,
+                             "depends on a map concurrently written while a task runs");
+}
+
+static void exec_map_seed(smt_frame_t *f, const ir_inst_t *in) {
+    smt_enc_t *e = f->e;
+    smt_sym_t ref = value(f, in->map_op.map);
+    smt_sym_t k0 = value(f, in->map_op.key);
+    smt_sym_t k1 = value(f, in->map_op.val);
+    uint32_t mi = map_of(f, in->aux_type);
+    if (mi == UINT32_MAX) {
+        opaque(f, in, "depends on an unmodeled map");
+        return;
+    }
+    const char *len_doubt = nullptr;
+    const char *len = read_map_length_of(f, mi, ref.term, &len_doubt);
+    const char *ok_cons = smt_variant_cons(e, in->type, 0);
+    const char *err_cons = smt_variant_cons(e, in->type, 1);
+    const char *err_msg = smt_str_literal(e, "cannot reseed non-empty map", 27);
+    define(f, in,
+           smt_fmt(e->arena, "(ite (= %s 0) (%s %s) (%s %s))", len, ok_cons, ref.term, err_cons,
+                   err_msg),
+           either(len_doubt, either(ref.doubt, either(k0.doubt, k1.doubt))));
+}
+
+static void exec_map_snapshot(smt_frame_t *f, const ir_inst_t *in) {
+    smt_enc_t *e = f->e;
+    smt_sym_t mref = value(f, in->map_op.map);
+    uint32_t mi = map_of(f, in->aux_type);
+    type_id_t elem = type_list_elem(e->prog->mod->types, in->type);
+    uint32_t list = list_of(f, elem);
+    const char *lref = smt_fmt(e->arena, "(- %" PRIu32 ")", ++e->allocs);
+    f->vals[in->result] = (smt_sym_t){.term = lref, .doubt = mref.doubt};
+    if (f == e->top) {
+        smt_own_t own = {
+            .kind = SMT_OWN_ALLOC,
+            .inst = (uint32_t)(in - f->fn->insts.items),
+            .term = lref,
+            .type = in->type,
+        };
+        if (!array_push(e->arena, &e->own, own)) {
+            e->script->oom = true;
+        }
+    }
+    if (list == UINT32_MAX || mi == UINT32_MAX) {
+        return;
+    }
+    const char *len_doubt = nullptr;
+    const char *mlen = read_map_length_of(f, mi, mref.term, &len_doubt);
+    f->st.len[list].term = smt_define(
+        e, "(Array Int Int)",
+        smt_fmt(e->arena, "(store %s %s %s)", smt_len_term(e, &f->st, list), lref, mlen));
+    smt_taint(e, &f->st.len[list], lref, either(len_doubt, mref.doubt));
+    smt_taint(e, &f->st.data[list], lref, "depends on map snapshot elements");
+}
+
 /* `value` (a `type`) with the field at `path` replaced by `item`. */
 static const char *update(smt_enc_t *e, const char *value, type_id_t type,
                           const uint32_t *path, uint32_t len, const char *item) {
@@ -634,6 +938,61 @@ void smt_exec(smt_frame_t *f, const ir_inst_t *in) {
     case IR_CONST_UNIT:
         f->vals[in->result] = (smt_sym_t){.term = "true"};
         break;
+    case IR_MAP_NEW:
+        exec_map_new(f, in);
+        break;
+    case IR_MAP_PUT:
+        exec_map_put(f, in);
+        break;
+    case IR_MAP_GET:
+        exec_map_get(f, in, false);
+        break;
+    case IR_MAP_REMOVE:
+        exec_map_get(f, in, true);
+        break;
+    case IR_MAP_HAS: {
+        smt_sym_t ref = value(f, in->map_op.map);
+        smt_sym_t key = value(f, in->map_op.key);
+        uint32_t mi = map_of(f, in->aux_type);
+        if (mi == UINT32_MAX) {
+            opaque(f, in, "depends on an unmodeled map");
+            break;
+        }
+        const char *has_doubt = nullptr;
+        const char *has_k = read_map_has_of(f, mi, ref.term, key.term, &has_doubt);
+        f->vals[in->result] = (smt_sym_t){
+            .term = has_k,
+            .doubt = either(has_doubt, either(ref.doubt, key.doubt)),
+        };
+        break;
+    }
+    case IR_MAP_LEN: {
+        smt_sym_t ref = value(f, in->map_op.map);
+        uint32_t mi = map_of(f, in->aux_type);
+        if (mi == UINT32_MAX) {
+            opaque(f, in, "depends on an unmodeled map");
+            break;
+        }
+        const char *len_doubt = nullptr;
+        const char *len = read_map_length_of(f, mi, ref.term, &len_doubt);
+        f->vals[in->result] = (smt_sym_t){
+            .term = len,
+            .doubt = either(len_doubt, ref.doubt),
+        };
+        break;
+    }
+    case IR_MAP_SEED:
+        exec_map_seed(f, in);
+        break;
+    case IR_MAP_KEYS:
+    case IR_MAP_VALUES:
+    case IR_MAP_ENTRIES:
+        exec_map_snapshot(f, in);
+        break;
+    case IR_MAP_HASH_KEY:
+    case IR_MAP_BUCKET_INDEX:
+        opaque(f, in, "depends on a map hash");
+        break;
     case IR_CONST_FN:
     case IR_CLOSURE_NEW:
         opaque(f, in, "depends on a function value");
@@ -662,6 +1021,21 @@ void smt_exec(smt_frame_t *f, const ir_inst_t *in) {
             }
         }
         break;
+    case IR_TUPLE_INIT:
+        (void)smt_sort(e, in->type);
+        exec_construct(f, in, smt_tuple_cons(e, in->type),
+                       in->struct_init.arg_start, in->struct_init.arg_count);
+        break;
+    case IR_TUPLE_GET: {
+        smt_sym_t base = value(f, in->field_get.base);
+        f->vals[in->result] = (smt_sym_t){
+            .term = smt_fmt(e->arena, "(%s %s)",
+                            smt_tuple_field(e, in->aux_type, in->field_get.field_index),
+                            base.term),
+            .doubt = base.doubt,
+        };
+        break;
+    }
     case IR_STRUCT_INIT: {
         (void)smt_sort(e, in->type);
         exec_construct(f, in, smt_shape_cons(e, in->struct_init.shape),
@@ -805,6 +1179,15 @@ void smt_exec(smt_frame_t *f, const ir_inst_t *in) {
             smt_add_writer(e, &f->st.data[i], UINT32_MAX, frame_uid, nullptr, f->pc, why);
             smt_invalidate_tasks(f, i, nullptr,
                                  "depends on a list concurrently written while a task runs");
+        }
+        for (uint32_t m = 0; m < e->prog->nmaps; m++) {
+            const char *why = "depends on what a function value changed";
+            smt_forget_map_ref(f, m, nullptr, why);
+            smt_add_writer(e, &f->st.mlen[m], UINT32_MAX, frame_uid, nullptr, f->pc, why);
+            smt_add_writer(e, &f->st.mhas[m], UINT32_MAX, frame_uid, nullptr, f->pc, why);
+            smt_add_writer(e, &f->st.mval[m], UINT32_MAX, frame_uid, nullptr, f->pc, why);
+            smt_invalidate_map_tasks(f, m, nullptr,
+                                     "depends on a map concurrently written while a task runs");
         }
         if (in->result != IR_VAL_NONE) {
             opaque(f, in, "depends on the result of a function value");

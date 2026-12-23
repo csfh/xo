@@ -15,7 +15,89 @@
 type_id_t ck_check_binary(checker_t *k, node_id_t id, const ast_node_t *node);
 type_id_t ck_check_unary(checker_t *k, node_id_t id, const ast_node_t *node);
 type_id_t ck_check_cast(checker_t *k, node_id_t id, const ast_node_t *node);
-type_id_t ck_check_call(checker_t *k, node_id_t id, const ast_node_t *node);
+type_id_t ck_check_call(checker_t *k, node_id_t id, const ast_node_t *node, type_id_t hint);
+
+/* Checks a tuple literal `(e0, e1, ...)`, adopting `hint` element types when available. */
+static type_id_t check_tuple(checker_t *k, node_id_t id, type_id_t hint) {
+    node_list_t elems = ast_kids(k->c->ast, id);
+    const tuple_sig_t *ht = (hint != TYPE_NONE && type_is_tuple(&k->c->types, hint))
+                                ? type_tuple_sig(&k->c->types, hint)
+                                : nullptr;
+    if (elems.len < 2) {
+        REPORT(k, id, "tuple requires at least two elements");
+        return TYPE_ERROR;
+    }
+    type_id_t *types = arena_alloc(k->c->arena, elems.len * sizeof(type_id_t));
+    if (types == nullptr) {
+        ck_set_oom(k);
+        return TYPE_ERROR;
+    }
+    bool saw_err = false;
+    bool saw_unk = false;
+    for (uint32_t i = 0; i < elems.len; i++) {
+        node_id_t eid = elems.items[i];
+        type_id_t eh = (ht != nullptr && i < ht->nelems) ? ht->elems[i] : TYPE_NONE;
+        type_id_t et = TYPE_ERROR;
+        if (ck_int_literal(k, eid) != NODE_NONE && type_is_int(eh)) {
+            et = ck_check_literal_as(k, eid, eh);
+        } else {
+            et = ck_check_expr_hint(k, eid, eh);
+        }
+        if (et == TYPE_UNIT) {
+            REPORT(k, eid, "cannot store a value of type unit in a tuple");
+            saw_err = true;
+            continue;
+        }
+        if (et == TYPE_ERROR) {
+            saw_err = true;
+            continue;
+        }
+        if (et == TYPE_UNKNOWN) {
+            saw_unk = true;
+            ck_saw_unknown(k);
+            continue;
+        }
+        types[i] = et;
+    }
+    if (saw_err) {
+        return TYPE_ERROR;
+    }
+    if (saw_unk) {
+        return TYPE_UNKNOWN;
+    }
+    type_id_t tty = type_tuple(&k->c->types, types, elems.len);
+    if (tty == TYPE_NONE) {
+        ck_set_oom(k);
+        return TYPE_ERROR;
+    }
+    return tty;
+}
+
+/* Checks a tuple projection `t.0`, `t.1`, ... */
+static type_id_t check_tuple_index(checker_t *k, node_id_t id, const ast_node_t *node) {
+    type_id_t base = ck_check_expr(k, node->a);
+    if (type_is_sentinel(base)) {
+        if (base == TYPE_UNKNOWN) {
+            ck_saw_unknown(k);
+        }
+        return base;
+    }
+    if (!type_is_tuple(&k->c->types, base)) {
+        char a[64];
+        REPORT(k, id, "cannot index tuple element on value of type %s",
+               ck_tname(k, base, a));
+        return TYPE_ERROR;
+    }
+    const tuple_sig_t *ts = type_tuple_sig(&k->c->types, base);
+    uint32_t idx = node->aux_token;
+    if (ts == nullptr || idx >= ts->nelems) {
+        char a[64];
+        REPORT(k, id, "tuple index %" PRIu32 " out of range for %s", idx,
+               ck_tname(k, base, a));
+        return TYPE_ERROR;
+    }
+    return ts->elems[idx];
+}
 
 /* Checks a list literal `[e1, e2, ...]`, adopting `hint` for empty `[]` or element literals. */
 static type_id_t check_list(checker_t *k, node_id_t id, type_id_t hint) {
@@ -77,6 +159,15 @@ static type_id_t check_list(checker_t *k, node_id_t id, type_id_t hint) {
         if (elem_ty == TYPE_UNKNOWN) {
             elem_ty = et;
         } else if (elem_ty != et) {
+            if (ck_is_map_like(&k->c->types, elem_ty) && ck_is_map_like(&k->c->types, et)) {
+                type_id_t um = ck_unify_map_types(k, eid, elem_ty, et);
+                if (um == TYPE_ERROR) {
+                    saw_err = true;
+                } else {
+                    elem_ty = um;
+                }
+                continue;
+            }
             type_id_t unified = ck_unify_shape_types(k, elem_ty, et);
             if (unified != TYPE_NONE && unified != TYPE_ERROR) {
                 elem_ty = unified;
@@ -175,6 +266,10 @@ static type_id_t expr_type(checker_t *k, node_id_t id, const ast_node_t *node, t
         return ck_check_interp_string(k, id);
     case AST_LIST:
         return check_list(k, id, hint);
+    case AST_TUPLE:
+        return check_tuple(k, id, hint);
+    case AST_TUPLE_INDEX:
+        return check_tuple_index(k, id, node);
     case AST_INDEX:
         return check_index(k, id, node);
     case AST_IDENT:
@@ -188,7 +283,7 @@ static type_id_t expr_type(checker_t *k, node_id_t id, const ast_node_t *node, t
     case AST_CAST:
         return ck_check_cast(k, id, node);
     case AST_CALL:
-        return ck_check_call(k, id, node);
+        return ck_check_call(k, id, node, hint);
     case AST_FIELD:
     case AST_RECEIVER:
         return ck_check_field_or_receiver(k, id, node);

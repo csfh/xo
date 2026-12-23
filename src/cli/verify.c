@@ -100,6 +100,33 @@ static const char *type_label(const verify_t *v, type_id_t type, uint32_t depth)
         return format(v->arena, "[%s]",
                       type_label(v, type_list_elem(types, type), depth + 1));
     }
+    if (type_is_map(types, type)) {
+        const map_sig_t *ms = type_map_sig(types, type);
+        return format(v->arena, "map(%s, %s)", type_label(v, ms->key, depth + 1),
+                      type_label(v, ms->val, depth + 1));
+    }
+    if (type_is_option(types, type)) {
+        return format(v->arena, "option(%s)",
+                      type_label(v, type_option_elem(types, type), depth + 1));
+    }
+    if (type_is_tuple(types, type)) {
+        const tuple_sig_t *ts = type_tuple_sig(types, type);
+        const char *s = "(";
+        for (uint32_t i = 0; ts != nullptr && i < ts->nelems; i++) {
+            s = format(v->arena, "%s%s%s", s, i > 0 ? ", " : "",
+                       type_label(v, ts->elems[i], depth + 1));
+        }
+        return format(v->arena, "%s)", s);
+    }
+    if (type_is_union(types, type)) {
+        const union_sig_t *us = type_union_sig(types, type);
+        const char *s = "union(";
+        for (uint32_t i = 0; us != nullptr && i < us->nvariants; i++) {
+            s = format(v->arena, "%s%s%s", s, i > 0 ? ", " : "",
+                       type_label(v, us->variants[i], depth + 1));
+        }
+        return format(v->arena, "%s)", s);
+    }
     if (type_is_shape(types, type)) {
         str_t name = v->ir->shapes->items[type_shape_id(types, type)].name;
         return format(v->arena, "%.*s", STR_ARG(name));

@@ -118,7 +118,7 @@ void sc_resolve_function_or_method(resolver_t *r, node_id_t id, str_t name,
      * its receiver `.`, which sc_report_option_shape() leaves alone.
      */
     bool falls_off = sc_walked_completes(r, node->a);
-    bool option = sc_report_option_shape(r, &ctx, index, falls_off);
+    bool option = sc_is_option_shape(&ctx, falls_off);
     fn_info_t *done = &r->out->fns.items[index];
     done->nslots = ctx.nslots;
     done->nparams = nparams;
@@ -130,7 +130,8 @@ void sc_resolve_function_or_method(resolver_t *r, node_id_t id, str_t name,
     done->has_err_return = ctx.error_return;
     done->has_unbound_effect = ctx.has_unbound_effect;
     done->has_val_return = ctx.value_return;
-    done->return_unsupported = sc_fn_return_unsupported(&ctx, falls_off, option);
+    done->is_option = option;
+    done->return_unsupported = sc_fn_return_unsupported(&ctx, falls_off);
     sc_leave(r);
 }
 
@@ -262,6 +263,7 @@ void sc_resolve_expr(resolver_t *r, node_id_t id) {
         }
         break;
     }
+    case AST_TUPLE:
     case AST_LIST: {
         node_list_t elems = ast_kids(r->ast, id);
         for (uint32_t i = 0; i < elems.len; i++) {
@@ -269,6 +271,9 @@ void sc_resolve_expr(resolver_t *r, node_id_t id) {
         }
         break;
     }
+    case AST_TUPLE_INDEX:
+        sc_resolve_expr(r, node->a);
+        break;
     case AST_INDEX:
         sc_resolve_expr(r, node->a);
         if (node->b != NODE_NONE) {
@@ -392,6 +397,16 @@ void sc_resolve_expr(resolver_t *r, node_id_t id) {
                             r->out->flags[id] |= RESOLVE_F_NOW_MS;
                             if (args.len != 0) {
                                 REPORT(r, id, "'runtime.now_ms' takes 0 arguments, but %" PRIu32 " %s given",
+                                       args.len, args.len == 1 ? "was" : "were");
+                            }
+                        } else if (str_eq_cstr(mname, "map_make")) {
+                            r->out->flags[id] |= RESOLVE_F_MAP_MAKE;
+                            if (r->fn != nullptr && r->fn->fn != 0 &&
+                                r->out->fn_index[r->fn->fn] < r->out->fns.len) {
+                                r->out->fns.items[r->out->fn_index[r->fn->fn]].is_map_make = true;
+                            }
+                            if (args.len != 0) {
+                                REPORT(r, id, "'runtime.map_make' takes 0 arguments, but %" PRIu32 " %s given",
                                        args.len, args.len == 1 ? "was" : "were");
                             }
                         } else {

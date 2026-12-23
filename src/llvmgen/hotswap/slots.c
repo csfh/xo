@@ -185,6 +185,35 @@ static void append_type_sig(str_builder_t *sb, const ir_module_t *ir, type_id_t 
         return;
     }
     const type_t *t = type_get(ir->types, tid);
+    if (t != nullptr && t->kind == TYPE_KIND_TUPLE) {
+        const tuple_sig_t *ts = type_tuple_sig(ir->types, tid);
+        hs_sb_cstr(sb, "(");
+        if (ts != nullptr) {
+            for (uint32_t i = 0; i < ts->nelems; i++) {
+                if (i > 0) hs_sb_cstr(sb, ",");
+                append_type_sig(sb, ir, ts->elems[i], depth + 1);
+            }
+        }
+        hs_sb_cstr(sb, ")");
+        return;
+    }
+    if (t != nullptr && t->kind == TYPE_KIND_OPTION) {
+        hs_sb_cstr(sb, "option(");
+        append_type_sig(sb, ir, t->elem_type, depth + 1);
+        hs_sb_cstr(sb, ")");
+        return;
+    }
+    if (t != nullptr && t->kind == TYPE_KIND_MAP) {
+        const map_sig_t *ms = type_map_sig(ir->types, tid);
+        hs_sb_cstr(sb, "map(");
+        if (ms != nullptr) {
+            append_type_sig(sb, ir, ms->key, depth + 1);
+            hs_sb_cstr(sb, ",");
+            append_type_sig(sb, ir, ms->val, depth + 1);
+        }
+        hs_sb_cstr(sb, ")");
+        return;
+    }
     if (t != nullptr && t->kind == TYPE_KIND_RESULT) {
         const result_sig_t *rs = type_result_sig(ir->types, tid);
         hs_sb_cstr(sb, "result(");

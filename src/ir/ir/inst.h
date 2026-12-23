@@ -63,6 +63,17 @@ typedef struct ir_inst_t {
             type_id_t index_type;
         } list_set;            /* IR_LIST_SET */
         struct {
+            ir_alloc_kind_t kind;
+            uint32_t scope_id;
+        } map_new;             /* IR_MAP_NEW */
+        struct {
+            ir_val_t map;
+            ir_val_t key;
+            ir_val_t val;
+            type_id_t key_type;
+            type_id_t val_type;
+        } map_op;              /* IR_MAP_{PUT,GET,REMOVE,HAS,LEN,SEED,HASH_KEY,BUCKET_INDEX,KEYS,VALUES,ENTRIES} */
+        struct {
             uint32_t part_start;
             uint32_t part_count;
             ir_alloc_kind_t kind;
@@ -76,12 +87,12 @@ typedef struct ir_inst_t {
             shape_id_t shape;
             uint32_t arg_start;
             uint32_t arg_count;
-        } struct_init;
+        } struct_init; /* also IR_TUPLE_INIT (shape unused) */
         struct {
             ir_val_t base;
             shape_id_t shape;
             uint32_t field_index;
-        } field_get;
+        } field_get; /* also IR_TUPLE_GET (shape unused) */
         struct {
             ir_slot_id_t slot;
             uint32_t path_start;

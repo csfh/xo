@@ -8,6 +8,183 @@
 #include <inttypes.h>
 #include <string.h>
 
+static type_id_t check_map_method(checker_t *k, node_id_t call_id, node_id_t name_node,
+                                  str_t mname, type_id_t recv_ty, node_list_t args,
+                                  type_id_t *arg_types, bool any_error, bool any_unknown) {
+    type_id_t cur_k = TYPE_NONE;
+    type_id_t cur_v = TYPE_NONE;
+    if (!ck_map_query_kv(k, recv_ty, &cur_k, &cur_v)) {
+        return TYPE_ERROR;
+    }
+    if (str_eq_cstr(mname, "len") || str_eq_cstr(mname, "is_empty")) {
+        if (args.len != 0) {
+            REPORT(k, call_id, "'map.%.*s' takes 0 arguments, got %u", STR_ARG(mname), args.len);
+            return TYPE_ERROR;
+        }
+        return str_eq_cstr(mname, "len") ? TYPE_I64 : TYPE_BOOL;
+    }
+    if (str_eq_cstr(mname, "put")) {
+        if (args.len != 2) {
+            REPORT(k, call_id, "'map.put' takes 2 arguments, got %u", args.len);
+            return TYPE_ERROR;
+        }
+        if (cur_k != TYPE_NONE && type_is_int(cur_k) &&
+            ck_int_literal(k, args.items[0]) != NODE_NONE) {
+            arg_types[0] = ck_check_literal_as(k, args.items[0], cur_k);
+        }
+        if (cur_v != TYPE_NONE && type_is_int(cur_v) &&
+            ck_int_literal(k, args.items[1]) != NODE_NONE) {
+            arg_types[1] = ck_check_literal_as(k, args.items[1], cur_v);
+        }
+        if (any_error || arg_types[0] == TYPE_ERROR || arg_types[1] == TYPE_ERROR) {
+            return TYPE_ERROR;
+        }
+        if (any_unknown || arg_types[0] == TYPE_UNKNOWN || arg_types[1] == TYPE_UNKNOWN) {
+            ck_saw_unknown(k);
+            return TYPE_UNKNOWN;
+        }
+        return ck_map_constrain_put(k, call_id, args.items[0], args.items[1], recv_ty,
+                                    arg_types[0], arg_types[1]);
+    }
+    if (str_eq_cstr(mname, "get") || str_eq_cstr(mname, "remove")) {
+        if (args.len != 1) {
+            REPORT(k, call_id, "'map.%.*s' takes 1 argument, got %u", STR_ARG(mname), args.len);
+            return TYPE_ERROR;
+        }
+        if (any_error) {
+            return TYPE_ERROR;
+        }
+        if (any_unknown) {
+            ck_saw_unknown(k);
+            return TYPE_UNKNOWN;
+        }
+        if (!ck_map_constrain_lookup_key(k, args.items[0], recv_ty, &arg_types[0])) {
+            return arg_types[0] == TYPE_UNKNOWN ? TYPE_UNKNOWN : TYPE_ERROR;
+        }
+        ck_map_mark_needed(k, recv_ty, call_id, true, true);
+        if (!ck_map_query_kv(k, recv_ty, &cur_k, &cur_v) || cur_v == TYPE_NONE) {
+            ck_saw_unknown(k);
+            return TYPE_UNKNOWN;
+        }
+        type_id_t oty = type_option(&k->c->types, cur_v);
+        if (oty == TYPE_NONE) {
+            ck_set_oom(k);
+            return TYPE_ERROR;
+        }
+        return oty;
+    }
+    if (str_eq_cstr(mname, "has") || str_eq_cstr(mname, "hash_key") ||
+        str_eq_cstr(mname, "bucket_index")) {
+        if (args.len != 1) {
+            REPORT(k, call_id, "'map.%.*s' takes 1 argument, got %u", STR_ARG(mname), args.len);
+            return TYPE_ERROR;
+        }
+        if (!any_error && !any_unknown) {
+            if (!ck_map_constrain_lookup_key(k, args.items[0], recv_ty, &arg_types[0]) &&
+                arg_types[0] != TYPE_UNKNOWN) {
+                return TYPE_ERROR;
+            }
+        } else if (any_unknown) {
+            ck_saw_unknown(k);
+        } else if (any_error) {
+            return TYPE_ERROR;
+        }
+        return str_eq_cstr(mname, "has")        ? TYPE_BOOL
+               : str_eq_cstr(mname, "hash_key") ? TYPE_UI64
+                                                : TYPE_I64;
+    }
+    if (str_eq_cstr(mname, "seed")) {
+        if (args.len != 2) {
+            REPORT(k, call_id, "'map.seed' takes 2 arguments, got %u", args.len);
+            return TYPE_ERROR;
+        }
+        bool bad = any_error;
+        for (uint32_t i = 0; i < 2; i++) {
+            if (ck_int_literal(k, args.items[i]) != NODE_NONE) {
+                arg_types[i] = ck_check_literal_as(k, args.items[i], TYPE_UI64);
+            }
+            if (arg_types[i] == TYPE_ERROR) {
+                bad = true;
+            } else if (arg_types[i] == TYPE_UNKNOWN) {
+                ck_saw_unknown(k);
+            } else if (arg_types[i] != TYPE_UI64) {
+                char ab[64];
+                REPORT(k, args.items[i], "argument %" PRIu32 " to 'map.seed' has type %s, expected ui64",
+                       i + 1, ck_tname(k, arg_types[i], ab));
+                bad = true;
+            }
+        }
+        if (bad) {
+            return TYPE_ERROR;
+        }
+        type_id_t rty = type_result(&k->c->types, recv_ty, TYPE_STR);
+        if (rty == TYPE_NONE) {
+            ck_set_oom(k);
+            return TYPE_ERROR;
+        }
+        return rty;
+    }
+    if (str_eq_cstr(mname, "keys")) {
+        if (args.len != 0) {
+            REPORT(k, call_id, "'map.keys' takes 0 arguments, got %u", args.len);
+            return TYPE_ERROR;
+        }
+        ck_map_mark_needed(k, recv_ty, call_id, true, false);
+        if (cur_k == TYPE_NONE) {
+            ck_saw_unknown(k);
+            return TYPE_UNKNOWN;
+        }
+        type_id_t lty = type_list(&k->c->types, cur_k);
+        if (lty == TYPE_NONE) {
+            ck_set_oom(k);
+            return TYPE_ERROR;
+        }
+        return lty;
+    }
+    if (str_eq_cstr(mname, "values")) {
+        if (args.len != 0) {
+            REPORT(k, call_id, "'map.values' takes 0 arguments, got %u", args.len);
+            return TYPE_ERROR;
+        }
+        ck_map_mark_needed(k, recv_ty, call_id, false, true);
+        if (cur_v == TYPE_NONE) {
+            ck_saw_unknown(k);
+            return TYPE_UNKNOWN;
+        }
+        type_id_t lty = type_list(&k->c->types, cur_v);
+        if (lty == TYPE_NONE) {
+            ck_set_oom(k);
+            return TYPE_ERROR;
+        }
+        return lty;
+    }
+    if (str_eq_cstr(mname, "entries") || str_eq_cstr(mname, "to_list")) {
+        if (args.len != 0) {
+            REPORT(k, call_id, "'map.%.*s' takes 0 arguments, got %u", STR_ARG(mname), args.len);
+            return TYPE_ERROR;
+        }
+        ck_map_mark_needed(k, recv_ty, call_id, true, true);
+        if (cur_k == TYPE_NONE || cur_v == TYPE_NONE) {
+            ck_saw_unknown(k);
+            return TYPE_UNKNOWN;
+        }
+        type_id_t elems[2] = {cur_k, cur_v};
+        type_id_t pair = type_tuple(&k->c->types, elems, 2);
+        if (pair == TYPE_NONE) {
+            ck_set_oom(k);
+            return TYPE_ERROR;
+        }
+        type_id_t lty = type_list(&k->c->types, pair);
+        if (lty == TYPE_NONE) {
+            ck_set_oom(k);
+            return TYPE_ERROR;
+        }
+        return lty;
+    }
+    REPORT(k, name_node, "map has no method '%.*s'", STR_ARG(mname));
+    return TYPE_ERROR;
+}
+
 type_id_t ck_check_method_call_at(checker_t *k, node_id_t id, const ast_node_t *node,
                                       size_t base) {
     const ast_node_t *callee = ast_get(k->c->ast, node->a);
@@ -56,6 +233,15 @@ type_id_t ck_check_method_call_at(checker_t *k, node_id_t id, const ast_node_t *
         return TYPE_UNKNOWN;
     }
     str_t mname = ast_node_text(k->c->ast, name_node);
+    if (ck_is_map_like(&k->c->types, recv_ty)) {
+        type_id_t *types = args.len > 0 ? k->arg_types.items + base + 1 : nullptr;
+        type_id_t res = check_map_method(k, id, name_node, mname, recv_ty, args, types, any_error,
+                                         any_unknown);
+        if (ck_type_has_pending(&k->c->types, res)) {
+            ck_saw_unknown(k);
+        }
+        return res;
+    }
     if (!type_is_shape(&k->c->types, recv_ty)) {
         char a[32];
         REPORT(k, name_node, "cannot call method '%.*s' on value of type %s",

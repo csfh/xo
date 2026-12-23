@@ -115,8 +115,92 @@ node_id_t ps_parse_list(parser_t *p, ast_kind_t kind, uint32_t start, uint64_t f
     return owner;
 }
 
-/* bindItem = ident, [ "=", nl, expression ] ; */
+/*
+ * Scans balanced `(` ... `)` starting at `i` containing only tuple-pattern
+ * elements (`ident`, `_`, or nested tuple patterns) separated by commas,
+ * with at least two elements at each tuple-pattern level. Returns the token
+ * index right after the closing `)`, or `0` when it is not a tuple pattern.
+ */
+static uint32_t scan_tuple_pat(const parser_t *p, uint32_t i, uint32_t depth) {
+    if (depth > 64 || p->t[i].kind != TOK_LPAREN) {
+        return 0;
+    }
+    i = ps_skip_nl_from(p, i + 1);
+    uint32_t count = 0;
+    for (;;) {
+        if (p->t[i].kind == TOK_LPAREN) {
+            i = scan_tuple_pat(p, i, depth + 1);
+            if (i == 0) {
+                return 0;
+            }
+        } else if (p->t[i].kind == TOK_IDENT || p->t[i].kind == TOK_FALSE) {
+            i++;
+        } else {
+            return 0;
+        }
+        count++;
+        i = ps_skip_nl_from(p, i);
+        if (p->t[i].kind == TOK_COMMA) {
+            uint32_t after_comma = ps_skip_nl_from(p, i + 1);
+            if (p->t[after_comma].kind == TOK_RPAREN) {
+                return count >= 2 ? after_comma + 1 : 0;
+            }
+            i = after_comma;
+            continue;
+        }
+        break;
+    }
+    if (count < 2 || p->t[i].kind != TOK_RPAREN) {
+        return 0;
+    }
+    return i + 1;
+}
+
+static bool looks_like_tuple_pat_before(const parser_t *p, token_kind_t follow) {
+    uint32_t after = scan_tuple_pat(p, p->pos, 0);
+    return after != 0 && p->t[after].kind == follow;
+}
+
+/* tuplePat = "(", nl, patElem, nl, { ",", nl, patElem, nl }, ")" ; */
+static node_id_t parse_tuple_pat(parser_t *p);
+
+static node_id_t parse_pat_elem(parser_t *p) {
+    if (is(p, TOK_LPAREN)) {
+        return parse_tuple_pat(p);
+    }
+    if (is(p, TOK_FALSE)) {
+        return ps_take(p, AST_FALSE);
+    }
+    return ps_parse_name(p);
+}
+
+static node_id_t parse_tuple_pat(parser_t *p) {
+    if (!ps_push_depth(p)) {
+        return ps_too_deep(p);
+    }
+    uint32_t start = p->pos;
+    node_id_t pat = ps_add_node(p, AST_TUPLE_PAT, start);
+    ps_advance(p);
+    ps_parse_items(p, pat, TOK_RPAREN, parse_pat_elem);
+    ps_expect_closer(p, TOK_RPAREN, "expected ')'");
+    ps_stretch(p, pat, p->pos - 1);
+    p->depth--;
+    return pat;
+}
+
+/* bindItem = ( ident | tuplePat ), [ "=", nl, expression ] ; */
 static node_id_t parse_bind_item(parser_t *p) {
+    if (is(p, TOK_LPAREN)) {
+        node_id_t pat = parse_tuple_pat(p);
+        node_id_t item = ps_add_node(p, AST_BIND_ITEM, ps_node(p, pat)->first_token);
+        ps_set_a(p, item, pat);
+        if (here(p, TOK_EQ)) {
+            ps_set_b(p, item, ps_parse_value(p));
+        } else {
+            ps_diagnose_at(p, p->pos, "tuple destructuring binding requires '='");
+        }
+        return item;
+    }
     node_id_t item = ps_parse_led(p, AST_BIND_ITEM, p->pos, ps_parse_name);
     if (here(p, TOK_EQ)) {
         ps_set_b(p, item, ps_parse_value(p));
@@ -151,6 +235,9 @@ static node_id_t parse_tilde(parser_t *p, uint32_t start) {
         } else {
             target = ps_recover(p, "expected field name");
         }
+    } else if (here(p, TOK_LPAREN) && looks_like_tuple_pat_before(p, TOK_EQ)) {
+        return ps_parse_list(p, AST_TILDE_BIND, start, K(IDENT) | K(LPAREN), parse_bind_item,
+                             "expected identifier");
     } else if (!here(p, TOK_IDENT)) {
         return ps_recover(p, "expected identifier");
     } else {
@@ -315,8 +402,9 @@ node_id_t ps_parse_statement(parser_t *p) {
     case TOK_DOLLAR:
     case TOK_HASH:
         /* binding = ( leadDollar | leadHash ), bindItem, { ",", nl, bindItem } ; */
-        return ps_parse_list(p, kind == TOK_DOLLAR ? AST_DOLLAR_BIND : AST_HASH_BIND, start, K(IDENT),
-                          parse_bind_item, "expected identifier");
+        return ps_parse_list(p, kind == TOK_DOLLAR ? AST_DOLLAR_BIND : AST_HASH_BIND, start,
+                             kind == TOK_DOLLAR ? (K(IDENT) | K(LPAREN)) : K(IDENT),
+                             parse_bind_item, "expected identifier");
     case TOK_PERCENT:
     case TOK_AT:
         /* shape = leadPercent, ident, [ nl, invariantList ], nl, block | leadAt, ident, block ; */
@@ -350,10 +438,14 @@ node_id_t ps_parse_statement(parser_t *p) {
         }
         return id;
     case TOK_STAR:
-        /* loop = leadStar, ( ident, ":", nl, condExpr | [ condExpr ] ), [ nl, invariantList ], nl, block ; */
+        /* loop = leadStar, ( ( ident | tuplePat ), ":", nl, condExpr | [ condExpr ] ), [ nl, invariantList ], nl, block ; */
         id = ps_add_node(p, AST_LOOP, start);
         if (!here(p, TOK_LBRACE) && !ps_at_contract_list(p, CLAUSE_LOOP)) {
-            if (is(p, TOK_IDENT) && peek_n(p, 1) == TOK_COLON) {
+            if (is(p, TOK_LPAREN) && looks_like_tuple_pat_before(p, TOK_COLON)) {
+                ps_set_a(p, id, parse_tuple_pat(p));
+                ps_advance(p);
+                ps_skip_nl(p);
+            } else if (is(p, TOK_IDENT) && peek_n(p, 1) == TOK_COLON) {
                 ps_set_a(p, id, ps_take_ident(p));
                 ps_advance(p);
                 ps_skip_nl(p);

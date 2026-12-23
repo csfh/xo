@@ -1,2 +1,2 @@
-tests/golden/check/sum_err_non_result.xo:3:3: error: '$' arm matches a result, but the matched value has type i64
+tests/golden/check/sum_err_non_result.xo:3:3: error: '$' arm matches a result or option, but the matched value has type i64
 tests/golden/check/sum_err_non_result.xo:6:3: error: '!' arm matches a result, but the matched value has type i64

@@ -1,0 +1,54 @@
+/ std/collections/map
+
+% pt {
+  ~ x = 1
+}
+
+# (CA, CB) = (1, 2)
+
+$ check_float_key = () {
+  $ m = map.make()
+  m.put(1.5, 1)
+}
+
+$ check_list_key = () {
+  $ m = map.make()
+  m.put([1, 2], 1)
+}
+
+$ check_shape_key = () {
+  $ m = map.make()
+  m.put(pt{}, 1)
+}
+
+$ check_bad_seed = () {
+  $ m = map.make()
+  m.put('a', 1)
+  $ r = m.seed(-1, 2)
+}
+
+$ check_empty_get = () {
+  $ m = map.make()
+  $ v = m.get('a')
+}
+
+$ opt_fn = (n) {
+  ? n > 0 {
+    ^ n
+  }
+}
+
+$ check_opt_match = () {
+  | opt_fn(1) {
+    $ v {
+      $ x = v
+    }
+  }
+}
+
+check_float_key()
+check_list_key()
+check_shape_key()
+check_bad_seed()
+check_empty_get()
+check_opt_match()

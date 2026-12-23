@@ -123,7 +123,8 @@ constexpr node_id_t NODE_NONE = UINT32_MAX;
     X(NUMBER, "number") X(DURATION, "duration") X(STRING, "string") X(BYTES, "bytes") \
     X(LOCATOR, "locator") X(TRUE, "true") X(FALSE, "false") X(IDENT, "ident") \
     X(PATH, "path") X(RECEIVER, "receiver") X(OBJECT, "object") X(OBJ_FIELD, "obj_field") \
-    X(LIST, "list") X(GROUP, "group") X(FUNCTION, "function") \
+    X(LIST, "list") X(TUPLE, "tuple") X(TUPLE_INDEX, "tuple_index") X(TUPLE_PAT, "tuple_pat") \
+    X(GROUP, "group") X(FUNCTION, "function") \
     X(NAMED_STRUCT, "named_struct") X(CAST, "cast") X(TAGGED, "tagged") X(DOT, "dot") \
     X(DOT_DOT, "dot_dot") X(CONTRACTS, "contracts") X(CONTRACT, "contract")
 

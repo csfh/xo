@@ -177,13 +177,14 @@ static void resolve_unknown_returns(checker_t *k) {
                 continue;
             }
             has_unknown = true;
-            if (inst->has_err_return && !ck_is_main(inst)) {
+            if ((inst->has_err_return && !ck_is_main(inst)) || inst->is_option) {
                 if (inst->ok_type == TYPE_UNKNOWN && inst->returned_literal) {
                     inst->ok_type = TYPE_I64;
                     inst->saw_unknown = true;
                     settled_quiet = true;
                 }
-                if (inst->err_type == TYPE_UNKNOWN && inst->returned_err_literal) {
+                if (inst->has_err_return && !ck_is_main(inst) &&
+                    inst->err_type == TYPE_UNKNOWN && inst->returned_err_literal) {
                     inst->err_type = TYPE_I64;
                     inst->saw_unknown = true;
                     settled_quiet = true;
@@ -404,6 +405,15 @@ bool check_effect_wraps_result(const check_t *check, instance_id_t id, node_id_t
         return false;
     }
     return (inst->node_flags[node - inst->lo] & CHECK_F_EFFECT_RESULT) != 0;
+}
+
+bool check_effect_wraps_option(const check_t *check, instance_id_t id, node_id_t node) {
+    const fn_instance_t *inst = check_instance(check, id);
+    if (inst == nullptr || inst->node_flags == nullptr || node < inst->lo ||
+        node - inst->lo >= inst->count) {
+        return false;
+    }
+    return (inst->node_flags[node - inst->lo] & CHECK_F_EFFECT_OPTION) != 0;
 }
 
 bool check_join_unwraps(const check_t *check, instance_id_t id, node_id_t node) {

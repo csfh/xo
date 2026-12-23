@@ -1,0 +1,32 @@
+; Hash maps: insert, lookup, update, remove, mixed keys, and entry iteration.
+
+/ std/io
+/ std/collections/map
+
+$ scores = map.make()
+scores.put('ada', 98).put('grace', 95).put('linus', 91)
+
+io.print("count: {scores.len()}")
+io.print("has grace: {scores.has('grace')}")
+io.print("grace: {scores.get('grace')}")
+io.print("missing: {scores.get('nobody')}")
+
+; Update an existing key and remove another.
+scores.put('linus', 94)
+$ removed = scores.remove('grace')
+io.print("removed: {removed}")
+io.print("scores: {scores}")
+
+; Iterate over snapshot (key, value) tuples in insertion order.
+* (name, score): scores.to_list() {
+  io.print("{name} -> {score}")
+}
+
+; Integer and string keys stay distinct on the same map.
+$ mixed = map.make()
+mixed.put(1, 'int key').put('1', 'str key')
+io.print("mixed[1]={mixed.get(1)} mixed['1']={mixed.get('1')}")
+
+; Key a list by index.
+$ indexed = map.from_indexed(['zero', 'one', 'two'])
+io.print("indexed: {indexed}")

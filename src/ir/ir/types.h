@@ -81,6 +81,23 @@ typedef enum : uint8_t {
     IR_STRUCT_INIT,
     IR_FIELD_GET,
     IR_FIELD_SET,
+    IR_TUPLE_INIT,
+    IR_TUPLE_GET,
+    /*
+     * Map operations (`map(K, V)` reference-semantic heap objects).
+     */
+    IR_MAP_NEW,
+    IR_MAP_PUT,
+    IR_MAP_GET,
+    IR_MAP_REMOVE,
+    IR_MAP_HAS,
+    IR_MAP_LEN,
+    IR_MAP_SEED,
+    IR_MAP_HASH_KEY,
+    IR_MAP_BUCKET_INDEX,
+    IR_MAP_KEYS,
+    IR_MAP_VALUES,
+    IR_MAP_ENTRIES,
     IR_BINOP,
     IR_UNOP,
     IR_CAST,

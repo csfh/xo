@@ -38,8 +38,13 @@ static type_t canonical_type(type_t type) {
         type.bits = 0;
     }
     if (type.kind != TYPE_KIND_FN && type.kind != TYPE_KIND_SHAPE &&
-        type.kind != TYPE_KIND_LIST && type.kind != TYPE_KIND_CLOSURE &&
-        type.kind != TYPE_KIND_FN_PENDING && type.kind != TYPE_KIND_RESULT &&
+        type.kind != TYPE_KIND_LIST && type.kind != TYPE_KIND_MAP &&
+        type.kind != TYPE_KIND_TUPLE &&
+        type.kind != TYPE_KIND_OPTION &&
+        type.kind != TYPE_KIND_CLOSURE &&
+        type.kind != TYPE_KIND_FN_PENDING &&
+        type.kind != TYPE_KIND_MAP_PENDING &&
+        type.kind != TYPE_KIND_RESULT &&
         type.kind != TYPE_KIND_UNION && type.kind != TYPE_KIND_TASK) {
         type.fn_node = NODE_NONE;
     }
@@ -53,8 +58,12 @@ type_id_t type_intern(type_table_t *table, type_t type) {
     if ((type.kind == TYPE_KIND_FN && type.fn_node == NODE_NONE) ||
         (type.kind == TYPE_KIND_SHAPE && type.shape_id == UINT32_MAX) ||
         (type.kind == TYPE_KIND_LIST && type.elem_type == TYPE_NONE) ||
+        (type.kind == TYPE_KIND_MAP && type.map_id == UINT32_MAX) ||
+        (type.kind == TYPE_KIND_TUPLE && type.tuple_id == UINT32_MAX) ||
+        (type.kind == TYPE_KIND_OPTION && type.elem_type == TYPE_NONE) ||
         (type.kind == TYPE_KIND_CLOSURE && type.closure_id == UINT32_MAX) ||
         (type.kind == TYPE_KIND_FN_PENDING && type.pending_id == UINT32_MAX) ||
+        (type.kind == TYPE_KIND_MAP_PENDING && type.pending_id == UINT32_MAX) ||
         (type.kind == TYPE_KIND_RESULT && type.result_id == UINT32_MAX) ||
         (type.kind == TYPE_KIND_UNION && type.union_id == UINT32_MAX) ||
         (type.kind == TYPE_KIND_TASK && type.task_id == UINT32_MAX)) {
@@ -133,6 +142,112 @@ type_id_t type_list(type_table_t *table, type_id_t elem) {
         return TYPE_NONE;
     }
     return type_intern(table, (type_t){.kind = TYPE_KIND_LIST, .elem_type = elem});
+}
+
+type_id_t type_tuple(type_table_t *table, const type_id_t *elems, uint32_t nelems) {
+    if (table == nullptr || table->arena == nullptr || elems == nullptr || nelems < 2) {
+        return TYPE_NONE;
+    }
+    for (uint32_t i = 0; i < nelems; i++) {
+        if (elems[i] == TYPE_NONE || elems[i] == TYPE_UNIT || elems[i] == TYPE_NEVER ||
+            type_is_sentinel(elems[i])) {
+            return TYPE_NONE;
+        }
+    }
+    for (size_t i = 0; i < table->tuples.len; i++) {
+        const tuple_sig_t *ts = &table->tuples.items[i];
+        if (ts->nelems != nelems) {
+            continue;
+        }
+        bool match = true;
+        for (uint32_t e = 0; e < nelems; e++) {
+            if (ts->elems[e] != elems[e]) {
+                match = false;
+                break;
+            }
+        }
+        if (match) {
+            return type_intern(table, (type_t){.kind = TYPE_KIND_TUPLE,
+                                               .tuple_id = (uint32_t)i});
+        }
+    }
+    type_id_t *copy = arena_alloc(table->arena, nelems * sizeof(type_id_t));
+    if (copy == nullptr) {
+        return TYPE_NONE;
+    }
+    memcpy(copy, elems, nelems * sizeof(type_id_t));
+    uint32_t tid = (uint32_t)table->tuples.len;
+    tuple_sig_t sig = {.elems = copy, .nelems = nelems};
+    if (!array_push(table->arena, &table->tuples, sig)) {
+        return TYPE_NONE;
+    }
+    return type_intern(table, (type_t){.kind = TYPE_KIND_TUPLE, .tuple_id = tid});
+}
+
+bool type_is_tuple(const type_table_t *table, type_id_t id) {
+    const type_t *type = type_get(table, id);
+    return type != nullptr && type->kind == TYPE_KIND_TUPLE;
+}
+
+const tuple_sig_t *type_tuple_sig(const type_table_t *table, type_id_t id) {
+    const type_t *type = type_get(table, id);
+    if (type == nullptr || type->kind != TYPE_KIND_TUPLE ||
+        type->tuple_id >= table->tuples.len) {
+        return nullptr;
+    }
+    return &table->tuples.items[type->tuple_id];
+}
+
+type_id_t type_map(type_table_t *table, type_id_t key, type_id_t val) {
+    if (table == nullptr || table->arena == nullptr ||
+        key == TYPE_NONE || key == TYPE_UNIT || key == TYPE_NEVER ||
+        type_is_sentinel(key) ||
+        val == TYPE_NONE || val == TYPE_UNIT || val == TYPE_NEVER ||
+        type_is_sentinel(val)) {
+        return TYPE_NONE;
+    }
+    for (size_t i = 0; i < table->maps.len; i++) {
+        const map_sig_t *ms = &table->maps.items[i];
+        if (ms->key == key && ms->val == val) {
+            return type_intern(table, (type_t){.kind = TYPE_KIND_MAP, .map_id = (uint32_t)i});
+        }
+    }
+    uint32_t mid = (uint32_t)table->maps.len;
+    map_sig_t sig = {.key = key, .val = val};
+    if (!array_push(table->arena, &table->maps, sig)) {
+        return TYPE_NONE;
+    }
+    return type_intern(table, (type_t){.kind = TYPE_KIND_MAP, .map_id = mid});
+}
+
+bool type_is_map(const type_table_t *table, type_id_t id) {
+    const type_t *type = type_get(table, id);
+    return type != nullptr && type->kind == TYPE_KIND_MAP;
+}
+
+const map_sig_t *type_map_sig(const type_table_t *table, type_id_t id) {
+    const type_t *type = type_get(table, id);
+    if (type == nullptr || type->kind != TYPE_KIND_MAP || type->map_id >= table->maps.len) {
+        return nullptr;
+    }
+    return &table->maps.items[type->map_id];
+}
+
+type_id_t type_map_pending(type_table_t *table, uint32_t group_id) {
+    return type_intern(table, (type_t){.kind = TYPE_KIND_MAP_PENDING, .pending_id = group_id});
+}
+
+bool type_is_map_pending(const type_table_t *table, type_id_t id) {
+    const type_t *type = type_get(table, id);
+    return type != nullptr && type->kind == TYPE_KIND_MAP_PENDING;
+}
+
+uint32_t type_map_pending_id(const type_table_t *table, type_id_t id) {
+    const type_t *type = type_get(table, id);
+    if (type == nullptr || type->kind != TYPE_KIND_MAP_PENDING) {
+        return UINT32_MAX;
+    }
+    return type->pending_id;
 }
 
 type_id_t type_closure(type_table_t *table, const type_id_t *params,
@@ -263,6 +378,41 @@ const result_sig_t *type_result_sig(const type_table_t *table, type_id_t id) {
     return &table->results.items[type->result_id];
 }
 
+type_id_t type_option(type_table_t *table, type_id_t elem) {
+    if (table == nullptr || table->arena == nullptr ||
+        elem == TYPE_NONE || elem == TYPE_UNIT || elem == TYPE_NEVER ||
+        type_is_sentinel(elem)) {
+        return TYPE_NONE;
+    }
+    return type_intern(table, (type_t){.kind = TYPE_KIND_OPTION, .elem_type = elem});
+}
+
+type_id_t type_find_option(const type_table_t *table, type_id_t elem) {
+    if (table == nullptr) {
+        return TYPE_NONE;
+    }
+    for (size_t i = 0; i < table->types.len; i++) {
+        const type_t *t = &table->types.items[i];
+        if (t->kind == TYPE_KIND_OPTION && t->elem_type == elem) {
+            return (type_id_t)i;
+        }
+    }
+    return TYPE_NONE;
+}
+
+bool type_is_option(const type_table_t *table, type_id_t id) {
+    const type_t *type = type_get(table, id);
+    return type != nullptr && type->kind == TYPE_KIND_OPTION;
+}
+
+type_id_t type_option_elem(const type_table_t *table, type_id_t id) {
+    const type_t *type = type_get(table, id);
+    if (type == nullptr || type->kind != TYPE_KIND_OPTION) {
+        return TYPE_NONE;
+    }
+    return type->elem_type;
+}
+
 type_id_t type_task(type_table_t *table, type_id_t ok, type_id_t err) {
     if (table == nullptr || table->arena == nullptr ||
         ok == TYPE_NONE || type_is_sentinel(ok) ||
@@ -319,7 +469,7 @@ type_id_t type_union(type_table_t *table, const type_id_t *variants, uint32_t nv
             }
             flat_cap += us->nvariants;
         } else if (v != TYPE_NONE && !type_is_sentinel(v) && !type_is_fn_pending(table, v) &&
-                   type_get(table, v) != nullptr) {
+                   !type_is_map_pending(table, v) && type_get(table, v) != nullptr) {
             flat_cap += 1;
         } else {
             return TYPE_NONE;
@@ -419,7 +569,8 @@ const union_sig_t *type_union_sig(const type_table_t *table, type_id_t id) {
 bool type_is_sum(const type_table_t *table, type_id_t id) {
     const type_t *type = type_get(table, id);
     return type != nullptr &&
-           (type->kind == TYPE_KIND_RESULT || type->kind == TYPE_KIND_UNION);
+           (type->kind == TYPE_KIND_RESULT || type->kind == TYPE_KIND_OPTION ||
+            type->kind == TYPE_KIND_UNION);
 }
 
 uint32_t type_union_variant_index(const type_table_t *table, type_id_t union_ty,
@@ -441,7 +592,7 @@ uint32_t type_sum_variant_count(const type_table_t *table, type_id_t id) {
     if (type == nullptr) {
         return 0;
     }
-    if (type->kind == TYPE_KIND_RESULT) {
+    if (type->kind == TYPE_KIND_RESULT || type->kind == TYPE_KIND_OPTION) {
         return 2;
     }
     if (type->kind == TYPE_KIND_UNION) {
@@ -462,6 +613,12 @@ type_id_t type_sum_variant_type(const type_table_t *table, type_id_t id, uint32_
             return TYPE_NONE;
         }
         return idx == 0 ? rs->ok : rs->err;
+    }
+    if (type->kind == TYPE_KIND_OPTION) {
+        if (idx >= 2) {
+            return TYPE_NONE;
+        }
+        return idx == 0 ? type->elem_type : TYPE_UNIT;
     }
     if (type->kind == TYPE_KIND_UNION) {
         const union_sig_t *us = type_union_sig(table, id);
@@ -617,6 +774,44 @@ const char *type_name(const type_table_t *table, type_id_t id, char *buf, size_t
         } else {
             snprintf(buf, size, "shape#%" PRIu32, type->shape_id);
         }
+    } else if (type->kind == TYPE_KIND_MAP_PENDING) {
+        snprintf(buf, size, "map(<pending#%" PRIu32 ">)", type->pending_id);
+    } else if (type->kind == TYPE_KIND_MAP) {
+        const map_sig_t *ms = type_map_sig(table, id);
+        if (ms == nullptr) {
+            snprintf(buf, size, "map(?)");
+        } else {
+            char kb[64];
+            char vb[64];
+            type_name(table, ms->key, kb, sizeof kb);
+            type_name(table, ms->val, vb, sizeof vb);
+            snprintf(buf, size, "map(%s, %s)", kb, vb);
+        }
+    } else if (type->kind == TYPE_KIND_TUPLE) {
+        const tuple_sig_t *ts = type_tuple_sig(table, id);
+        if (ts == nullptr) {
+            snprintf(buf, size, "(?)");
+        } else {
+            size_t pos = 0;
+            pos += (size_t)snprintf(buf + pos, size - pos, "(");
+            for (uint32_t i = 0; i < ts->nelems && pos + 1 < size; i++) {
+                if (i > 0) {
+                    pos += (size_t)snprintf(buf + pos, size - pos, ", ");
+                    if (pos >= size) pos = size - 1;
+                }
+                char eb[64];
+                type_name(table, ts->elems[i], eb, sizeof eb);
+                pos += (size_t)snprintf(buf + pos, size - pos, "%s", eb);
+                if (pos >= size) pos = size - 1;
+            }
+            if (pos + 1 < size) {
+                snprintf(buf + pos, size - pos, ")");
+            }
+        }
+    } else if (type->kind == TYPE_KIND_OPTION) {
+        char eb[64];
+        type_name(table, type->elem_type, eb, sizeof eb);
+        snprintf(buf, size, "option(%s)", eb);
     } else if (type->kind == TYPE_KIND_RESULT) {
         const result_sig_t *rs = type_result_sig(table, id);
         if (rs == nullptr) {

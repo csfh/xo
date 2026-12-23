@@ -385,9 +385,10 @@ resolve_t resolve_modules(arena_t *arena, const struct module_graph_t *mods,
     sc_propagate_fn_captures(&r);
     out.fns.items[0].nslots = main_fn.nslots;
     out.fns.items[0].falls_off = sc_walked_completes(&r, 0);
-    bool main_option = sc_report_option_shape(&r, &main_fn, 0, out.fns.items[0].falls_off);
+    bool main_opt = sc_report_script_option_shape(&r, &main_fn, out.fns.items[0].falls_off);
+    out.fns.items[0].is_option = false;
     out.fns.items[0].return_unsupported =
-        sc_fn_return_unsupported(&main_fn, out.fns.items[0].falls_off, main_option);
+        main_opt || sc_fn_return_unsupported(&main_fn, out.fns.items[0].falls_off);
     return out;
 }
 
@@ -443,8 +444,9 @@ resolve_t resolve_file(arena_t *arena, const ast_t *ast, diag_array_t *diags) {
     sc_propagate_fn_captures(&r);
     out.fns.items[0].nslots = main_fn.nslots;
     out.fns.items[0].falls_off = sc_walked_completes(&r, 0);
-    bool main_option = sc_report_option_shape(&r, &main_fn, 0, out.fns.items[0].falls_off);
+    bool main_opt = sc_report_script_option_shape(&r, &main_fn, out.fns.items[0].falls_off);
+    out.fns.items[0].is_option = false;
     out.fns.items[0].return_unsupported =
-        sc_fn_return_unsupported(&main_fn, out.fns.items[0].falls_off, main_option);
+        main_opt || sc_fn_return_unsupported(&main_fn, out.fns.items[0].falls_off);
     return out;
 }

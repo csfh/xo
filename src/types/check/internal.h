@@ -87,6 +87,7 @@ typedef struct effect_ctx_t {
     effect_exit_array_t ok_exits;
     effect_exit_array_t err_exits;
     spawned_handle_array_t spawned;
+    bool saw_none;
     bool saw_spawn_unknown;
     bool saw_unknown;
     bool saw_error;
@@ -151,6 +152,11 @@ typedef struct checker_t {
 
     /* Pending callable unification groups (resolved to TYPE_KIND_CLOSURE before return). */
     fn_group_array_t fn_groups;
+
+    /* Pending map specialization groups (resolved to TYPE_KIND_MAP before return). */
+    struct map_group_t *map_groups_items;
+    size_t map_groups_len;
+    size_t map_groups_cap;
 
     /* Per-`closure_id` spawned-error summary for indirect calls through erased closures. */
     closure_spawn_array_t closure_spawns;
@@ -287,6 +293,15 @@ void ck_sync_closure_spawns(checker_t *k);
 void ck_propagate_closure_spawns(checker_t *k, type_id_t closure_ty);
 void ck_closure_spawn_status(checker_t *k, type_id_t closure_ty, bool *out_err, bool *out_unk);
 void ck_finalize_fn_groups(checker_t *k);
+bool ck_is_map_like(const type_table_t *types, type_id_t ty);
+bool ck_is_valid_map_key(const type_table_t *types, type_id_t ty, uint32_t depth);
+type_id_t ck_map_make_pending(checker_t *k, node_id_t call_at, type_id_t hint);
+bool ck_map_query_kv(const checker_t *k, type_id_t mty, type_id_t *out_k, type_id_t *out_v);
+type_id_t ck_map_constrain_put(checker_t *k, node_id_t call_at, node_id_t key_node,
+                               node_id_t val_node, type_id_t mty, type_id_t kty, type_id_t vty);
+bool ck_map_constrain_lookup_key(checker_t *k, node_id_t key_node, type_id_t mty, type_id_t *io_kty);
+void ck_map_mark_needed(checker_t *k, type_id_t mty, node_id_t at, bool need_k, bool need_v);
+type_id_t ck_unify_map_types(checker_t *k, node_id_t at, type_id_t a, type_id_t b);
 bool ck_is_printable_type(const type_table_t *types, type_id_t ty);
 bool ck_sum_supports_eq(const checker_t *k, type_id_t ty);
 type_id_t ck_unify_shape_types(checker_t *k, type_id_t a, type_id_t b);
@@ -351,7 +366,7 @@ str_t ck_op_text(const checker_t *k, const ast_node_t *node);
 type_id_t ck_check_binary(checker_t *k, node_id_t id, const ast_node_t *node);
 type_id_t ck_check_unary(checker_t *k, node_id_t id, const ast_node_t *node);
 type_id_t ck_check_cast(checker_t *k, node_id_t id, const ast_node_t *node);
-type_id_t ck_check_call(checker_t *k, node_id_t id, const ast_node_t *node);
+type_id_t ck_check_call(checker_t *k, node_id_t id, const ast_node_t *node, type_id_t hint);
 void ck_check_block(checker_t *k, node_id_t id);
 void ck_fail_return(checker_t *k, fn_instance_t *inst);
 void ck_run_passes(checker_t *k, fn_instance_t *inst);

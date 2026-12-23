@@ -28,6 +28,7 @@ typedef struct effect_lower_ctx_t {
     bool bound;
     bool is_join;
     bool wraps_result;
+    bool wraps_option;
     uint32_t frame_id;      /* function-local join frame id when `is_join` */
     type_id_t owned_err_ty; /* joined err type of unjoined owned tasks, or TYPE_NEVER */
     type_id_t bound_ty;

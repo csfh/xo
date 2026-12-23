@@ -114,6 +114,145 @@ bool ir_verify_inst_mem(const ir_module_t *mod, const ir_fn_t *fn, ir_block_id_t
             *ok = false;
         }
         break;
+    case IR_MAP_NEW: {
+        const map_sig_t *ms = type_map_sig(mod->types, in->type);
+        if (ms == nullptr || type_is_sentinel(ms->key) || type_is_sentinel(ms->val) ||
+            ms->key == TYPE_NONE || ms->val == TYPE_NONE ||
+            ms->key == TYPE_UNIT || ms->val == TYPE_UNIT ||
+            !ir_verify_alloc_placement(in->map_new.kind, in->map_new.scope_id)) {
+            ir_verify_report(mod->arena, diags, "ir verify: fn %" PRIu32
+                      " map.new invalid type or placement", fn->id);
+            *ok = false;
+        }
+        break;
+    }
+    case IR_MAP_PUT:
+    case IR_MAP_GET:
+    case IR_MAP_REMOVE:
+    case IR_MAP_HAS:
+    case IR_MAP_LEN:
+    case IR_MAP_SEED:
+    case IR_MAP_HASH_KEY:
+    case IR_MAP_BUCKET_INDEX:
+    case IR_MAP_KEYS:
+    case IR_MAP_VALUES:
+    case IR_MAP_ENTRIES: {
+        const map_sig_t *ms = type_map_sig(mod->types, in->aux_type);
+        if (ms == nullptr || in->map_op.key_type != ms->key || in->map_op.val_type != ms->val) {
+            ir_verify_report(mod->arena, diags, "ir verify: fn %" PRIu32
+                      " map op %" PRIu32 " invalid map aux_type", fn->id, (uint32_t)in->op);
+            *ok = false;
+            break;
+        }
+        if (!ir_verify_check_val_use(mod, fn, b, def_bb, val_ty, in->map_op.map, in->aux_type,
+                                     diags, "map receiver")) {
+            *ok = false;
+        }
+        switch (in->op) {
+        case IR_MAP_PUT:
+            if (in->type != in->aux_type) {
+                ir_verify_report(mod->arena, diags, "ir verify: fn %" PRIu32
+                          " map.put result type mismatch", fn->id);
+                *ok = false;
+            }
+            if (!ir_verify_check_val_use(mod, fn, b, def_bb, val_ty, in->map_op.key, ms->key,
+                                         diags, "map.put key") ||
+                !ir_verify_check_val_use(mod, fn, b, def_bb, val_ty, in->map_op.val, ms->val,
+                                         diags, "map.put val")) {
+                *ok = false;
+            }
+            break;
+        case IR_MAP_GET:
+        case IR_MAP_REMOVE:
+            if (!type_is_option(mod->types, in->type) ||
+                type_option_elem(mod->types, in->type) != ms->val ||
+                in->map_op.val != IR_VAL_NONE) {
+                ir_verify_report(mod->arena, diags, "ir verify: fn %" PRIu32
+                          " map.get/remove invalid type or operands", fn->id);
+                *ok = false;
+            }
+            if (!ir_verify_check_val_use(mod, fn, b, def_bb, val_ty, in->map_op.key, ms->key,
+                                         diags, "map.get/remove key")) {
+                *ok = false;
+            }
+            break;
+        case IR_MAP_HAS:
+        case IR_MAP_HASH_KEY:
+        case IR_MAP_BUCKET_INDEX: {
+            type_id_t want_ret = in->op == IR_MAP_HAS
+                                     ? TYPE_BOOL
+                                     : (in->op == IR_MAP_HASH_KEY ? TYPE_UI64 : TYPE_I64);
+            if (in->type != want_ret || in->map_op.val != IR_VAL_NONE) {
+                ir_verify_report(mod->arena, diags, "ir verify: fn %" PRIu32
+                          " map query invalid result type or operands", fn->id);
+                *ok = false;
+            }
+            if (!ir_verify_check_val_use(mod, fn, b, def_bb, val_ty, in->map_op.key, ms->key,
+                                         diags, "map query key")) {
+                *ok = false;
+            }
+            break;
+        }
+        case IR_MAP_LEN:
+            if (in->type != TYPE_I64 || in->map_op.key != IR_VAL_NONE ||
+                in->map_op.val != IR_VAL_NONE) {
+                ir_verify_report(mod->arena, diags, "ir verify: fn %" PRIu32
+                          " map.len invalid type or operands", fn->id);
+                *ok = false;
+            }
+            break;
+        case IR_MAP_SEED: {
+            const result_sig_t *rs = type_result_sig(mod->types, in->type);
+            if (rs == nullptr || rs->ok != in->aux_type || rs->err != TYPE_STR) {
+                ir_verify_report(mod->arena, diags, "ir verify: fn %" PRIu32
+                          " map.seed invalid result type", fn->id);
+                *ok = false;
+            }
+            if (!ir_verify_check_val_use(mod, fn, b, def_bb, val_ty, in->map_op.key, TYPE_UI64,
+                                         diags, "map.seed k0") ||
+                !ir_verify_check_val_use(mod, fn, b, def_bb, val_ty, in->map_op.val, TYPE_UI64,
+                                         diags, "map.seed k1")) {
+                *ok = false;
+            }
+            break;
+        }
+        case IR_MAP_KEYS:
+            if (!type_is_list(mod->types, in->type) ||
+                type_list_elem(mod->types, in->type) != ms->key ||
+                in->map_op.key != IR_VAL_NONE || in->map_op.val != IR_VAL_NONE) {
+                ir_verify_report(mod->arena, diags, "ir verify: fn %" PRIu32
+                          " map.keys invalid type or operands", fn->id);
+                *ok = false;
+            }
+            break;
+        case IR_MAP_VALUES:
+            if (!type_is_list(mod->types, in->type) ||
+                type_list_elem(mod->types, in->type) != ms->val ||
+                in->map_op.key != IR_VAL_NONE || in->map_op.val != IR_VAL_NONE) {
+                ir_verify_report(mod->arena, diags, "ir verify: fn %" PRIu32
+                          " map.values invalid type or operands", fn->id);
+                *ok = false;
+            }
+            break;
+        case IR_MAP_ENTRIES: {
+            const tuple_sig_t *ts = type_is_list(mod->types, in->type)
+                                        ? type_tuple_sig(mod->types,
+                                                         type_list_elem(mod->types, in->type))
+                                        : nullptr;
+            if (ts == nullptr || ts->nelems != 2 || ts->elems[0] != ms->key ||
+                ts->elems[1] != ms->val || in->map_op.key != IR_VAL_NONE ||
+                in->map_op.val != IR_VAL_NONE) {
+                ir_verify_report(mod->arena, diags, "ir verify: fn %" PRIu32
+                          " map.entries invalid type or operands", fn->id);
+                *ok = false;
+            }
+            break;
+        }
+        default:
+            break;
+        }
+        break;
+    }
     case IR_STR_BUILD: {
         if (in->type != TYPE_STR ||
             !ir_verify_alloc_placement(in->str_build.kind, in->str_build.scope_id) ||

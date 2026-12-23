@@ -1,0 +1,14 @@
+some(30)
+none
+some(5)
+none
+|
+_
+|
+hit 30
+miss
+some(60)
+none
+ok(some("val:1,val:2"))
+ok(none)
+err("negative")

@@ -95,6 +95,7 @@ bool ir_compute_borrowed_params(arena_t *arena, const ir_module_t *mod,
                     break;
                 }
                 case IR_STRUCT_INIT:
+                case IR_TUPLE_INIT:
                     for (uint32_t k = 0; k < in->struct_init.arg_count; k++) {
                         ir_val_t av = fn->args.items[in->struct_init.arg_start + k];
                         if (av < fn->nvalues && vp[av] >= 0) {
@@ -142,6 +143,14 @@ bool ir_compute_borrowed_params(arena_t *arena, const ir_module_t *mod,
                 case IR_LIST_PUSH:
                     if (in->binop.rhs < fn->nvalues && vp[in->binop.rhs] >= 0) {
                         br[vp[in->binop.rhs]] = false;
+                    }
+                    break;
+                case IR_MAP_PUT:
+                    if (in->map_op.key < fn->nvalues && vp[in->map_op.key] >= 0) {
+                        br[vp[in->map_op.key]] = false;
+                    }
+                    if (in->map_op.val < fn->nvalues && vp[in->map_op.val] >= 0) {
+                        br[vp[in->map_op.val]] = false;
                     }
                     break;
                 default:

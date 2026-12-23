@@ -19,12 +19,13 @@
   (expr_stmt #12 6:1
     (call #14 6:1
       (ident #13 6:1 "f")
-      (group #15 6:3
+      (tuple #15 6:3
         (ident #16 6:4 "x")
+        (number #17 6:7 "3")
       )
     )
   )
-  (expr_stmt #17 7:1
-    (error #18 7:1 "})\n")
+  (expr_stmt #18 7:1
+    (error #19 7:1 "})\n")
   )
 )

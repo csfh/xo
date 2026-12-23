@@ -86,7 +86,7 @@ collide at link or JIT time. A small uncached per-invocation glue object emits
 `xo.main_print`/`xo.main_bench` (JIT, only when `<main>` returns `str`, `[T]`,
 or a shape) or C `main()` (AOT).
 
-Entries live at `$XO_CACHE_DIR/v8/fn/<hh>/<64-hex>.o` (default
+Entries live at `$XO_CACHE_DIR/v13/fn/<hh>/<64-hex>.o` (default
 `$XDG_CACHE_HOME/xo` or `$HOME/.cache/xo`). Pass `--no-cache` or set
 `XO_NO_CACHE=1` to bypass the cache. `xo cache stats` reports both new `.o`
 entries and any leftover legacy `v1/*.xoc` files; `xo cache clear` deletes
@@ -141,31 +141,33 @@ distinct tuple of argument types (a *specialization*). It prints every
 instance with the type of each expression it checked; the format is
 documented at the top of `src/types/check.c`. Today the checker covers
 integers (`i8`..`i64`, `ui8`..`ui64`, `byte`), floats (`f32`, `f64`), `bool`,
-literal and interpolated strings (`str`), lists (`[T]`, indexing, `[]` append,
-`.len`, structural equality), inclusive integer ranges (`a..b` as `for-in`
-iterables), `for-in` loops, builtin `print(x)`, named shapes (`%`, `@`,
-`name{ ... }`, field access/assignment, methods, `.`), bindings, conditionals,
-loops, value/result/union matches, `&` effect blocks (`& { ... }` and
-`& name = { ... }`), `+` spawn and `-` join tasks, and direct/method calls,
-with no implicit conversions. Other constructs (byte strings, locators,
-anonymous objects, indexing `str`, option-shaped functions, and so on) are
+literal and interpolated strings (`str`), tuples (`(T0, T1, ...)`, `.0`/`.1`
+projection, destructuring), lists (`[T]`, indexing, `[]` append, `.len`,
+structural equality), hash maps (`/ std/collections/map`), inclusive integer
+ranges (`a..b` as `for-in` iterables), `for-in` loops, `/ std/io`
+(`io.print(x)`), named shapes (`%`, `@`, `name{ ... }`, field
+access/assignment, methods, `.`), bindings, conditionals, loops,
+value/option/result/union matches, `option(T)` functions, `&` effect blocks
+(`& { ... }` and `& name = { ... }`), `+` spawn and `-` join tasks, and
+direct/method calls, with no implicit conversions. Other constructs (byte
+strings, locators, anonymous `{ k: v }` objects, indexing `str`, and so on) are
 reported as not supported yet.
 
 The rules it enforces:
 
-- `^ value` returns. A bare `^` returns unit, and so does reaching the
-  end of the body, except in a function that also returns values, where
-  either would be "none" (option-shaped functions are not supported yet
-  and are reported once). At the top level `^` sets the process exit code
-  (`unit` -> `0`, integers -> value, anything else -> `1`) without printing.
+- `^ value` returns. In a function, mixing valued `^ expr` with a bare `^` or
+  falling off the end produces `option(T)` (or `result(option(T), Err)` when
+  combined with `!`); values print as `some(v)` or `none`, match via `|` with
+  both `$ v { ... }` and `: { ... }` arms, and support structural `==`/`!=`.
+  Top-level scripts remain non-option (`^` sets the process exit code: `unit`
+  -> `0`, integers -> value, anything else -> `1`, without printing).
 - A return type is inferred from the `^` values using a simple fixpoint
   pass. The first concrete `^` sets the type and every other `^` must
   match it; untagged integer literals adopt that type (defaulting to
   `i64` if no concrete `^` decides it). If a function's return type
   still cannot be determined after the fixpoint settles (for example
   `^ f()`), it is reported once as "cannot infer" and gets an error type
-  so callers do not cascade. A call to an option-shaped function is an
-  error whatever its arguments.
+  so callers do not cascade.
 - Nested functions and lambdas capture outer `$`, `~`, and parameter
   bindings by value at closure creation time, including transitive
   captures through enclosing functions. Later `~` reassignments outside
@@ -232,6 +234,34 @@ The rules it enforces:
   `~ obj.f[] = v` and `~ .f[i] = v` follow the normal field-write mutability
   rules. Lists support structural `==`/`!=`/`===`/`!==` (except lists of
   shapes). Indexing a `str` is not supported yet.
+- Tuples (`(T0, T1, ...)`) are immutable stack value types of two or more
+  elements (no trailing comma; single `(expr)` remains grouping). Elements are
+  projected by 0-based index (`t.0`, `t.1`, nested `t.0.1`) or destructured via
+  `$ (a, b) = expr`, `~ (a, b) = expr` (declaring new mutable bindings or
+  reassigning existing `~`/parameter bindings), and `* (k, v): xs { ... }`,
+  with `_` discard and nested patterns (`#` constant destructuring is rejected).
+  Tuples print/interpolate as `(e0, e1)` (with strings quoted), support
+  element-wise structural `==`/`!=`/`===`/`!==`, and may be used as map keys
+  when all element types are valid map keys.
+- Hash maps (`/ std/collections/map`) are reference-semantic heap objects
+  (`xo_map_t`: compact insertion-ordered entry table plus a power-of-two
+  open-addressed index table hashed with kind-tagged SipHash-2-4; there is no
+  map-literal syntax, keeping `{ k: v }` reserved for objects). `$ m = map.make()`
+  specializes per call site from key/value operations in the checker's fixpoint
+  pass (an untouched empty map settles to `map(i64, i64)`), and
+  `map.from_indexed(xs)` keys a list by `i64` index. Valid keys are integers,
+  `bool`, `str`, tuples of valid keys, and unions of valid keys (mixed keys such
+  as `1` and `'1'` on one map widen `K` automatically and stay distinct).
+  Methods: `m.put(k, v)` (fluent, returns `m`), `m.get(k)` -> `option(V)`,
+  `m.remove(k)` -> `option(V)`, `m.has(k)` -> `bool`, `m.len()` -> `i64`,
+  `m.is_empty()` -> `bool`, `m.seed(k0, k1)` -> `result(map(K, V), str)`
+  (`ok(m)` when empty, `err("cannot reseed non-empty map")` otherwise),
+  `m.keys()` -> `[K]`, `m.values()` -> `[V]`, `m.entries()` / `m.to_list()` ->
+  `[(K, V)]`, `m.hash_key(k)` -> `ui64`, and `m.bucket_index(k)` -> `i64`.
+  Maps allocate in the enclosing region when non-escaping without RC elements
+  and promote to RC otherwise, print/interpolate in deterministic insertion
+  order (`map{}` / `map{ "a": 1, "b": 2 }`), and support order-independent
+  structural `==`/`!=`/`===`/`!==` when `V` is comparable.
 - Inclusive integer ranges (`a..b`) are valid only as `for-in` iterables;
   descending ranges iterate zero times, and iteration guards against overflow
   at the integer type's maximum (`cur < end` before incrementing).
@@ -259,15 +289,18 @@ The rules it enforces:
   (override with `XO_STD_DIR`). `/ runtime` is restricted to embedded `std/`
   sources. There is no free `print`; import `/ std/io` and call `io.print(x)`.
 - `&` effect blocks (`& { ... }` and `& name = { ... }`) create a nested scope
-  that auto-unwraps calls and method calls of type `result(Ok, Err)` in `$`
-  bindings, `~` assignments, expression statements, and `^` operands, stopping
-  at the first error. Inside an effect block, `^` and `!` end the block rather
+  that auto-unwraps calls and method calls of type `result(Ok, Err)`,
+  `option(T)`, and `result(option(T), Err)` in `$` bindings, `~` assignments,
+  expression statements, and `^` operands, stopping at the first error or
+  `none` (producing `none` for option-only blocks or `ok(none)` when combined
+  with `result`). Inside an effect block, `^` and `!` end the block rather
   than the enclosing function (falling off the end succeeds with unit). A bound
   block binds `name` immutably after the block: to the success type if it cannot
-  fail, to the error type if it has no success exit, or to `result(Ok, Err)`
-  whenever both success and error exits exist (even when `Ok` and `Err` are the
-  same type, with union `Ok` or `Err` when multiple types occur). An unbound
-  block propagates failure to the nearest enclosing effect block, as a `!` of
+  fail, to the error type if it has no success exit, to `option(T)` when only
+  `option` short-circuits occur, or to `result(Ok, Err)` whenever both success
+  and error exits exist (even when `Ok` and `Err` are the same type, with union
+  `Ok` or `Err` when multiple types occur). An unbound block propagates failure
+  to the nearest enclosing effect block, as a `!` (or bare `^` for `option`) of
   the enclosing function, or to stderr with exit status 1 at the top level.
 - `+` spawn and `-` join tasks run concurrently on a lazy pthread worker pool
   (`min(online CPUs, 8)`, bounded queue with inline helping to avoid deadlock):
@@ -477,14 +510,14 @@ src/cli/       subcommand implementations (`io`, `cmds`, `pipeline`, `run`, `bui
 src/report.c   human-readable and JSON printers for profiling and `xo bench`
 src/base/      arena allocator, string slices, growable arrays, hash map, BLAKE3 (`blake3`), monotonic timer (`time.h`)
 src/cache/     per-function content-addressed on-disk `.o` cache, and proven verdicts (`cache`)
-src/smt/       SMT-LIB2 verifier behind `xo verify`: `sorts`, `effects`, `encode`, `inst`, `calls`, `solver`
+src/smt/       SMT-LIB2 verifier behind `xo verify`: `sorts`, `effects`, `encode`, `inst`, `calls`, `run`, `solver`
 src/modules/   module loader (`loader/{io,resolve,loader}`), and C23 `#embed` stdlib (`std_embed`)
-std/           versioned xo standard library (`std/io.xo`, `std/str.xo`, `std/time.xo`)
+std/           versioned xo standard library (`std/io.xo`, `std/str.xo`, `std/time.xo`, `std/collections/map.xo`)
 src/syntax/    `lexer/{lexer,scan}`, `parser/{parser,nodes,expr,stmt}`, and `ast`
 src/types/     `types/{types,literal,string}`, `scope/{table,expr,const,stmt,scope,interp,reach,shapes}`, `check/{sym,expr,expr_list,stmt,specialize,diag,interp,print,shapes,methods,check}` (umbrella headers stay at `src/types/{types,scope,check}.h`)
 src/ir/        `ir/{types,inst,module}.h` (re-exported by `ir.h`), `lower/`, `region/`, `rc/`, `borrow`, `presize`, `inline/`, `bounds/`, `hash/`, `verify/`, and `print`
-src/llvmgen/   `emit/{types,inst,inst_heap,fn,object}`, `ops`, `print/{fmt,compound}`, `inline_list`, `inline_rc`, `jit/{jit,exec}`, `hotswap/{slots,reload,hotswap}`, and `aot`
-runtime/       standalone C23 runtime (`xo_print`, `xo_alloc`, `xo_list`, `xo_strbuf`, `xo_mem`, `xo_rt_hotswap`, `xo_task`, public `xo_rt.h`)
+src/llvmgen/   `emit/{types,inst,inst_heap,inst_map,fn,object}`, `ops`, `print/{fmt,compound}`, `inline_list`, `inline_rc`, `jit/{jit,exec}`, `hotswap/{slots,reload,hotswap}`, and `aot`
+runtime/       standalone C23 runtime (`xo_print`, `xo_alloc`, `xo_list`, `xo_map`, `xo_strbuf`, `xo_mem`, `xo_rt_hotswap`, `xo_task`, public `xo_rt.h`)
 tests/unit/    unit tests mirroring every `.c` file under `src/` and `runtime/` (`tests/unit/<dir>/<name>.c`)
 tests/golden/  golden test suites and fixtures (`lex`, `parse`, `check`, `ir`, `emit`, `run`, `verify`, `*.sh`)
 tests/         shared harness (`test.h`, `run_suites.sh`) and CLI/cache/watch/mem_limit/verify integration tests (`{cli,cache,watch,mem_limit,verify}.sh`); the verify ones that need a solver are skipped without `z3`

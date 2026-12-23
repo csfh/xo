@@ -1,0 +1,98 @@
+shape pt
+  ~ field x: i64 (default)
+instance 0 <main>() -> unit
+  #19 bind_item: <error>
+  #20 tuple: (i64, i64)
+  #21 number: i64
+  #22 number: i64
+  #24 bind_item: fn#26 $ sym 8 check_float_key slot 4:2
+  #26 function: fn#26
+  #43 bind_item: fn#45 $ sym 9 check_list_key slot 4:3
+  #45 function: fn#45
+  #64 bind_item: fn#66 $ sym 10 check_shape_key slot 4:4
+  #66 function: fn#66
+  #86 bind_item: fn#88 $ sym 11 check_bad_seed slot 4:5
+  #88 function: fn#88
+  #115 bind_item: fn#117 $ sym 12 check_empty_get slot 4:6
+  #117 function: fn#117
+  #135 bind_item: fn#137 $ sym 13 opt_fn slot 4:7
+  #137 function: fn#137
+  #148 bind_item: fn#150 $ sym 14 check_opt_match slot 4:8
+  #150 function: fn#150
+  #164 ident: fn#26 sym 8 check_float_key
+  #165 call: unit -> instance 1
+  #167 ident: fn#45 sym 9 check_list_key
+  #168 call: unit -> instance 2
+  #170 ident: fn#66 sym 10 check_shape_key
+  #171 call: unit -> instance 3
+  #173 ident: fn#88 sym 11 check_bad_seed
+  #174 call: unit -> instance 4
+  #176 ident: fn#117 sym 12 check_empty_get
+  #177 call: unit -> instance 5
+  #179 ident: fn#150 sym 14 check_opt_match
+  #180 call: unit -> instance 6
+  #186 bind_item: fn#188 $ sym 1 make slot 0:0
+  #188 function: fn#188
+  #196 bind_item: fn#198 $ sym 2 from_indexed slot 0:1
+  #198 function: fn#198
+instance 1 check_float_key() -> unit
+  #29 bind_item: map(i64, i64) $ sym 15 m slot 5:0
+  #32 field: fn#188
+  #34 call: map(i64, i64)
+  #36 ident: map(i64, i64) sym 15 m
+  #39 call: <error>
+  #40 number: f64
+  #41 number: i64
+instance 2 check_list_key() -> unit
+  #48 bind_item: map(i64, i64) $ sym 16 m slot 6:0
+  #51 field: fn#188
+  #53 call: map(i64, i64)
+  #55 ident: map(i64, i64) sym 16 m
+  #58 call: <error>
+  #59 list: [i64]
+  #60 number: i64
+  #61 number: i64
+  #62 number: i64
+instance 3 check_shape_key() -> unit
+  #69 bind_item: map(i64, i64) $ sym 17 m slot 7:0
+  #72 field: fn#188
+  #74 call: map(i64, i64)
+  #76 ident: map(i64, i64) sym 17 m
+  #79 call: <error>
+  #83 named_struct: pt
+  #84 number: i64
+instance 4 check_bad_seed() -> unit
+  #91 bind_item: map(str, i64) $ sym 18 m slot 8:0
+  #94 field: fn#188
+  #96 call: map(str, i64)
+  #98 ident: map(str, i64) sym 18 m
+  #101 call: map(str, i64)
+  #102 string: str
+  #103 number: i64
+  #105 bind_item: <error> $ sym 19 r slot 8:1
+  #107 ident: map(str, i64) sym 18 m
+  #110 call: <error>
+  #111 number: <error>
+  #112 unary: <error>
+  #113 number: ui64
+instance 5 check_empty_get() -> unit
+  #120 bind_item: <error> $ sym 20 m slot 9:0
+  #123 field: fn#188
+  #125 call: <error>
+  #127 bind_item: <unknown> $ sym 21 v slot 9:1
+  #129 ident: <error> sym 20 m
+  #132 call: <unknown>
+  #133 string: str
+instance 6 check_opt_match() -> unit
+  #153 ident: fn#137 sym 13 opt_fn
+  #154 call: option(i64) -> instance 7
+  #155 number: i64
+  #157 ident: i64 param sym 23 v slot 13:0
+  #160 bind_item: i64 $ sym 24 x slot 13:1
+  #162 ident: i64 sym 23 v
+instance 7 opt_fn(i64) -> option(i64)
+  #138 ident: i64 param sym 22 n slot 10:0
+  #141 ident: i64 sym 22 n
+  #142 number: i64
+  #143 binary: bool
+  #146 ident: i64 sym 22 n

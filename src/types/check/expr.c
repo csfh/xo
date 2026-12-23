@@ -101,9 +101,22 @@ type_id_t ck_check_binary(checker_t *k, node_id_t id, const ast_node_t *node) {
                 }
                 return failed;
             }
-            if (type_is_sum(&k->c->types, sides[i]) && !ck_sum_supports_eq(k, sides[i])) {
+            if ((type_is_sum(&k->c->types, sides[i]) ||
+                 type_is_tuple(&k->c->types, sides[i]) ||
+                 ck_is_map_like(&k->c->types, sides[i])) &&
+                !ck_sum_supports_eq(k, sides[i])) {
                 REPORT(k, id, "operator '%.*s' is not supported on %s (contains non-comparable variant)",
                        STR_ARG(op), ck_tname(k, sides[i], a));
+                return failed;
+            }
+        }
+        if (ck_is_map_like(&k->c->types, left) && ck_is_map_like(&k->c->types, right) &&
+            left != right) {
+            type_id_t um = ck_unify_map_types(k, id, left, right);
+            if (um != TYPE_ERROR) {
+                left = um;
+                right = um;
+            } else {
                 return failed;
             }
         }
@@ -203,7 +216,8 @@ type_id_t ck_check_cast(checker_t *k, node_id_t id, const ast_node_t *node) {
 }
 
 
-static type_id_t check_call_at(checker_t *k, node_id_t id, const ast_node_t *node, size_t base) {
+static type_id_t check_call_at(checker_t *k, node_id_t id, const ast_node_t *node, size_t base,
+                               type_id_t hint) {
     if ((k->c->names.flags[id] & RESOLVE_F_BUILTIN_PRINT) != 0) {
         node_list_t args = ast_kids(k->c->ast, id);
         for (uint32_t i = 0; i < args.len; i++) {
@@ -254,6 +268,16 @@ static type_id_t check_call_at(checker_t *k, node_id_t id, const ast_node_t *nod
             (void)ck_check_expr(k, args.items[i]);
         }
         return TYPE_I64;
+    }
+    if ((k->c->names.flags[id] & RESOLVE_F_MAP_MAKE) != 0) {
+        node_list_t args = ast_kids(k->c->ast, id);
+        for (uint32_t i = 0; i < args.len; i++) {
+            (void)ck_check_expr(k, args.items[i]);
+        }
+        if (args.len != 0) {
+            REPORT(k, id, "'runtime.map_make' expects 0 arguments, got %u", args.len);
+        }
+        return ck_map_make_pending(k, id, hint);
     }
     const ast_node_t *callee_node = ast_get(k->c->ast, node->a);
     if (callee_node != nullptr &&
@@ -394,6 +418,9 @@ static type_id_t check_call_at(checker_t *k, node_id_t id, const ast_node_t *nod
         ck_saw_unknown(k);
         return TYPE_UNKNOWN;
     }
+    if (info->is_map_make && args.len == 0) {
+        return ck_map_make_pending(k, id, hint);
+    }
     fn_instance_t *callee_inst = ck_specialize(k, id, fn, types, args.len);
     if (callee_inst == nullptr) {
         return TYPE_ERROR;
@@ -416,9 +443,9 @@ static type_id_t check_call_at(checker_t *k, node_id_t id, const ast_node_t *nod
  * Checks call `id`. Its argument types sit on top of k->arg_types while it
  * is checked and are given back as it returns, whichever way it returns.
  */
-type_id_t ck_check_call(checker_t *k, node_id_t id, const ast_node_t *node) {
+type_id_t ck_check_call(checker_t *k, node_id_t id, const ast_node_t *node, type_id_t hint) {
     size_t base = k->arg_types.len;
-    type_id_t result = check_call_at(k, id, node, base);
+    type_id_t result = check_call_at(k, id, node, base, hint);
     k->arg_types.len = base;
     return result;
 }

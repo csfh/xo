@@ -90,8 +90,23 @@ const char *lg_fmt_error(arena_t *arena, const char *fmt, ...);
 [[gnu::format(printf, 2, 3)]]
 void lg_fail(gen_t *g, const char *fmt, ...);
 const char *lg_take_llvm_error(arena_t *arena, LLVMErrorRef err, const char *prefix);
+typedef struct lg_map_layout_t {
+    uint64_t key_sz;
+    uint64_t key_al;
+    uint64_t val_sz;
+    uint64_t val_al;
+    uint64_t entry_al;
+    uint64_t key_off;
+    uint64_t val_off;
+    uint64_t entry_sz;
+} lg_map_layout_t;
+
 unsigned lg_type_bits(type_id_t id);
 LLVMTypeRef lg_llvm_list_header_type(LLVMContextRef ctx);
+LLVMTypeRef lg_llvm_map_header_type(LLVMContextRef ctx);
+lg_map_layout_t lg_compute_map_layout_raw(LLVMContextRef ctx, const type_table_t *types,
+                                          const shape_info_array_t *shapes, uint32_t nshapes,
+                                          type_id_t map_ty);
 LLVMTypeRef lg_llvm_type_of_raw(LLVMContextRef ctx, const type_table_t *types,
                                 const shape_info_array_t *shapes, type_id_t id);
 void lg_llvm_type_size_align(LLVMTypeRef t, uint64_t *size_out, uint64_t *align_out);
@@ -128,6 +143,7 @@ bool lg_emit_module_to_bytes(arena_t *arena, llvmgen_result_t *res,
                              xo_profile_t *prof);
 
 /* ops.c */
+LLVMValueRef lg_emit_eq(gen_t *g, LLVMValueRef lhs, LLVMValueRef rhs, type_id_t ty, bool negate);
 LLVMValueRef lg_emit_cast(gen_t *g, LLVMValueRef val, type_id_t src, type_id_t dst);
 LLVMValueRef lg_emit_binary_op(gen_t *g, token_kind_t op, LLVMValueRef lhs, LLVMValueRef rhs,
                                type_id_t ty);
@@ -160,6 +176,11 @@ LLVMTypeRef lg_llvm_closure_type(LLVMContextRef ctx);
 LLVMTypeRef lg_build_env_type(gen_t *g, const ir_fn_t *target);
 LLVMValueRef lg_get_env_drop_fn(gen_t *g, uint32_t target_id);
 LLVMValueRef lg_get_val_drop_fn(gen_t *g, type_id_t ty);
+LLVMValueRef lg_get_val_retain_fn(gen_t *g, type_id_t ty);
+LLVMValueRef lg_get_map_drop_fn(gen_t *g, type_id_t map_ty);
+LLVMValueRef lg_get_map_key_hash_fn(gen_t *g, type_id_t key_ty);
+LLVMValueRef lg_get_map_key_eq_fn(gen_t *g, type_id_t key_ty);
+bool lg_emit_map_inst(gen_t *g, const ir_inst_t *in, LLVMValueRef *out_val);
 uint64_t lg_type_hash(const gen_t *g, type_id_t tid);
 uint64_t lg_type_max_leaf_size(gen_t *g, type_id_t ty);
 LLVMValueRef lg_get_task_runner(gen_t *g, uint32_t target_id);

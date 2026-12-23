@@ -204,6 +204,7 @@ bool region_compute_call_summaries(arena_t *arena, const ir_module_t *mod,
                             }
                             break;
                         case IR_FIELD_GET:
+                        case IR_TUPLE_GET:
                             if (in->result < fn->nvalues && in->field_get.base < fn->nvalues) {
                                 local_changed |= bitset_or(&vt[in->result * nw],
                                                            &vt[in->field_get.base * nw], nw);
@@ -216,6 +217,7 @@ bool region_compute_call_summaries(arena_t *arena, const ir_module_t *mod,
                             }
                             break;
                         case IR_STRUCT_INIT:
+                        case IR_TUPLE_INIT:
                             for (uint32_t k = 0; k < in->struct_init.arg_count; k++) {
                                 ir_val_t av = fn->args.items[in->struct_init.arg_start + k];
                                 changed |= mark_taint_escaping(fn, vt, nw, av,
@@ -242,6 +244,41 @@ bool region_compute_call_summaries(arena_t *arena, const ir_module_t *mod,
                                                            out->param_escapes[f]);
                             if (ir_type_is_rc_capable(mod, in->aux_type)) {
                                 changed |= mark_taint_escaping(fn, vt, nw, in->binop.lhs,
+                                                               out->param_escapes[f]);
+                            }
+                            break;
+                        case IR_MAP_PUT:
+                            if (in->result < fn->nvalues && in->map_op.map < fn->nvalues) {
+                                local_changed |= bitset_or(&vt[in->result * nw],
+                                                           &vt[in->map_op.map * nw], nw);
+                            }
+                            changed |= mark_taint_escaping(fn, vt, nw, in->map_op.key,
+                                                           out->param_escapes[f]);
+                            changed |= mark_taint_escaping(fn, vt, nw, in->map_op.val,
+                                                           out->param_escapes[f]);
+                            if (ir_type_is_rc_capable(mod, in->map_op.key_type) ||
+                                ir_type_is_rc_capable(mod, in->map_op.val_type)) {
+                                changed |= mark_taint_escaping(fn, vt, nw, in->map_op.map,
+                                                               out->param_escapes[f]);
+                            }
+                            break;
+                        case IR_MAP_SEED:
+                        case IR_MAP_GET:
+                        case IR_MAP_REMOVE:
+                            if (in->result < fn->nvalues && in->map_op.map < fn->nvalues) {
+                                local_changed |= bitset_or(&vt[in->result * nw],
+                                                           &vt[in->map_op.map * nw], nw);
+                            }
+                            break;
+                        case IR_MAP_KEYS:
+                        case IR_MAP_VALUES:
+                        case IR_MAP_ENTRIES:
+                            if (in->result < fn->nvalues && in->map_op.map < fn->nvalues) {
+                                local_changed |= bitset_or(&vt[in->result * nw],
+                                                           &vt[in->map_op.map * nw], nw);
+                            }
+                            if (ir_type_is_rc_capable(mod, type_list_elem(mod->types, in->type))) {
+                                changed |= mark_taint_escaping(fn, vt, nw, in->map_op.map,
                                                                out->param_escapes[f]);
                             }
                             break;

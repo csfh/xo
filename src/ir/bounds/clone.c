@@ -257,6 +257,28 @@ bool bounds_clone_loop_unchecked(arena_t *arena, ir_fn_t *fn,
                 in.unop.operand = RM(in.unop.operand);
                 break;
             case IR_NOW_MS:
+            case IR_MAP_NEW:
+                break;
+            case IR_MAP_PUT:
+            case IR_MAP_GET:
+            case IR_MAP_REMOVE:
+            case IR_MAP_HAS:
+            case IR_MAP_LEN:
+            case IR_MAP_SEED:
+            case IR_MAP_HASH_KEY:
+            case IR_MAP_BUCKET_INDEX:
+            case IR_MAP_KEYS:
+            case IR_MAP_VALUES:
+            case IR_MAP_ENTRIES:
+                if (in.map_op.map != IR_VAL_NONE) {
+                    in.map_op.map = RM(in.map_op.map);
+                }
+                if (in.map_op.key != IR_VAL_NONE) {
+                    in.map_op.key = RM(in.map_op.key);
+                }
+                if (in.map_op.val != IR_VAL_NONE) {
+                    in.map_op.val = RM(in.map_op.val);
+                }
                 break;
             case IR_LIST_GET:
             case IR_LIST_PUSH:
@@ -277,6 +299,7 @@ bool bounds_clone_loop_unchecked(arena_t *arena, ir_fn_t *fn,
             case IR_STORE_SLOT:
                 in.slot_op.val = RM(in.slot_op.val);
                 break;
+            case IR_TUPLE_GET:
             case IR_FIELD_GET:
                 in.field_get.base = RM(in.field_get.base);
                 break;
@@ -297,6 +320,7 @@ bool bounds_clone_loop_unchecked(arena_t *arena, ir_fn_t *fn,
                 in.list_new.arg_start = start;
                 break;
             }
+            case IR_TUPLE_INIT:
             case IR_STRUCT_INIT: {
                 uint32_t start = (uint32_t)fn->args.len;
                 uint32_t orig_start = in.struct_init.arg_start;

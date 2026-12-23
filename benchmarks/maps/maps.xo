@@ -1,0 +1,48 @@
+; Scaled hash map benchmark: insert, overwrite, lookup, and remove 100,000 keys.
+
+/ std/io
+/ std/collections/map
+
+$ n = 100000
+$ m = map.make()
+
+* i: 0..n - 1 {
+  $ k = (i * 2654435761) % 1000003
+  m.put(k, i * 3 + 1)
+  ? i % 2 == 0 {
+    m.put(k, i * 5 + 7)
+  }
+}
+
+~ sum1 = 0
+* i: 0..n - 1 {
+  $ k = (i * 2654435761) % 1000003
+  | m.get(k) {
+    $ v {
+      ~ sum1 = sum1 + v
+    }
+    : {
+    }
+  }
+}
+
+* i: 0..n - 1 {
+  ? i % 3 == 0 {
+    $ k = (i * 2654435761) % 1000003
+    m.remove(k)
+  }
+}
+
+~ sum2 = 0
+* i: 0..n - 1 {
+  $ k = (i * 2654435761) % 1000003
+  | m.get(k) {
+    $ v {
+      ~ sum2 = sum2 + v
+    }
+    : {
+    }
+  }
+}
+
+io.print("maps n={n}: sum1={sum1} sum2={sum2} len={m.len()}")

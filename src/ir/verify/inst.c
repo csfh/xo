@@ -69,6 +69,18 @@ bool ir_verify_inst(const ir_module_t *mod, const ir_fn_t *fn, ir_block_id_t b,
     case IR_LIST_SET:
     case IR_LIST_PUSH:
     case IR_LIST_RESERVE:
+    case IR_MAP_NEW:
+    case IR_MAP_PUT:
+    case IR_MAP_GET:
+    case IR_MAP_REMOVE:
+    case IR_MAP_HAS:
+    case IR_MAP_LEN:
+    case IR_MAP_SEED:
+    case IR_MAP_HASH_KEY:
+    case IR_MAP_BUCKET_INDEX:
+    case IR_MAP_KEYS:
+    case IR_MAP_VALUES:
+    case IR_MAP_ENTRIES:
     case IR_STR_BUILD:
     case IR_CLOSURE_NEW:
         (void)ir_verify_inst_mem(mod, fn, b, in, def_bb, val_ty, diags, &produces_val, &ok);
@@ -151,6 +163,44 @@ bool ir_verify_inst(const ir_module_t *mod, const ir_fn_t *fn, ir_block_id_t b,
             }
         }
         break;
+    case IR_TUPLE_INIT: {
+        const tuple_sig_t *ts = type_tuple_sig(mod->types, in->type);
+        if (ts == nullptr || in->struct_init.arg_count != ts->nelems ||
+            in->struct_init.arg_start > fn->args.len ||
+            in->struct_init.arg_count > fn->args.len - in->struct_init.arg_start) {
+            ir_verify_report(mod->arena, diags, "ir verify: fn %" PRIu32
+                             " tuple.init invalid type/arity", fn->id);
+            ok = false;
+            break;
+        }
+        for (uint32_t f = 0; f < ts->nelems; f++) {
+            ir_val_t fv = fn->args.items[in->struct_init.arg_start + f];
+            if (!ir_verify_check_val_use(mod, fn, b, def_bb, val_ty, fv, ts->elems[f], diags,
+                                         "tuple.init")) {
+                ok = false;
+            }
+        }
+        break;
+    }
+    case IR_TUPLE_GET: {
+        const tuple_sig_t *ts = type_tuple_sig(mod->types, in->aux_type);
+        if (ts == nullptr || in->field_get.field_index >= ts->nelems) {
+            ir_verify_report(mod->arena, diags, "ir verify: fn %" PRIu32
+                             " tuple.get invalid tuple/index", fn->id);
+            ok = false;
+            break;
+        }
+        if (in->type != ts->elems[in->field_get.field_index]) {
+            ir_verify_report(mod->arena, diags, "ir verify: fn %" PRIu32
+                             " tuple.get result type mismatch", fn->id);
+            ok = false;
+        }
+        if (!ir_verify_check_val_use(mod, fn, b, def_bb, val_ty, in->field_get.base,
+                                     in->aux_type, diags, "tuple.get")) {
+            ok = false;
+        }
+        break;
+    }
     case IR_STRUCT_INIT: {
         shape_id_t sid = in->struct_init.shape;
         if (mod->shapes == nullptr || sid == SHAPE_NONE || sid >= mod->shapes->len) {

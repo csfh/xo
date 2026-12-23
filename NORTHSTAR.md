@@ -117,21 +117,29 @@ statement     = tildeStmt | binding | shape | conditional | jump | loop
 (* Assignments and bindings.
    On leadTilde:
      - "." starts a receiver-field assignment.
+     - tuplePat followed by "=" starts a mutable tuple destructuring binding/reassignment.
      - ident followed by "." or "[" starts a named-target assignment.
      - ident followed by "=", ",", or statement end starts a mutable binding.
    An empty write index [] is append. A named base or a receiver field
-   path may take a write index (`obj[]`, `.a[]`). *)
+   path may take a write index (`obj[]`, `.a[]`).
+   Tuple destructuring (`tuplePat = expression`) is valid on `$` and `~`
+   bindings (not `#` constants), supporting `_` discard and nested patterns. *)
 tildeStmt     = leadTilde, ( fieldPath, [ writeIndex ], "=", nl, expression
+                           | tuplePat, "=", nl, expression, { ",", nl, bindItem }
                            | ident, ( writeTarget, "=", nl, expression
                                     | [ "=", nl, expression ], { ",", nl, bindItem } ) ) ;
 writeTarget   = fieldPath, [ writeIndex ] | writeIndex ;
 writeIndex    = "[", nl, [ expression, nl ], "]" ;
 fieldPath     = fieldAccess, { fieldAccess } ;
 fieldAccess   = ".", ident ;
+tupleAccess   = ".", digits, [ ".", digits ] ;
 path          = ident, { fieldAccess } ;
 
 binding       = ( leadDollar | leadHash ), bindItem, { ",", nl, bindItem } ;
-bindItem      = ident, [ "=", nl, expression ] ;
+bindItem      = ident, [ "=", nl, expression ]
+              | tuplePat, "=", nl, expression ;
+tuplePat      = "(", nl, patElem, nl, { ",", nl, patElem, nl }, ")" ;
+patElem       = ident | "_" | tuplePat ;
 shape         = leadPercent, ident, [ nl, invariantList ], nl, block
               | leadAt, ident, block ;
 
@@ -176,7 +184,7 @@ conditional   = leadQuestion, condExpr, block
               | leadColon, [ condExpr ], block ;
 jump          = leadBang, expression | leadCaret, [ expression ]
               | leadLt | leadGt ;
-loop          = leadStar, ( ident, ":", nl, condExpr | [ condExpr ] ),
+loop          = leadStar, ( ( ident | tuplePat ), ":", nl, condExpr | [ condExpr ] ),
                 [ nl, invariantList ], nl, block ;
 
 match         = leadPipe, condExpr, "{", nl, { arm, ( sep | ? at "}" ? ) }, "}" ;
@@ -252,7 +260,7 @@ widthTag      = "<", ident, ">" ;
 (* All postfix suffixes require the opening "(", ".", or "[" on the same line
    (no intervening newline). *)
 postfix(S)    = atom(S), { suffix } ;
-suffix        = arguments | fieldAccess | indexAccess ;
+suffix        = arguments | fieldAccess | tupleAccess | indexAccess ;
 indexAccess   = "[", nl, expression, nl, "]" ;
 arguments     = "(", nl, [ exprList ], ")" ;
 
@@ -282,7 +290,7 @@ function      = "(", nl, [ paramList ], ")", [ nl, contractList ], nl, block ;
 object        = "{", nl, [ field, nl, { ",", nl, field, nl } ], "}" ;
 field         = ident, ":", nl, expression ;
 list          = "[", nl, [ exprList ], "]" ;
-group         = "(", nl, expression, nl, ")" ;
+group         = "(", nl, expression, nl, [ ",", nl, exprList ], ")" ;
 receiver      = ".", [ ident ] ;
 
 (* 2. Lexical grammar

@@ -45,6 +45,28 @@ static bool emit_remapped(arena_t *arena, ir_fn_t *caller, ir_inst_t in,
         in.unop.operand = RM(in.unop.operand);
         break;
     case IR_NOW_MS:
+    case IR_MAP_NEW:
+        break;
+    case IR_MAP_PUT:
+    case IR_MAP_GET:
+    case IR_MAP_REMOVE:
+    case IR_MAP_HAS:
+    case IR_MAP_LEN:
+    case IR_MAP_SEED:
+    case IR_MAP_HASH_KEY:
+    case IR_MAP_BUCKET_INDEX:
+    case IR_MAP_KEYS:
+    case IR_MAP_VALUES:
+    case IR_MAP_ENTRIES:
+        if (in.map_op.map != IR_VAL_NONE) {
+            in.map_op.map = RM(in.map_op.map);
+        }
+        if (in.map_op.key != IR_VAL_NONE) {
+            in.map_op.key = RM(in.map_op.key);
+        }
+        if (in.map_op.val != IR_VAL_NONE) {
+            in.map_op.val = RM(in.map_op.val);
+        }
         break;
     case IR_LIST_GET:
     case IR_LIST_PUSH:
@@ -65,6 +87,7 @@ static bool emit_remapped(arena_t *arena, ir_fn_t *caller, ir_inst_t in,
     case IR_STORE_SLOT:
         in.slot_op.val = RM(in.slot_op.val);
         break;
+    case IR_TUPLE_GET:
     case IR_FIELD_GET:
         in.field_get.base = RM(in.field_get.base);
         break;
@@ -83,6 +106,7 @@ static bool emit_remapped(arena_t *arena, ir_fn_t *caller, ir_inst_t in,
         in.list_new.arg_start = start;
         break;
     }
+    case IR_TUPLE_INIT:
     case IR_STRUCT_INIT: {
         uint32_t start = (uint32_t)caller->args.len;
         for (uint32_t a = 0; a < in.struct_init.arg_count; a++) {

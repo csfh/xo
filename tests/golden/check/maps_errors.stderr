@@ -1,0 +1,13 @@
+tests/golden/check/maps_errors.xo:7:3: error: tuple destructuring is not allowed in '#' constant bindings
+tests/golden/check/maps_errors.xo:11:9: error: cannot use value of type f64 as a map key
+tests/golden/check/maps_errors.xo:49:1: note: in check_float_key(), called here
+tests/golden/check/maps_errors.xo:16:9: error: cannot use value of type [i64] as a map key
+tests/golden/check/maps_errors.xo:50:1: note: in check_list_key(), called here
+tests/golden/check/maps_errors.xo:21:9: error: cannot use value of type pt as a map key
+tests/golden/check/maps_errors.xo:51:1: note: in check_shape_key(), called here
+tests/golden/check/maps_errors.xo:27:16: error: cannot negate a value of unsigned type ui64
+tests/golden/check/maps_errors.xo:52:1: note: in check_bad_seed(), called here
+tests/golden/check/maps_errors.xo:32:9: error: cannot infer value type of empty map
+tests/golden/check/maps_errors.xo:53:1: note: in check_empty_get(), called here
+tests/golden/check/maps_errors.xo:42:3: error: non-exhaustive match on option(i64): missing ':' arm
+tests/golden/check/maps_errors.xo:54:1: note: in check_opt_match(), called here

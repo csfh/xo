@@ -28,6 +28,7 @@ constexpr uint32_t CHECK_MAX_NOTES = 8;
 constexpr uint8_t CHECK_F_EFFECT_RESULT = 1u << 0;  /* bound AST_EFFECT / AST_JOIN wraps exits in result(Ok, Err) */
 constexpr uint8_t CHECK_F_JOIN_UNWRAP = 1u << 1;    /* bound AST_JOIN handle auto-unwraps inside `&` */
 constexpr uint8_t CHECK_F_SPAWN_CHILD_ERR = 1u << 2; /* call-body AST_SPAWN callee can spawn unjoined fallible tasks */
+constexpr uint8_t CHECK_F_EFFECT_OPTION = 1u << 3;  /* bound AST_EFFECT wraps ok exits in option(T) */
 
 /*
  * Abstract identity of a function. Today it wraps the AST_FUNCTION node id
@@ -130,7 +131,10 @@ typedef struct fn_instance_t {
     /* True when this specialization can return an error (via `!` or unbound `&`). */
     bool has_err_return;
 
-    /* Inferred ok and err payload types when `has_err_return` is true. */
+    /* True when this specialization is option-shaped (bare `^`, fall-off, or unbound `&` option miss). */
+    bool is_option;
+
+    /* Inferred ok (or option inner) and err payload types when `has_err_return` or `is_option` is true. */
     type_id_t ok_type;
     type_id_t err_type;
 

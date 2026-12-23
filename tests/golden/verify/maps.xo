@@ -1,0 +1,133 @@
+; SMT verification tests for maps, tuples, and options.
+
+/ std/collections/map
+
+$ put_get_ok = (k, v) [
+  ^ . == v
+] {
+  $ m = map.make()
+  m.put(k, v)
+  | m.get(k) {
+    $ got {
+      ^ got
+    }
+    : {
+      ^ 0
+    }
+  }
+}
+
+$ tuple_option_ok = (a, b) [
+  ? a >= 0 && a < 1000 && b >= 0 && b < 1000,
+  ^ . == a + b
+] {
+  $ m = map.make()
+  m.put((a, 'k'), b)
+  & out = {
+    $ got = m.get((a, 'k'))
+    ^ a + got
+  }
+  | out {
+    $ s {
+      ^ s
+    }
+    : {
+      ^ -1
+    }
+  }
+}
+
+$ remove_seed_ok = () [
+  ^ .
+] {
+  $ m = map.make()
+  | m.seed(1, 2) {
+    $ ok_m {
+    }
+    ! err_s {
+      ^ _
+    }
+  }
+  m.put('a', 10)
+  m.remove('a')
+  ^ m.is_empty() && !m.has('a')
+}
+
+$ entry_map_fail = (m) [
+  ? m.len() > 0,
+  ^ . == 0
+] {
+  ? m.has('boom') {
+    ^ 1
+  }
+  ^ 0
+}
+
+$ card_spurious_unknown = (m) [
+  ? m.len() == 1,
+  ? m.has('a'),
+  ^ !m.has('b')
+] {
+  ^ m.has('b')
+}
+
+$ race_map_unknown = () [
+  ^ . == 1
+] {
+  $ m = map.make()
+  m.put('k', 0)
+  + h = {
+    m.put('k', 99)
+    ^ 0
+  }
+  m.put('k', 1)
+  ~ res = 0
+  | m.get('k') {
+    $ v {
+      ~ res = v
+    }
+    : {
+    }
+  }
+  - h
+  ^ res
+}
+
+$ put_and_read_one = (m) [
+  ^ . == 1
+] {
+  m.put('k', 1)
+  | m.get('k') {
+    $ v {
+      ^ v
+    }
+    : {
+      ^ 0
+    }
+  }
+}
+
+$ modular_race_map_unknown = () [
+  ^ . == 1
+] {
+  $ m = map.make()
+  + h = {
+    m.put('k', 99)
+    ^ 0
+  }
+  $ v = put_and_read_one(m)
+  - h
+  ^ v
+}
+
+put_get_ok('a', 7)
+tuple_option_ok(3, 4)
+remove_seed_ok()
+$ em = map.make()
+em.put('x', 1)
+entry_map_fail(em)
+$ cm = map.make()
+cm.put('a', 1)
+card_spurious_unknown(cm)
+race_map_unknown()
+modular_race_map_unknown()

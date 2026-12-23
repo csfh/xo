@@ -126,8 +126,8 @@ else
     fail "watch_clean_sigterm_exit: rc=$rc err=$(cat "$tmp_err")"
 fi
 
-# Verify v12/hs/ cache entries exist and `xo cache stats` / `clear` account for them.
-hs_count=$(find "$tmp_cache" -path '*/v12/hs/*' -name '*.o' | wc -l | tr -d ' ')
+# Verify v13/hs/ cache entries exist and `xo cache stats` / `clear` account for them.
+hs_count=$(find "$tmp_cache" -path '*/v13/hs/*' -name '*.o' | wc -l | tr -d ' ')
 XO_CACHE_DIR="$tmp_cache" "$BIN" cache stats >"$tmp_out" 2>"$tmp_err"
 stats_ok=0
 if [ "$hs_count" -ge 3 ] && grep -q "entries  $hs_count" "$tmp_out"; then
@@ -414,6 +414,114 @@ if [ "$trc" -eq 0 ] || [ "$trc" -eq 143 ]; then
     fi
 else
     fail "watch_task_clean_sigterm_exit: rc=$trc err=$(cat "$tmp_err")"
+fi
+
+# Hot-swap a helper mutating and querying a map(str, i64) parameter under ASan+LSan.
+map_prog="$tmp_dir/map_live.xo"
+cat <<'EOF' >"$map_prog"
+/ std/io
+/ std/time
+/ std/collections/map
+
+$ step = (m, i) {
+  m.put('ticks', i)
+  | m.get('ticks') {
+    $ v {
+      ^ "map-v1 len={m.len()} ticks={v}"
+    }
+    : {
+      ^ 'map-v1 miss'
+    }
+  }
+}
+
+$ run_tick = (i) {
+  $ store = map.make()
+  store.put('boot', 1)
+  ^ step(store, i)
+}
+
+~ i = 0
+* {
+  io.print(run_tick(i))
+  ~ i = i + 1
+  time.sleep_ms(25)
+}
+EOF
+
+rm -f "$tmp_out" "$tmp_err"
+XO_CACHE_DIR="$tmp_cache" "$BIN" run --watch "$map_prog" >"$tmp_out" 2>"$tmp_err" &
+mpid=$!
+
+waited=0
+while [ "$waited" -lt 100 ]; do
+    if grep -q '^map-v1 len=2 ticks=' "$tmp_out" 2>/dev/null; then
+        break
+    fi
+    sleep 0.05
+    waited=$((waited + 1))
+done
+if grep -q '^map-v1 len=2 ticks=' "$tmp_out"; then
+    pass watch_map_starts_v1
+else
+    fail "watch_map_starts_v1: out=$(cat "$tmp_out") err=$(cat "$tmp_err")"
+fi
+
+cat <<'EOF' >"$tmp_dir/map_live.xo.new"
+/ std/io
+/ std/time
+/ std/collections/map
+
+$ step = (m, i) {
+  m.put('ticks', i)
+  m.put('swapped', 1)
+  | m.get('ticks') {
+    $ v {
+      ^ "map-v2 len={m.len()} ticks={v}"
+    }
+    : {
+      ^ 'map-v2 miss'
+    }
+  }
+}
+
+$ run_tick = (i) {
+  $ store = map.make()
+  store.put('boot', 1)
+  ^ step(store, i)
+}
+
+~ i = 0
+* {
+  io.print(run_tick(i))
+  ~ i = i + 1
+  time.sleep_ms(25)
+}
+EOF
+mv "$tmp_dir/map_live.xo.new" "$map_prog"
+
+waited=0
+while [ "$waited" -lt 100 ]; do
+    if grep -q '^map-v2 len=3 ticks=' "$tmp_out" 2>/dev/null; then
+        break
+    fi
+    sleep 0.05
+    waited=$((waited + 1))
+done
+if grep -q '^map-v2 len=3 ticks=' "$tmp_out" &&
+   grep -q '\[watch\] gen 1: swapped 1 (step)' "$tmp_err"; then
+    pass watch_map_swaps_and_preserves_state
+else
+    fail "watch_map_swaps_and_preserves_state: out=$(cat "$tmp_out") err=$(cat "$tmp_err")"
+fi
+
+kill -TERM "$mpid" 2>/dev/null
+wait "$mpid"
+mrc=$?
+if [ "$mrc" -eq 0 ] && ! grep -q 'LeakSanitizer\|ERROR: AddressSanitizer' "$tmp_err"; then
+    pass watch_map_clean_sigterm_exit
+else
+    fail "watch_map_clean_sigterm_exit: rc=$mrc err=$(cat "$tmp_err")"
 fi
 
 if [ "$failures" -ne 0 ]; then

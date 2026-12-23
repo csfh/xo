@@ -68,10 +68,14 @@ typedef enum : uint8_t {
     TYPE_KIND_NEVER,   /* TYPE_NEVER only (uninhabited ok/err slot in task(Ok, Err)) */
     TYPE_KIND_FN,      /* a function value; see `fn_node` */
     TYPE_KIND_SHAPE,   /* a named shape value type; see `shape_id` */
-    TYPE_KIND_LIST,    /* heap list reference `[T]`; see `elem_type` */
-    TYPE_KIND_CLOSURE,    /* erased callable `fn(T1, ...) -> R`; see `closure_id` */
-    TYPE_KIND_FN_PENDING, /* checker-only pending callable group; see `pending_id` */
-    TYPE_KIND_RESULT,     /* tagged result sum `result(Ok, Err)`; see `result_id` */
+    TYPE_KIND_LIST,       /* heap list reference `[T]`; see `elem_type` */
+    TYPE_KIND_MAP,        /* heap map reference `map(K, V)`; see `map_id` */
+    TYPE_KIND_TUPLE,      /* immutable stack tuple `(T0, T1, ...)`; see `tuple_id` */
+    TYPE_KIND_CLOSURE,     /* erased callable `fn(T1, ...) -> R`; see `closure_id` */
+    TYPE_KIND_FN_PENDING,  /* checker-only pending callable group; see `pending_id` */
+    TYPE_KIND_MAP_PENDING, /* checker-only pending map group; see `pending_id` */
+    TYPE_KIND_RESULT,      /* tagged result sum `result(Ok, Err)`; see `result_id` */
+    TYPE_KIND_OPTION,     /* tagged option sum `option(T)`; see `elem_type` */
     TYPE_KIND_UNION,      /* tagged shape union `union(S0, S1, ...)`; see `union_id` */
     TYPE_KIND_TASK,       /* concurrent task handle `task(Ok, Err)`; see `task_id` */
 } type_kind_t;
@@ -96,6 +100,8 @@ typedef struct type_t {
         node_id_t fn_node;
         uint32_t shape_id;
         type_id_t elem_type;
+        uint32_t tuple_id;
+        uint32_t map_id;
         uint32_t closure_id;
         uint32_t pending_id;
         uint32_t result_id;
@@ -103,6 +109,22 @@ typedef struct type_t {
         uint32_t task_id;
     };
 } type_t;
+
+/* Structural signature of an interned `TYPE_KIND_MAP` (`map(K, V)`). */
+typedef struct map_sig_t {
+    type_id_t key;
+    type_id_t val;
+} map_sig_t;
+
+typedef array_t(map_sig_t) map_sig_array_t;
+
+/* Structural signature of an interned `TYPE_KIND_TUPLE`. */
+typedef struct tuple_sig_t {
+    type_id_t *elems;
+    uint32_t nelems;
+} tuple_sig_t;
+
+typedef array_t(tuple_sig_t) tuple_sig_array_t;
 
 /* Structural signature of an interned `TYPE_KIND_TASK` (`task(Ok, Err)`). */
 typedef struct task_sig_t {
@@ -168,6 +190,12 @@ typedef struct type_table_t {
     /* Task handle signatures indexed by `type_t.task_id`. */
     task_sig_array_t tasks;
 
+    /* Tuple signatures indexed by `type_t.tuple_id`. */
+    tuple_sig_array_t tuples;
+
+    /* Map signatures indexed by `type_t.map_id`. */
+    map_sig_array_t maps;
+
     /* Canonical key bytes -> id, stored as (void *)(uintptr_t)id. */
     map_t index;
 
@@ -211,6 +239,43 @@ typedef struct type_table_t {
 [[nodiscard]] type_id_t type_list(type_table_t *table, type_id_t elem);
 
 /*
+ * Interns the immutable stack tuple type `(elems[0], ..., elems[nelems-1])`
+ * (`nelems >= 2`). TYPE_NONE on OOM or invalid element types.
+ */
+[[nodiscard]] type_id_t type_tuple(type_table_t *table, const type_id_t *elems,
+                                   uint32_t nelems);
+
+/* True when `id` is a `TYPE_KIND_TUPLE`. */
+bool type_is_tuple(const type_table_t *table, type_id_t id);
+
+/* Returns the signature of tuple type `id`, or NULL. */
+const tuple_sig_t *type_tuple_sig(const type_table_t *table, type_id_t id);
+
+/*
+ * Interns the heap map type `map(key, val)`.
+ * TYPE_NONE on OOM or invalid key/val types.
+ */
+[[nodiscard]] type_id_t type_map(type_table_t *table, type_id_t key, type_id_t val);
+
+/* True when `id` is a `TYPE_KIND_MAP`. */
+bool type_is_map(const type_table_t *table, type_id_t id);
+
+/* Returns the signature of map type `id`, or NULL. */
+const map_sig_t *type_map_sig(const type_table_t *table, type_id_t id);
+
+/*
+ * Interns a checker-internal pending map group type.
+ * Always resolved to `TYPE_KIND_MAP` or `TYPE_ERROR` before `check_file()` returns.
+ */
+[[nodiscard]] type_id_t type_map_pending(type_table_t *table, uint32_t group_id);
+
+/* True when `id` is a checker-internal `TYPE_KIND_MAP_PENDING`. */
+bool type_is_map_pending(const type_table_t *table, type_id_t id);
+
+/* Returns the group id of a `TYPE_KIND_MAP_PENDING` type, or `UINT32_MAX`. */
+uint32_t type_map_pending_id(const type_table_t *table, type_id_t id);
+
+/*
  * Returns the erased structural callable type `fn(params...) -> ret`,
  * interning it on first use. TYPE_NONE on OOM or invalid signature.
  */
@@ -252,6 +317,21 @@ bool type_is_result(const type_table_t *table, type_id_t id);
 const result_sig_t *type_result_sig(const type_table_t *table, type_id_t id);
 
 /*
+ * Interns the tagged option type `option(elem)` (variant 0 = `some(elem)`,
+ * variant 1 = `none` with `TYPE_UNIT` payload). TYPE_NONE on OOM or invalid elem.
+ */
+[[nodiscard]] type_id_t type_option(type_table_t *table, type_id_t elem);
+
+/* Looks up an already-interned `option(elem)` type without mutating `table`. */
+type_id_t type_find_option(const type_table_t *table, type_id_t elem);
+
+/* True when `id` is a `TYPE_KIND_OPTION`. */
+bool type_is_option(const type_table_t *table, type_id_t id);
+
+/* Returns the payload element type of option type `id`, or TYPE_NONE. */
+type_id_t type_option_elem(const type_table_t *table, type_id_t id);
+
+/*
  * Interns the concurrent task handle type `task(ok, err)`. `TYPE_NEVER` is
  * permitted for `ok` (error-only task) or `err` (infallible task), and
  * `TYPE_UNIT` is permitted for either. TYPE_NONE on OOM or invalid operands.
@@ -279,7 +359,7 @@ bool type_is_union(const type_table_t *table, type_id_t id);
 /* Returns the signature of union type `id`, or NULL. */
 const union_sig_t *type_union_sig(const type_table_t *table, type_id_t id);
 
-/* True when `id` is either `TYPE_KIND_RESULT` or `TYPE_KIND_UNION`. */
+/* True when `id` is `TYPE_KIND_RESULT`, `TYPE_KIND_OPTION`, or `TYPE_KIND_UNION`. */
 bool type_is_sum(const type_table_t *table, type_id_t id);
 
 /* Returns the variant index of `variant_ty` inside `union_ty`, or UINT32_MAX. */

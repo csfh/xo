@@ -14,6 +14,39 @@
 #include "syntax/parser.h"
 #include "types/types.h"
 
+static void resolve_tuple_pat_decls(resolver_t *r, node_id_t pat_id, bind_kind_t kind) {
+    const ast_node_t *pat = ast_get(r->ast, pat_id);
+    if (pat == nullptr || pat->kind != AST_TUPLE_PAT) {
+        return;
+    }
+    node_list_t elems = ast_kids(r->ast, pat_id);
+    for (uint32_t i = 0; i < elems.len; i++) {
+        const ast_node_t *el = ast_get(r->ast, elems.items[i]);
+        if (el == nullptr) {
+            continue;
+        }
+        if (el->kind == AST_TUPLE_PAT) {
+            resolve_tuple_pat_decls(r, elems.items[i], kind);
+        } else if (el->kind == AST_IDENT) {
+            node_id_t eid = elems.items[i];
+            if (kind == BIND_TILDE) {
+                str_t ename = sc_ident_name(r->ast, eid);
+                symbol_id_t target = SYMBOL_NONE;
+                lookup_t found = sc_lookup(r, ename, &target);
+                if (found == LOOKUP_FOUND || found == LOOKUP_OUTER) {
+                    r->out->flags[eid] |= RESOLVE_F_ASSIGN;
+                    sc_resolve_assign_to(r, eid, eid, target);
+                    continue;
+                }
+                if (found == LOOKUP_CAPTURE) {
+                    sc_report_capture(r, eid, ename, true);
+                }
+            }
+            (void)sc_declare(r, eid, eid, kind, NODE_NONE);
+        }
+    }
+}
+
 /* Resolves one item of a `$`, `~`, or `#` statement of kind `stmt_kind`. */
 static void resolve_bind_item(resolver_t *r, ast_kind_t stmt_kind, node_id_t id) {
     const ast_node_t *item = ast_get(r->ast, id);
@@ -22,6 +55,17 @@ static void resolve_bind_item(resolver_t *r, ast_kind_t stmt_kind, node_id_t id)
     }
     const ast_node_t *init = ast_get(r->ast, item->b);
     const ast_node_t *name_node = ast_get(r->ast, item->a);
+    if (name_node != nullptr && name_node->kind == AST_TUPLE_PAT) {
+        if (stmt_kind == AST_HASH_BIND) {
+            REPORT(r, item->a, "tuple destructuring is not allowed in '#' constant bindings");
+        }
+        sc_resolve_expr(r, item->b);
+        if (stmt_kind != AST_HASH_BIND) {
+            resolve_tuple_pat_decls(r, item->a,
+                                    stmt_kind == AST_TILDE_BIND ? BIND_TILDE : BIND_DOLLAR);
+        }
+        return;
+    }
     if (name_node == nullptr || name_node->kind != AST_IDENT) {
         sc_resolve_expr(r, item->b);
         return;
@@ -435,7 +479,9 @@ static void resolve_stmt(resolver_t *r, node_id_t id) {
             scope_t *body_scope = sc_push_scope(r, node->c, false);
             if (body_scope != nullptr) {
                 const ast_node_t *var_node = ast_get(r->ast, node->a);
-                if (var_node != nullptr && var_node->kind == AST_IDENT) {
+                if (var_node != nullptr && var_node->kind == AST_TUPLE_PAT) {
+                    resolve_tuple_pat_decls(r, node->a, BIND_DOLLAR);
+                } else if (var_node != nullptr && var_node->kind == AST_IDENT) {
                     (void)sc_declare(r, node->a, node->a, BIND_DOLLAR, NODE_NONE);
                 }
                 sc_resolve_stmts(r, node->c);

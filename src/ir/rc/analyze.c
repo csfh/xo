@@ -51,6 +51,7 @@ bool rc_inst_borrows_only_val(const ir_module_t *mod, const ir_fn_t *fn,
     case IR_STORE_SLOT:
         return in->slot_op.val != v;
     case IR_STRUCT_INIT:
+    case IR_TUPLE_INIT:
         for (uint32_t k = 0; k < in->struct_init.arg_count; k++) {
             if (fn->args.items[in->struct_init.arg_start + k] == v) return false;
         }
@@ -89,6 +90,8 @@ bool rc_inst_borrows_only_val(const ir_module_t *mod, const ir_fn_t *fn,
         return in->list_set.val != v;
     case IR_LIST_PUSH:
         return in->binop.rhs != v;
+    case IR_MAP_PUT:
+        return in->map_op.key != v && in->map_op.val != v;
     case IR_CALL: {
         instance_id_t g = in->call.target;
         for (uint32_t k = 0; k < in->call.arg_count; k++) {
@@ -127,10 +130,15 @@ bool rc_inst_may_clobber_slot(const ir_module_t *mod, const ir_fn_t *fn,
     if (in->op == IR_REGION_EXIT || in->op == IR_SCOPE_EXIT) {
         return true;
     }
-    /* Writing an RC-capable element into a list or shape field might drop an
+    /* Writing an RC-capable element into a list, map, or shape field might drop an
      * aliased container stored elsewhere; scalar writes (e.g. [i64]) cannot. */
     if ((in->op == IR_LIST_SET || in->op == IR_FIELD_SET) &&
         ir_type_is_rc_capable(mod, in->aux_type)) {
+        return true;
+    }
+    if ((in->op == IR_MAP_PUT || in->op == IR_MAP_REMOVE) &&
+        (ir_type_is_rc_capable(mod, in->map_op.key_type) ||
+         ir_type_is_rc_capable(mod, in->map_op.val_type))) {
         return true;
     }
     /* A call where every RC argument is borrowed cannot release the caller's
@@ -159,6 +167,11 @@ bool rc_inst_may_clobber_slot(const ir_module_t *mod, const ir_fn_t *fn,
                     ir_type_is_rc_capable(mod, cin->aux_type)) {
                     return true;
                 }
+                if ((cin->op == IR_MAP_PUT || cin->op == IR_MAP_REMOVE) &&
+                    (ir_type_is_rc_capable(mod, cin->map_op.key_type) ||
+                     ir_type_is_rc_capable(mod, cin->map_op.val_type))) {
+                    return true;
+                }
             }
         }
         (void)fn;
@@ -175,6 +188,7 @@ bool rc_inst_uses_val(const ir_fn_t *fn, const ir_inst_t *in, ir_val_t v) {
     case IR_STORE_SLOT:
         return in->slot_op.val == v;
     case IR_STRUCT_INIT:
+    case IR_TUPLE_INIT:
         for (uint32_t k = 0; k < in->struct_init.arg_count; k++) {
             if (fn->args.items[in->struct_init.arg_start + k] == v) return true;
         }
@@ -216,7 +230,22 @@ bool rc_inst_uses_val(const ir_fn_t *fn, const ir_inst_t *in, ir_val_t v) {
         return in->binop.lhs == v || in->binop.rhs == v;
     case IR_LIST_SET:
         return in->list_set.list == v || in->list_set.index == v || in->list_set.val == v;
+    case IR_MAP_PUT:
+    case IR_MAP_GET:
+    case IR_MAP_REMOVE:
+    case IR_MAP_HAS:
+    case IR_MAP_LEN:
+    case IR_MAP_SEED:
+    case IR_MAP_HASH_KEY:
+    case IR_MAP_BUCKET_INDEX:
+    case IR_MAP_KEYS:
+    case IR_MAP_VALUES:
+    case IR_MAP_ENTRIES:
+        return in->map_op.map == v ||
+               (in->map_op.key != IR_VAL_NONE && in->map_op.key == v) ||
+               (in->map_op.val != IR_VAL_NONE && in->map_op.val == v);
     case IR_FIELD_GET:
+    case IR_TUPLE_GET:
         return in->field_get.base == v;
     case IR_CHECK:
         return in->check.operand == v;
@@ -309,6 +338,7 @@ bool rc_compute_may_be_rc(arena_t *arena, const ir_module_t *mod,
                         }
                         break;
                     case IR_STRUCT_INIT:
+    case IR_TUPLE_INIT:
                         if (in->result < fn->nvalues && ir_type_is_rc_capable(mod, in->type)) {
                             for (uint32_t k = 0; k < in->struct_init.arg_count; k++) {
                                 ir_val_t av = fn->args.items[in->struct_init.arg_start + k];
@@ -336,6 +366,7 @@ bool rc_compute_may_be_rc(arena_t *arena, const ir_module_t *mod,
                         }
                         break;
                     case IR_FIELD_GET:
+    case IR_TUPLE_GET:
                         if (in->result < fn->nvalues && in->field_get.base < fn->nvalues &&
                             vr[in->field_get.base] && ir_type_is_rc_capable(mod, in->type) &&
                             !vr[in->result]) {
@@ -356,6 +387,25 @@ bool rc_compute_may_be_rc(arena_t *arena, const ir_module_t *mod,
                         if (in->result < fn->nvalues && in->binop.lhs < fn->nvalues &&
                             vr[in->binop.lhs] && ir_type_is_rc_capable(mod, in->type) &&
                             !vr[in->result]) {
+                            vr[in->result] = true;
+                            changed = true;
+                        }
+                        break;
+                    case IR_MAP_PUT:
+                    case IR_MAP_SEED:
+                    case IR_MAP_GET:
+                    case IR_MAP_REMOVE:
+                        if (in->result < fn->nvalues && in->map_op.map < fn->nvalues &&
+                            vr[in->map_op.map] && ir_type_is_rc_capable(mod, in->type) &&
+                            !vr[in->result]) {
+                            vr[in->result] = true;
+                            changed = true;
+                        }
+                        break;
+                    case IR_MAP_KEYS:
+                    case IR_MAP_VALUES:
+                    case IR_MAP_ENTRIES:
+                        if (in->result < fn->nvalues && !vr[in->result]) {
                             vr[in->result] = true;
                             changed = true;
                         }

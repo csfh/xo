@@ -59,6 +59,16 @@ void ck_check_assign_types(checker_t *k, node_id_t at, symbol_id_t symbol, type_
     if (sunified == TYPE_ERROR) {
         return;
     }
+    if (ck_is_map_like(&k->c->types, target) && ck_is_map_like(&k->c->types, value)) {
+        type_id_t um = ck_unify_map_types(k, at, target, value);
+        if (um != TYPE_ERROR) {
+            const symbol_t *sym = &k->c->names.symbols.items[symbol];
+            if (sym->fn == k->inst->key.fn.node) {
+                k->inst->slot_types[sym->slot.index] = um;
+            }
+        }
+        return;
+    }
     if (ck_is_callable_type(&k->c->types, target) && ck_is_callable_type(&k->c->types, value)) {
         type_id_t unified = ck_unify_callable(k, at, target, value);
         if (unified != TYPE_ERROR && unified != TYPE_UNKNOWN) {
@@ -121,6 +131,7 @@ type_id_t ck_check_assigned(checker_t *k, node_id_t value, type_id_t target) {
     }
     return ck_check_expr_hint(k, value,
                               (type_is_list(&k->c->types, target) ||
+                               ck_is_map_like(&k->c->types, target) ||
                                type_is_closure(&k->c->types, target))
                                   ? target
                                   : TYPE_NONE);
@@ -465,7 +476,7 @@ type_id_t ck_join_exit_types(checker_t *k, const effect_exit_array_t *list, bool
         if (ty == TYPE_ERROR) {
             return TYPE_ERROR;
         }
-        if (type_is_fn_pending(&k->c->types, ty)) {
+        if (type_is_fn_pending(&k->c->types, ty) || type_is_map_pending(&k->c->types, ty)) {
             *saw_pending = true;
             ck_saw_unknown(k);
             return TYPE_UNKNOWN;
@@ -509,11 +520,34 @@ static void record_effect_err(checker_t *k, node_id_t at_id, node_id_t expr_id, 
     }
 }
 
+static void record_effect_none(checker_t *k) {
+    size_t bound_depth = 0;
+    effect_ctx_t *bound = find_bound_effect(k, &bound_depth);
+    if (bound != nullptr) {
+        bound->saw_none = true;
+        if (!bound->is_join) {
+            mark_spawned_maybe_bypassed(k, bound_depth);
+        }
+        return;
+    }
+    if (ck_inst_info(k, k->inst)->is_task || ck_is_main(k->inst)) {
+        return;
+    }
+    if (!k->inst->is_option) {
+        k->inst->is_option = true;
+        if (!k->inst->has_err_return) {
+            k->inst->return_type = TYPE_UNKNOWN;
+        }
+        ck_saw_unknown(k);
+    }
+}
+
 /*
  * Checks an expression in an auto-unwrap position inside an `&` effect block
  * (`$`/`~` RHS, expression statement, or `^` operand). A direct or method call
  * returning `result(Ok, Err)` is unwrapped to `Ok`, recording `Err` on the
  * enclosing bound effect block or propagating to the enclosing function.
+ * Likewise, a call returning `option(T)` is unwrapped to `T`, recording `none`.
  */
 type_id_t ck_check_effect_rhs(checker_t *k, node_id_t expr_id, type_id_t hint) {
     if (in_effect_block(k)) {
@@ -541,7 +575,15 @@ type_id_t ck_check_effect_rhs(checker_t *k, node_id_t expr_id, type_id_t hint) {
                     return TYPE_ERROR;
                 }
                 record_effect_err(k, expr_id, NODE_NONE, rs->err);
+                if (type_is_option(&k->c->types, rs->ok)) {
+                    record_effect_none(k);
+                    return type_option_elem(&k->c->types, rs->ok);
+                }
                 return rs->ok;
+            }
+            if (type_is_option(&k->c->types, raw)) {
+                record_effect_none(k);
+                return type_option_elem(&k->c->types, raw);
             }
             return raw;
         }
@@ -559,10 +601,94 @@ type_id_t ck_check_effect_assigned(checker_t *k, node_id_t value, type_id_t targ
     return ck_check_assigned(k, value, target);
 }
 
+static void check_tuple_pat_types(checker_t *k, node_id_t pat_id, type_id_t val_ty) {
+    const ast_node_t *pat = ast_get(k->c->ast, pat_id);
+    if (pat == nullptr || pat->kind != AST_TUPLE_PAT) {
+        return;
+    }
+    node_list_t elems = ast_kids(k->c->ast, pat_id);
+    if (type_is_sentinel(val_ty)) {
+        if (val_ty == TYPE_UNKNOWN) {
+            ck_saw_unknown(k);
+        }
+        for (uint32_t i = 0; i < elems.len; i++) {
+            const ast_node_t *el = ast_get(k->c->ast, elems.items[i]);
+            if (el == nullptr) continue;
+            if (el->kind == AST_TUPLE_PAT) {
+                check_tuple_pat_types(k, elems.items[i], val_ty);
+            } else if (el->kind == AST_IDENT) {
+                symbol_id_t s = k->c->names.symbol_of[elems.items[i]];
+                if (s != SYMBOL_NONE) {
+                    const symbol_t *sym = &k->c->names.symbols.items[s];
+                    if (sym->fn == k->inst->key.fn.node) {
+                        k->inst->slot_types[sym->slot.index] = val_ty;
+                    }
+                }
+                ck_set_type(k, elems.items[i], val_ty);
+            }
+        }
+        return;
+    }
+    if (!type_is_tuple(&k->c->types, val_ty)) {
+        char a[64];
+        REPORT(k, pat_id, "cannot destructure value of type %s as a tuple",
+               ck_tname(k, val_ty, a));
+        return;
+    }
+    const tuple_sig_t *ts = type_tuple_sig(&k->c->types, val_ty);
+    if (ts == nullptr || elems.len != ts->nelems) {
+        char a[64];
+        REPORT(k, pat_id, "tuple pattern has %" PRIu32 " elements, expected %" PRIu32 " for %s",
+               elems.len, ts != nullptr ? ts->nelems : 0, ck_tname(k, val_ty, a));
+        return;
+    }
+    for (uint32_t i = 0; i < elems.len; i++) {
+        const ast_node_t *el = ast_get(k->c->ast, elems.items[i]);
+        if (el == nullptr) continue;
+        type_id_t et = ts->elems[i];
+        if (el->kind == AST_TUPLE_PAT) {
+            check_tuple_pat_types(k, elems.items[i], et);
+        } else if (el->kind == AST_IDENT) {
+            node_id_t eid = elems.items[i];
+            symbol_id_t s = k->c->names.symbol_of[eid];
+            if ((k->c->names.flags[eid] & RESOLVE_F_ASSIGN) != 0) {
+                type_id_t target = ck_symbol_type(k, s);
+                ck_set_type(k, eid, target);
+                ck_check_assign_types(k, eid, s, target, et);
+                ck_clear_joined_sym(k, s);
+            } else {
+                if (s != SYMBOL_NONE) {
+                    const symbol_t *sym = &k->c->names.symbols.items[s];
+                    if (sym->fn == k->inst->key.fn.node) {
+                        k->inst->slot_types[sym->slot.index] = et;
+                    }
+                }
+                ck_set_type(k, eid, et);
+            }
+        }
+    }
+    ck_set_type(k, pat_id, val_ty);
+}
+
 /* Checks one item of a `$`, `~`, or `#` statement. */
 static void check_bind_item(checker_t *k, ast_kind_t stmt_kind, node_id_t id) {
     const ast_node_t *item = ast_get(k->c->ast, id);
     if (item == nullptr || item->kind != AST_BIND_ITEM) {
+        return;
+    }
+    const ast_node_t *name_node = ast_get(k->c->ast, item->a);
+    if (name_node != nullptr && name_node->kind == AST_TUPLE_PAT) {
+        if (stmt_kind == AST_HASH_BIND) {
+            if (item->b != NODE_NONE) {
+                (void)ck_check_expr_hint(k, item->b, TYPE_NONE);
+            }
+            ck_set_type(k, id, TYPE_ERROR);
+            return;
+        }
+        type_id_t rhs_ty = item->b != NODE_NONE ? ck_check_effect_rhs(k, item->b, TYPE_NONE)
+                                                : TYPE_ERROR;
+        check_tuple_pat_types(k, item->a, rhs_ty);
+        ck_set_type(k, id, rhs_ty);
         return;
     }
     symbol_id_t symbol = k->c->names.symbol_of[id];
@@ -680,6 +806,16 @@ static void fold_return_slot(checker_t *k, node_id_t id, node_id_t expr, type_id
             }
             return;
         }
+        if (ck_is_map_like(&k->c->types, *slot) && ck_is_map_like(&k->c->types, type)) {
+            type_id_t um = ck_unify_map_types(k, id, *slot, type);
+            if (um == TYPE_ERROR) {
+                inst->returned_error = true;
+            } else if (um != *slot) {
+                *slot = um;
+                ck_saw_unknown(k);
+            }
+            return;
+        }
         if (ck_is_callable_type(&k->c->types, *slot) &&
             ck_is_callable_type(&k->c->types, type)) {
             type_id_t unified = ck_unify_callable(k, id, *slot, type);
@@ -742,14 +878,16 @@ static void check_err_return(checker_t *k, node_id_t id, node_id_t expr, type_id
 /* Folds the type of one `^` into the current instance's return (or ok) type. */
 static void check_return(checker_t *k, node_id_t id, node_id_t expr, type_id_t type) {
     fn_instance_t *inst = k->inst;
-    bool is_res = inst->has_err_return && !ck_is_main(inst);
-    type_id_t *slot = is_res ? &inst->ok_type : &inst->return_type;
+    bool is_sum_ret = (inst->has_err_return || inst->is_option) && !ck_is_main(inst);
+    type_id_t *slot = is_sum_ret ? &inst->ok_type : &inst->return_type;
     fold_return_slot(k, id, expr, type, slot, &inst->returned_unknown, false);
 }
 
 static void check_literal_return(checker_t *k, node_id_t id, node_id_t value) {
     fn_instance_t *inst = k->inst;
-    type_id_t cur = (inst->has_err_return && !ck_is_main(inst)) ? inst->ok_type : inst->return_type;
+    type_id_t cur = ((inst->has_err_return || inst->is_option) && !ck_is_main(inst))
+                        ? inst->ok_type
+                        : inst->return_type;
     if (cur == TYPE_ERROR) {
         (void)ck_literal_pending(k, value);
         return;
@@ -805,10 +943,11 @@ static void check_match(checker_t *k, node_id_t id, const ast_node_t *node) {
     char a[64];
     char b[64];
     bool is_res = type_is_result(&k->c->types, subject);
+    bool is_opt = type_is_option(&k->c->types, subject);
     bool is_uni = type_is_union(&k->c->types, subject);
     bool is_shp = type_is_shape(&k->c->types, subject);
     if (!type_is_sentinel(subject) && !type_is_primitive(subject) && subject != TYPE_STR &&
-        !is_res && !is_uni && !is_shp) {
+        !is_res && !is_opt && !is_uni && !is_shp) {
         REPORT(k, node->a, "cannot match on a value of type %s", ck_tname(k, subject, a));
         subject = TYPE_ERROR;
     }
@@ -844,12 +983,15 @@ static void check_match(checker_t *k, node_id_t id, const ast_node_t *node) {
                 has_bang = true;
             }
             type_id_t bind_ty = TYPE_ERROR;
-            if (!type_is_sentinel(subject) && !is_res) {
-                REPORT(k, arm_id, "'%s' arm matches a result, but the matched value has type %s",
-                       is_ok ? "$" : "!", ck_tname(k, subject, a));
+            if (!type_is_sentinel(subject) && !(is_res || (is_ok && is_opt))) {
+                REPORT(k, arm_id, "'%s' arm matches a %s, but the matched value has type %s",
+                       is_ok ? "$" : "!", is_ok ? "result or option" : "result",
+                       ck_tname(k, subject, a));
             } else if (is_res) {
                 const result_sig_t *rs = type_result_sig(&k->c->types, subject);
                 bind_ty = rs != nullptr ? (is_ok ? rs->ok : rs->err) : TYPE_ERROR;
+            } else if (is_opt && is_ok) {
+                bind_ty = type_option_elem(&k->c->types, subject);
             } else if (subject == TYPE_UNKNOWN) {
                 bind_ty = TYPE_UNKNOWN;
                 ck_saw_unknown(k);
@@ -923,7 +1065,18 @@ static void check_match(checker_t *k, node_id_t id, const ast_node_t *node) {
         }
         check_block_branch(k, arm->a);
     }
-    if (!has_default && !type_is_sentinel(subject)) {
+    if (!type_is_sentinel(subject) && is_opt && !(has_dollar && has_default)) {
+        if (!has_dollar && !has_default) {
+            REPORT(k, id, "non-exhaustive match on %s: missing '$' and ':' arms",
+                   ck_tname(k, subject, a));
+        } else if (!has_dollar) {
+            REPORT(k, id, "non-exhaustive match on %s: missing '$' arm",
+                   ck_tname(k, subject, a));
+        } else {
+            REPORT(k, id, "non-exhaustive match on %s: missing ':' arm",
+                   ck_tname(k, subject, a));
+        }
+    } else if (!has_default && !type_is_sentinel(subject)) {
         if (is_res && (has_dollar || has_bang) && !(has_dollar && has_bang)) {
             REPORT(k, id, "non-exhaustive match on %s: missing '%s' arm",
                    ck_tname(k, subject, a), !has_dollar ? "$" : "!");
@@ -980,6 +1133,7 @@ static void check_effect(checker_t *k, node_id_t id, const ast_node_t *node) {
     }
     type_id_t bound_ty = TYPE_ERROR;
     bool wraps_result = false;
+    bool wraps_option = false;
     if (done.saw_error) {
         bound_ty = TYPE_ERROR;
     } else if (done.saw_unknown) {
@@ -995,16 +1149,38 @@ static void check_effect(checker_t *k, node_id_t id, const ast_node_t *node) {
             bound_ty = TYPE_UNKNOWN;
             ck_saw_unknown(k);
         } else if (err_ty == TYPE_NONE) {
-            bound_ty = ok_ty == TYPE_NONE ? TYPE_UNIT : ok_ty;
+            if (done.saw_none && ok_ty != TYPE_NONE && ok_ty != TYPE_UNIT) {
+                bound_ty = type_option(&k->c->types, ok_ty);
+                if (bound_ty == TYPE_NONE) {
+                    ck_set_oom(k);
+                    bound_ty = TYPE_ERROR;
+                } else {
+                    wraps_option = true;
+                }
+            } else {
+                bound_ty = ok_ty == TYPE_NONE ? TYPE_UNIT : ok_ty;
+            }
         } else if (ok_ty == TYPE_NONE) {
             bound_ty = err_ty;
         } else {
-            bound_ty = type_result(&k->c->types, ok_ty, err_ty);
-            if (bound_ty == TYPE_NONE) {
-                ck_set_oom(k);
-                bound_ty = TYPE_ERROR;
-            } else {
-                wraps_result = true;
+            type_id_t ok_final = ok_ty;
+            if (done.saw_none && ok_final != TYPE_UNIT) {
+                ok_final = type_option(&k->c->types, ok_final);
+                if (ok_final == TYPE_NONE) {
+                    ck_set_oom(k);
+                    bound_ty = TYPE_ERROR;
+                } else {
+                    wraps_option = true;
+                }
+            }
+            if (ok_final != TYPE_ERROR) {
+                bound_ty = type_result(&k->c->types, ok_final, err_ty);
+                if (bound_ty == TYPE_NONE) {
+                    ck_set_oom(k);
+                    bound_ty = TYPE_ERROR;
+                } else {
+                    wraps_result = true;
+                }
             }
         }
         if (ck_type_has_pending(&k->c->types, bound_ty)) {
@@ -1016,8 +1192,13 @@ static void check_effect(checker_t *k, node_id_t id, const ast_node_t *node) {
         REPORT(k, id, "cannot bind a value of type unit to '%.*s'", STR_ARG(name));
         bound_ty = TYPE_ERROR;
     }
-    if (wraps_result && id >= k->inst->lo && id - k->inst->lo < k->inst->count) {
-        k->inst->node_flags[id - k->inst->lo] |= CHECK_F_EFFECT_RESULT;
+    if (id >= k->inst->lo && id - k->inst->lo < k->inst->count) {
+        if (wraps_result) {
+            k->inst->node_flags[id - k->inst->lo] |= CHECK_F_EFFECT_RESULT;
+        }
+        if (wraps_option) {
+            k->inst->node_flags[id - k->inst->lo] |= CHECK_F_EFFECT_OPTION;
+        }
     }
     symbol_id_t sym_id = k->c->names.symbol_of[id];
     if (sym_id != SYMBOL_NONE) {
@@ -1454,14 +1635,19 @@ static void check_loop(checker_t *k, node_id_t id, const ast_node_t *node) {
                        ck_tname(k, ity, a));
             }
         }
-        symbol_id_t vsym = k->c->names.symbol_of[node->a];
-        if (vsym != SYMBOL_NONE) {
-            const symbol_t *sym = &k->c->names.symbols.items[vsym];
-            if (sym->fn == k->inst->key.fn.node) {
-                k->inst->slot_types[sym->slot.index] = elem_ty;
+        const ast_node_t *pat_node = ast_get(k->c->ast, node->a);
+        if (pat_node != nullptr && pat_node->kind == AST_TUPLE_PAT) {
+            check_tuple_pat_types(k, node->a, elem_ty);
+        } else {
+            symbol_id_t vsym = k->c->names.symbol_of[node->a];
+            if (vsym != SYMBOL_NONE) {
+                const symbol_t *sym = &k->c->names.symbols.items[vsym];
+                if (sym->fn == k->inst->key.fn.node) {
+                    k->inst->slot_types[sym->slot.index] = elem_ty;
+                }
             }
+            ck_set_type(k, node->a, elem_ty);
         }
-        ck_set_type(k, node->a, elem_ty);
         check_block_branch(k, node->c);
         k->loop_effect_depth = prev_loop_eff;
         return;
@@ -1559,8 +1745,11 @@ static void check_stmt(checker_t *k, node_id_t id) {
          */
         if (node->a != NODE_NONE && ck_int_literal(k, node->a) != NODE_NONE) {
             check_literal_return(k, id, node->a);
+        } else if (node->a == NODE_NONE && k->inst->is_option && !ck_is_main(k->inst)) {
+            /* Bare `^` in an option-shaped function is `none`, not `unit`. */
+            break;
         } else {
-            type_id_t cur_ret = (k->inst->has_err_return && !ck_is_main(k->inst))
+            type_id_t cur_ret = ((k->inst->has_err_return || k->inst->is_option) && !ck_is_main(k->inst))
                                     ? k->inst->ok_type
                                     : k->inst->return_type;
             type_id_t rhint = (type_is_list(&k->c->types, cur_ret) ||

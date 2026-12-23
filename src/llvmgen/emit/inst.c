@@ -124,6 +124,20 @@ void lg_emit_ir_inst(gen_t *g, const ir_inst_t *in) {
     case IR_CONST_UNIT:
         out = LLVMGetUndef(LLVMInt1TypeInContext(g->ctx));
         break;
+    case IR_MAP_NEW:
+    case IR_MAP_LEN:
+    case IR_MAP_SEED:
+    case IR_MAP_HASH_KEY:
+    case IR_MAP_BUCKET_INDEX:
+    case IR_MAP_HAS:
+    case IR_MAP_PUT:
+    case IR_MAP_GET:
+    case IR_MAP_REMOVE:
+    case IR_MAP_KEYS:
+    case IR_MAP_VALUES:
+    case IR_MAP_ENTRIES:
+        (void)lg_emit_map_inst(g, in, &out);
+        break;
     case IR_CONST_FN: {
         LLVMTypeRef ptr_ty = LLVMPointerTypeInContext(g->ctx, 0);
         if (type_is_closure(g->ir->types, in->type) &&
@@ -271,6 +285,20 @@ void lg_emit_ir_inst(gen_t *g, const ir_inst_t *in) {
         }
         return;
     }
+    case IR_TUPLE_INIT: {
+        LLVMTypeRef tup_ty = lg_llvm_type_of(g, in->type);
+        LLVMValueRef agg = LLVMGetUndef(tup_ty);
+        for (uint32_t f = 0; f < in->struct_init.arg_count; f++) {
+            ir_val_t fv = fn->args.items[in->struct_init.arg_start + f];
+            agg = LLVMBuildInsertValue(g->builder, agg, g->vals[fv], f, "tins");
+        }
+        out = agg;
+        break;
+    }
+    case IR_TUPLE_GET:
+        out = LLVMBuildExtractValue(g->builder, g->vals[in->field_get.base],
+                                    in->field_get.field_index, "tfld");
+        break;
     case IR_STRUCT_INIT: {
         LLVMTypeRef st_ty = g->shape_types[in->struct_init.shape];
         LLVMValueRef agg = LLVMGetUndef(st_ty);

@@ -19,9 +19,9 @@ instance 0 <main>() -> unit
   #66 number: i64
   #68 bind_item: fn#70 $ sym 3 k slot 0:3
   #70 function: fn#70
-  #84 bind_item: <error> $ sym 11 d slot 0:7
+  #84 bind_item: option(i64) $ sym 11 d slot 0:7
   #86 ident: fn#70 sym 3 k
-  #87 call: <error> -> instance 4
+  #87 call: option(i64) -> instance 4
   #88 number: i64
 instance 1 f(i64) -> i64
   #5 ident: i64 param sym 4 n slot 1:0
@@ -39,7 +39,7 @@ instance 3 h(i64) -> i64
   #54 number: i64
   #55 binary: bool
   #59 number: i64
-instance 4 k(i64) -> <error>
+instance 4 k(i64) -> option(i64)
   #71 ident: i64 param sym 10 n slot 10:0
   #76 ident: i64 sym 10 n
   #77 number: i64

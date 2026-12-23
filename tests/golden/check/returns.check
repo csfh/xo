@@ -11,13 +11,13 @@ instance 0 <main>() -> unit
   #76 function: fn#76
   #84 bind_item: fn#86 $ sym 5 mixed slot 0:5
   #86 function: fn#86
-  #99 bind_item: <error> $ sym 13 a slot 0:6
+  #99 bind_item: option(i64) $ sym 13 a slot 0:6
   #101 ident: fn#4 sym 0 missing
-  #102 call: <error> -> instance 1
+  #102 call: option(i64) -> instance 1
   #103 number: i64
-  #105 bind_item: <error> $ sym 14 b slot 0:7
+  #105 bind_item: option(i64) $ sym 14 b slot 0:7
   #107 ident: fn#17 sym 1 chain
-  #108 call: <error> -> instance 2
+  #108 call: option(i64) -> instance 2
   #109 number: i64
   #111 bind_item: i64 $ sym 15 c slot 0:8
   #113 ident: fn#37 sym 2 full
@@ -34,13 +34,13 @@ instance 0 <main>() -> unit
   #129 ident: fn#86 sym 5 mixed
   #130 call: bool -> instance 6
   #131 number: i64
-instance 1 missing(i64) -> <error>
+instance 1 missing(i64) -> option(i64)
   #5 ident: i64 param sym 6 n slot 1:0
   #8 ident: i64 sym 6 n
   #9 number: i64
   #10 binary: bool
   #13 number: i64
-instance 2 chain(i64) -> <error>
+instance 2 chain(i64) -> option(i64)
   #18 ident: i64 param sym 7 n slot 3:0
   #21 ident: i64 sym 7 n
   #22 number: i64

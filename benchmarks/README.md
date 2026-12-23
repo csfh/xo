@@ -51,6 +51,7 @@ python3 benchmarks/run.py --check-only                    # fast build + stdout 
 | `fib_iter` | `examples/fib_iter.xo` | 1,000,000 data-dependent iterative `fib_iter(40..75)` rounds |
 | `sieve` | `examples/sieve.xo` | Sieve of Eratosthenes up to 5,000,000, collecting primes and summing them |
 | `quicksort` | `examples/quicksort.xo` | In-place Lomuto quicksort of 200,000 MINSTD pseudo-random integers |
+| `maps` | `examples/maps.xo` | 100,000 integer map inserts, overwrites, lookups, and removals |
 
 ## Adding a benchmark
 

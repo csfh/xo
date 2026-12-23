@@ -221,13 +221,51 @@ static void check_pass(checker_t *k, fn_instance_t *inst) {
             if (inst->ok_type == TYPE_ERROR || inst->err_type == TYPE_ERROR) {
                 ck_fail_return(k, inst);
             } else {
-                type_id_t rty = type_result(&k->c->types, inst->ok_type, inst->err_type);
-                if (rty == TYPE_NONE) {
+                type_id_t ok_final = inst->ok_type;
+                if (inst->is_option && ok_final != TYPE_UNIT) {
+                    ok_final = type_option(&k->c->types, ok_final);
+                    if (ok_final == TYPE_NONE) {
+                        ck_set_oom(k);
+                        ck_fail_return(k, inst);
+                        ok_final = TYPE_ERROR;
+                    }
+                }
+                if (ok_final != TYPE_ERROR) {
+                    type_id_t rty = type_result(&k->c->types, ok_final, inst->err_type);
+                    if (rty == TYPE_NONE) {
+                        ck_set_oom(k);
+                        ck_fail_return(k, inst);
+                    } else {
+                        inst->return_type = rty;
+                        if (ck_type_has_pending(&k->c->types, rty)) {
+                            ck_saw_unknown(k);
+                        }
+                    }
+                }
+            }
+        } else {
+            ck_saw_unknown(k);
+        }
+    } else if (inst->is_option && !ck_is_main(inst)) {
+        if (inst->ok_type == TYPE_UNKNOWN && !inst->returned_unknown && inst->returned_literal) {
+            inst->ok_type = TYPE_I64;
+        }
+        if (inst->ok_type == TYPE_ERROR || inst->returned_error) {
+            ck_fail_return(k, inst);
+        } else if (inst->ok_type != TYPE_UNKNOWN) {
+            inst->ok_type = ck_unwrap_pending(k, inst->ok_type);
+            if (inst->ok_type == TYPE_ERROR) {
+                ck_fail_return(k, inst);
+            } else if (inst->ok_type == TYPE_UNIT) {
+                inst->return_type = TYPE_UNIT;
+            } else {
+                type_id_t oty = type_option(&k->c->types, inst->ok_type);
+                if (oty == TYPE_NONE) {
                     ck_set_oom(k);
                     ck_fail_return(k, inst);
                 } else {
-                    inst->return_type = rty;
-                    if (ck_type_has_pending(&k->c->types, rty)) {
+                    inst->return_type = oty;
+                    if (ck_type_has_pending(&k->c->types, oty)) {
                         ck_saw_unknown(k);
                     }
                 }
@@ -412,6 +450,7 @@ fn_instance_t *ck_new_instance(checker_t *k, node_id_t fn, const type_id_t *args
                        : ck_is_invariant(k, fn) ? TYPE_BOOL
                                                 : TYPE_UNKNOWN,
         .has_err_return = info->has_err_return,
+        .is_option = info->is_option,
         .ok_type = TYPE_UNKNOWN,
         .err_type = TYPE_UNKNOWN,
         .lo = info->lo,

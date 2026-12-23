@@ -303,9 +303,9 @@ bool sc_match_completes(const resolver_t *r, node_id_t id);
 bool sc_loop_completes(const resolver_t *r, const ast_node_t *node, node_id_t id);
 uint32_t sc_node_line(const ast_t *ast, node_id_t id);
 void sc_report_unreachable(resolver_t *r, node_id_t at, node_id_t stop);
-bool sc_report_option_shape(resolver_t *r, const fn_ctx_t *ctx, uint32_t index,
-                            bool falls_off);
-bool sc_fn_return_unsupported(const fn_ctx_t *ctx, bool falls_off, bool option);
+bool sc_is_option_shape(const fn_ctx_t *ctx, bool falls_off);
+bool sc_report_script_option_shape(resolver_t *r, const fn_ctx_t *ctx, bool falls_off);
+bool sc_fn_return_unsupported(const fn_ctx_t *ctx, bool falls_off);
 
 /* scope_interp.c */
 void sc_resolve_interp_string(resolver_t *r, node_id_t id);

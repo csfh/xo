@@ -195,12 +195,26 @@ void sc_report_unreachable(resolver_t *r, node_id_t at, node_id_t stop) {
 }
 
 /*
- * Reports an option-shaped function: it has a `^ value` and also a bare
- * `^` or an end that control can reach (`falls_off`), each of which
- * returns "none". Returns true when the function is option-shaped.
+ * True when the function is option-shaped: it has a reachable `^ value` and
+ * also a reachable bare `^` or an end that control can reach (`falls_off`),
+ * each of which returns `none`. When combined with `!`, the function returns
+ * `result(option(T), E)`.
  */
-bool sc_report_option_shape(resolver_t *r, const fn_ctx_t *ctx, uint32_t index,
-                                bool falls_off) {
+bool sc_is_option_shape(const fn_ctx_t *ctx, bool falls_off) {
+    if (!ctx->value_return || ctx->cut) {
+        return false;
+    }
+    bool bare = ctx->bare_return != NODE_NONE;
+    bool off = falls_off && !ctx->has_percent_match;
+    return bare || off;
+}
+
+/*
+ * Top-level scripts (`<main>`) return an exit code directly rather than
+ * wrapping in `option(T)`. Reports when a script mixes `^ value` with a
+ * reachable bare `^` or fall-off end.
+ */
+bool sc_report_script_option_shape(resolver_t *r, const fn_ctx_t *ctx, bool falls_off) {
     if (!ctx->value_return) {
         return false;
     }
@@ -211,26 +225,21 @@ bool sc_report_option_shape(resolver_t *r, const fn_ctx_t *ctx, uint32_t index,
     }
     uint32_t here_dead = r->dead;
     r->dead = 0;
-    const fn_info_t *info = &r->out->fns.items[index];
+    const fn_info_t *info = &r->out->fns.items[0];
     if (bare) {
         REPORT(r, ctx->bare_return,
-               "'^' without a value in a %s that returns values: option-shaped functions "
-               "are not supported yet in check v0",
-               index == 0 ? "script" : "function");
+               "'^' without a value in a script that returns values");
     } else {
-        const char *who = index == 0 ? "the script" : sc_fn_label(r, info);
         REPORT(r, info->node,
-               "%s returns values but can also reach its end, which returns none: "
-               "option-shaped functions are not supported yet in check v0",
-               who);
+               "the script returns values but can also reach its end without returning a value");
     }
     r->dead = here_dead;
     return true;
 }
 
 /* True when the function's return type cannot be determined or is unsupported. */
-bool sc_fn_return_unsupported(const fn_ctx_t *ctx, bool falls_off, bool option) {
-    return ctx->cut || option ||
+bool sc_fn_return_unsupported(const fn_ctx_t *ctx, bool falls_off) {
+    return ctx->cut ||
            (!ctx->error_return && ctx->dead_value_return && !ctx->value_return &&
             ctx->bare_return == NODE_NONE && !falls_off);
 }
