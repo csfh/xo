@@ -589,6 +589,24 @@ bool ir_verify_inst(const ir_module_t *mod, const ir_fn_t *fn, ir_block_id_t b,
             ok = false;
         }
         break;
+    case IR_RTCALL: {
+        const rtcall_t *call = rtcall_get(in->rtcall.id);
+        if (call == nullptr || in->rtcall.nargs != call->nargs ||
+            !rtcall_returns(mod->types, call, in->type)) {
+            ir_verify_report(mod->arena, diags, "ir verify: fn %" PRIu32
+                      " rtcall has invalid id, arity, or type", fn->id);
+            ok = false;
+            break;
+        }
+        produces_val = call->ret != RTCALL_UNIT;
+        for (uint32_t k = 0; k < call->nargs; k++) {
+            if (!ir_verify_check_val_use(mod, fn, b, def_bb, val_ty, in->rtcall.args[k],
+                                         call->args[k], diags, call->name)) {
+                ok = false;
+            }
+        }
+        break;
+    }
     case IR_SCOPE_ENTER:
     case IR_SCOPE_EXIT:
     case IR_REGION_ENTER:

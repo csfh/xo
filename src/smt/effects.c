@@ -885,7 +885,7 @@ bool smt_analyze_effects(smt_program_t *prog) {
                     fx->reads_len = fx->reads_len || reads_list_len(in);
                     fx->reads_data = fx->reads_data || reads_list_data(mod, in);
                     fx->reads_heap = fx->reads_len || fx->reads_data;
-                    fx->nondet = fx->nondet || in->op == IR_NOW_MS ||
+                    fx->nondet = fx->nondet || in->op == IR_NOW_MS || in->op == IR_RTCALL ||
                                  in->op == IR_CALL_INDIRECT || in->op == IR_SPAWN ||
                                  in->op == IR_JOIN || in->op == IR_JOIN_FRAME_EXIT;
                     fx->indirect = fx->indirect || in->op == IR_CALL_INDIRECT;
@@ -996,6 +996,7 @@ static bool shares(const ir_fn_t *fn, const bool *held, const ir_inst_t *in) {
     case IR_PRINT:
     case IR_SLEEP_MS:
     case IR_NOW_MS:
+    case IR_RTCALL:
     case IR_SCOPE_ENTER:
     case IR_SCOPE_EXIT:
     case IR_REGION_ENTER:

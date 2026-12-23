@@ -535,6 +535,15 @@ bool ir_print(const ir_module_t *mod, FILE *out) {
                 case IR_NOW_MS:
                     fprintf(out, "%%%" PRIu32 " = now_ms", in->result);
                     break;
+                case IR_RTCALL:
+                    if (in->result != IR_VAL_NONE) {
+                        fprintf(out, "%%%" PRIu32 " = ", in->result);
+                    }
+                    fprintf(out, "rtcall %s", rtcall_get(in->rtcall.id)->name);
+                    for (uint32_t k = 0; k < in->rtcall.nargs; k++) {
+                        fprintf(out, "%s%%%" PRIu32, k > 0 ? ", " : " ", in->rtcall.args[k]);
+                    }
+                    break;
                 case IR_CHECK:
                     fprintf(out, "check %%%" PRIu32 ", str %" PRIu32, in->check.operand,
                             mod->clauses.items[in->check.clause].msg);

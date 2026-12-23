@@ -255,6 +255,11 @@ bool rc_inst_uses_val(const ir_fn_t *fn, const ir_inst_t *in, ir_val_t v) {
         return in->map_op.map == v ||
                (in->map_op.key != IR_VAL_NONE && in->map_op.key == v) ||
                (in->map_op.val != IR_VAL_NONE && in->map_op.val == v);
+    case IR_RTCALL:
+        for (uint32_t k = 0; k < in->rtcall.nargs; k++) {
+            if (in->rtcall.args[k] == v) return true;
+        }
+        return false;
     case IR_FIELD_GET:
     case IR_TUPLE_GET:
         return in->field_get.base == v;
@@ -420,6 +425,11 @@ bool rc_compute_may_be_rc(arena_t *arena, const ir_module_t *mod,
                             changed = true;
                         }
                         break;
+                    case IR_RTCALL:
+                        if (!ir_type_is_rc_capable(mod, in->type)) {
+                            break;
+                        }
+                        [[fallthrough]];
                     case IR_MAP_KEYS:
                     case IR_MAP_VALUES:
                     case IR_MAP_ENTRIES:

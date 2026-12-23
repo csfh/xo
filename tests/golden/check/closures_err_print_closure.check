@@ -1,19 +1,31 @@
 instance 0 <main>() -> unit
-  #7 bind_item: fn#9 $ sym 4 make_adder slot 2:1
+  #7 bind_item: fn#9 $ sym 15 make_adder slot 8:7
   #9 function: fn#9
-  #21 bind_item: <error> $ sym 8 f slot 2:2
-  #23 ident: fn#9 sym 4 make_adder
+  #21 bind_item: <error> $ sym 19 f slot 8:8
+  #23 ident: fn#9 sym 15 make_adder
   #24 call: <error> -> instance 1
   #25 number: i64
   #28 field: fn#39
   #30 call: unit -> instance 2
-  #31 ident: <error> sym 8 f
+  #31 ident: <error> sym 19 f
   #37 bind_item: fn#39 $ sym 1 print slot 0:0
   #39 function: fn#39
+  #49 bind_item: fn#51 $ sym 2 write slot 0:1
+  #51 function: fn#51
+  #66 bind_item: fn#68 $ sym 3 write_range slot 0:2
+  #68 function: fn#68
+  #83 bind_item: fn#85 $ sym 4 eprint slot 0:3
+  #85 function: fn#85
+  #104 bind_item: fn#106 $ sym 5 read slot 0:4
+  #106 function: fn#106
+  #114 bind_item: fn#116 $ sym 6 is_stdin_tty slot 0:5
+  #116 function: fn#116
+  #127 bind_item: fn#129 $ sym 7 is_stdout_tty slot 0:6
+  #129 function: fn#129
 instance 1 make_adder(i64) -> <error>
-  #10 ident: i64 param sym 5 n slot 3:0
+  #10 ident: i64 param sym 16 n slot 9:0
   #13 function: fn#13
 instance 2 print(fn(?#0)) -> unit
-  #40 ident: <error> param sym 2 x slot 1:0
+  #40 ident: <error> param sym 8 x slot 1:0
   #46 call: unit
-  #47 ident: <error> sym 2 x
+  #47 ident: <error> sym 8 x

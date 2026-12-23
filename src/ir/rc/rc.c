@@ -197,6 +197,11 @@ static bool insert_rc_for_fn(arena_t *arena, const ir_module_t *mod, ir_fn_t *fn
                     total_uses[in->map_op.val]++;
                 }
                 break;
+            case IR_RTCALL:
+                for (uint32_t k = 0; k < in->rtcall.nargs; k++) {
+                    if (in->rtcall.args[k] < fn->nvalues) total_uses[in->rtcall.args[k]]++;
+                }
+                break;
             case IR_FIELD_GET:
             case IR_TUPLE_GET:
                 if (in->field_get.base < fn->nvalues) total_uses[in->field_get.base]++;
@@ -443,6 +448,15 @@ static bool insert_rc_for_fn(arena_t *arena, const ir_module_t *mod, ir_fn_t *fn
                 if (in.map_op.key != IR_VAL_NONE && in.map_op.key < fn->nvalues &&
                     val_rc[in.map_op.key] && !elided_borrow[in.map_op.key]) {
                     if (!push_release(arena, &rebuilt, in.map_op.key, val_ty[in.map_op.key])) {
+                        return false;
+                    }
+                }
+                break;
+            case IR_RTCALL:
+                for (uint32_t k = 0; k < in.rtcall.nargs; k++) {
+                    ir_val_t av = in.rtcall.args[k];
+                    if (av < fn->nvalues && val_rc[av] && !elided_borrow[av] &&
+                        !push_release(arena, &rebuilt, av, val_ty[av])) {
                         return false;
                     }
                 }

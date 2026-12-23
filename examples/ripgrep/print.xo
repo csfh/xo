@@ -1,0 +1,336 @@
+; print.xo - Writes what was found in ripgrep's formats.
+
+/ std/io
+/ std/str
+/ ./util
+
+# LINE = 5
+# PROBE = 65536
+
+# PATH_COLOR = "\x1b[0m\x1b[35m"
+# LINE_COLOR = "\x1b[0m\x1b[32m"
+# MATCH_COLOR = "\x1b[0m\x1b[1m\x1b[31m"
+# PLAIN = "\x1b[0m"
+
+% style {
+  $ color
+  $ heading
+  $ names       ; print file names
+  $ numbers
+  $ column
+  $ offset
+  $ only        ; print only what matched
+  $ per_match   ; a line for each match
+  $ context     ; separate lines that do not touch
+  $ separator   ; what separates them, or none
+  $ nul         ; end file names with NUL
+  $ trim
+  $ max_columns ; 0 for no limit
+  $ slots       ; cells per match in spans
+  $ replace     ; whether to use `template`
+  $ template    ; (text, group): text, or a group when it is not -1
+  ~ state       ; [1 once anything is printed]
+}
+
+$ paint = (s, color, text) {
+  ? s.color {
+    ^ color + text + PLAIN
+  }
+  ^ text
+}
+
+; Splits a replacement into text and the groups that $1, $name, ${name}, and
+; $$ stand for.
+$ parse_template = (t, names, groups) {
+  ~ out = [('', -1)]
+  ~ from = 0
+  ~ i = 0
+  * i < t.len {
+    ? t[i] != 36 || i + 1 >= t.len {
+      ~ i = i + 1
+      >
+    }
+    ? t[i + 1] == 36 {
+      ~ out[] = (util.sub(t, from, i + 1), -1)
+      ~ i = i + 2
+      ~ from = i
+      >
+    }
+    ~ start = i + 1
+    ~ end = start
+    ~ next = start
+    ? t[start] == 123 {
+      ~ start = start + 1
+      ~ end = util.index_of(t, 125, start, t.len)
+      ~ next = end + 1
+    }
+    : {
+      * end < t.len && is_name(<i64> (t[end])) {
+        ~ end = end + 1
+      }
+      ~ next = end
+    }
+    ? end == start || end >= t.len && next > end {
+      ~ i = i + 1
+      >
+    }
+    ~ out[] = (util.sub(t, from, i), -1)
+    $ name = util.sub(t, start, end)
+    ~ group = -1
+    | str.parse_int(name) {
+      $ n {
+        ~ group = n
+      }
+      ! e {
+        * k: 1..names.len - 1 {
+          ? names[k] == name {
+            ~ group = k
+          }
+        }
+      }
+    }
+    ? group >= 0 && group < groups {
+      ~ out[] = ('', group)
+    }
+    ~ i = next
+    ~ from = i
+  }
+  ~ out[] = (util.sub(t, from, t.len), -1)
+  ^ out
+}
+
+$ is_name = (b) {
+  ^ b >= 48 && b <= 57 || b >= 65 && b <= 90 || b >= 97 && b <= 122 || b == 95
+}
+
+; Writes the match whose slots start at spans[at], or what replaces it.
+$ write_match = (s, f, at) {
+  ? s.replace {
+    * (text, group): s.template {
+      ? group < 0 {
+        io.write(text)
+      }
+      : f.spans[at + group * 2 + 1] >= 0 {
+        io.write_range(f.text, f.spans[at + group * 2], f.spans[at + group * 2 + 1])
+      }
+    }
+  }
+  : {
+    io.write_range(f.text, f.spans[at], f.spans[at + 1])
+  }
+}
+
+; How long the line is once its matches are replaced.
+$ line_length = (s, f, start, end, first, last) {
+  ~ n = end - start
+  ? s.replace {
+    ~ at = first
+    * at < last {
+      ~ n = n - (f.spans[at + 1] - f.spans[at])
+      * (text, group): s.template {
+        ? group < 0 {
+          ~ n = n + text.len
+        }
+        : f.spans[at + group * 2 + 1] >= 0 {
+          ~ n = n + f.spans[at + group * 2 + 1] - f.spans[at + group * 2]
+        }
+      }
+      ~ at = at + s.slots
+    }
+  }
+  ^ n
+}
+
+; Writes t[start..end) with the matches spans[first..last) in it.
+$ write_text = (s, f, start, end, first, last) {
+  ~ from = start
+  ? s.trim {
+    * from < end && (f.text[from] == 32 || f.text[from] >= 9 && f.text[from] <= 13) {
+      ~ from = from + 1
+    }
+  }
+  ~ length = 0
+  ? s.max_columns > 0 {
+    ~ length = line_length(s, f, from, end, first, last)
+    ? !s.only && end < f.text.len {
+      ; The newline counts.
+      ~ length = length + 1
+    }
+  }
+  ? length > s.max_columns {
+    ? first < 0 {
+      io.write('[Omitted long context line]')
+    }
+    : last > first && !s.only {
+      io.write("[Omitted long line with {(last - first) / s.slots} matches]")
+    }
+    : {
+      io.write('[Omitted long matching line]')
+    }
+    ^
+  }
+  ? s.color || s.replace {
+    ~ at = first
+    * at >= 0 && at < last {
+      ? f.spans[at] >= from && (f.spans[at + 1] > f.spans[at] || s.replace) {
+        ? f.spans[at] > from {
+          io.write_range(f.text, from, f.spans[at])
+        }
+        ; Matches that touch share one stretch of color.
+        ? s.color && (at == first || f.spans[at] > f.spans[at - s.slots + 1]) {
+          io.write(MATCH_COLOR)
+        }
+        write_match(s, f, at)
+        ~ from = f.spans[at + 1]
+        ? s.color && (at + s.slots >= last || f.spans[at + s.slots] > from) {
+          io.write(PLAIN)
+        }
+      }
+      ~ at = at + s.slots
+    }
+  }
+  io.write_range(f.text, from, end)
+}
+
+; Writes what comes before a line: its file, number, column, and offset.
+$ write_prefix = (s, f, number, column, offset, mark) {
+  ~ out = ''
+  ? s.names && !s.heading {
+    ~ out = file_name(s, f.path)
+    ? s.nul {
+      ~ out = out + "\x00"
+    }
+    : {
+      ~ out = out + mark
+    }
+  }
+  ? s.numbers {
+    ~ out = out + paint(s, LINE_COLOR, "{number}") + mark
+  }
+  ? s.column && column > 0 {
+    ~ out = out + paint(s, PLAIN, "{column}") + mark
+  }
+  ? s.offset {
+    ~ out = out + paint(s, PLAIN, "{offset}") + mark
+  }
+  ? out.len > 0 {
+    io.write(out)
+  }
+}
+
+$ file_name = (s, path) {
+  ? path == '-' {
+    ^ paint(s, PATH_COLOR, '<stdin>')
+  }
+  ^ paint(s, PATH_COLOR, path)
+}
+
+; Writes a file name on a line of its own.
+$ write_name = (s, path) {
+  io.write(file_name(s, path))
+  ? s.nul {
+    io.write("\x00")
+  }
+  : {
+    io.write("\n")
+  }
+}
+
+$ write_count = (s, f, n) {
+  ? s.names {
+    io.write(file_name(s, f.path))
+    ? s.nul {
+      io.write("\x00")
+    }
+    : {
+      io.write(':')
+    }
+  }
+  io.write("{n}\n")
+}
+
+$ write_lines = (s, f) {
+  ; A named binary file is only said to match, from where that shows.
+  ~ limit = f.text.len + 1
+  ? f.explicit && f.nul >= 0 {
+    ~ limit = f.nul
+    ? f.nul < PROBE {
+      ~ limit = -1
+    }
+  }
+  ? s.state[0] == 1 {
+    ? s.heading {
+      io.write("\n")
+    }
+    : s.context && s.separator != '' {
+      io.write(s.separator)
+    }
+  }
+  ~ s.state[0] = 1
+  ? s.heading && s.names && limit >= 0 {
+    write_name(s, f.path)
+  }
+  ~ touched = -1
+  ~ i = 0
+  * i < f.lines.len && f.lines[i + 1] <= limit {
+    $ start = f.lines[i]
+    $ end = f.lines[i + 1]
+    $ number = f.lines[i + 2]
+    $ first = f.lines[i + 3]
+    $ last = f.lines[i + 4]
+    ? s.context && touched >= 0 && start != touched {
+      io.write(s.separator)
+    }
+    ~ touched = end + 1
+    ? first < 0 {
+      write_prefix(s, f, number, 0, start, '-')
+      write_text(s, f, start, end, first, last)
+      io.write("\n")
+    }
+    : (s.only || s.per_match) && last > first {
+      ~ at = first
+      * at < last {
+        $ from = f.spans[at]
+        $ to = f.spans[at + 1]
+        ? s.only {
+          write_prefix(s, f, number, from - start + 1, from, ':')
+          write_text(s, f, from, to, at, at + s.slots)
+          io.write("\n")
+        }
+        : {
+          write_prefix(s, f, number, from - start + 1, start, ':')
+          write_text(s, f, start, end, at, at + s.slots)
+          io.write("\n")
+        }
+        ~ at = at + s.slots
+      }
+    }
+    : {
+      ~ column = 0
+      ? last > first {
+        ~ column = f.spans[first] - start + 1
+      }
+      write_prefix(s, f, number, column, start, ':')
+      write_text(s, f, start, end, first, last)
+      io.write("\n")
+    }
+    ~ i = i + LINE
+  }
+  ? f.nul >= 0 {
+    ? s.context && i > 0 && i < f.lines.len {
+      io.write(s.separator)
+    }
+    ? s.names {
+      io.write(file_name(s, f.path) + ': ')
+    }
+    ? !f.explicit {
+      io.write('WARNING: stopped searching binary file after match')
+    }
+    : {
+      io.write('binary file matches')
+    }
+    io.write(" (found \"\\0\" byte around offset {f.nul})\n")
+  }
+}
+
+\ style, parse_template, write_name, write_count, write_lines

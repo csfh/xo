@@ -1,0 +1,21 @@
+; std/os - Program arguments and environment variables.
+/ runtime
+
+; The arguments after the program's own name (after `--` under `xo run`).
+$ args = () {
+  ^ runtime.os_args()
+}
+
+; The value of an environment variable, or none when it is not set.
+$ env = (name) {
+  | runtime.os_env(name) {
+    $ value {
+      ^ value
+    }
+    ! e {
+      ^
+    }
+  }
+}
+
+\ args, env

@@ -1,0 +1,50 @@
+; usage.xo - What --help prints.
+
+/ std/str
+
+$ text = () {
+  ^ str.join([
+    'ripgrep in xo: search files for lines that match a regex',
+    '',
+    'usage: rg [options] pattern [path ...]',
+    '       rg [options] -e pattern ... [path ...]',
+    '       rg [options] --files [path ...]',
+    '       rg [options] --type-list',
+    '',
+    'What to match',
+    '  -e, --regexp P         a pattern; may be given more than once',
+    '  -f, --file FILE        patterns from a file, one per line',
+    '  -F, --fixed-strings    patterns are plain strings',
+    '  -i, --ignore-case      -s, --case-sensitive    -S, --smart-case',
+    '  -v, --invert-match     lines that do not match',
+    '  -w, --word-regexp      -x, --line-regexp       match whole words or lines',
+    '  -m, --max-count N      stop after N lines of a file',
+    '  -a, --text             search binary files as text',
+    '',
+    'Which files',
+    '  -g, --glob GLOB        only files that match, or with ! only the others',
+    '      --iglob GLOB       the same, ignoring case',
+    '  -t, --type TYPE        only files of a type; -T, --type-not for the others',
+    '      --type-add T:GLOB  add a glob to a type',
+    '  -., --hidden           search hidden files',
+    '  -L, --follow           follow symlinks',
+    '  -d, --max-depth N      -u, -uu, -uuu           ignore less and less',
+    '      --max-filesize N   N bytes, or with K, M, or G',
+    '      --no-ignore        and -dot, -exclude, -files, -global, -parent, -vcs',
+    '      --ignore-file FILE --no-require-git',
+    '',
+    'What to print',
+    '  -A, -B, -C N           lines of context after, before, or both',
+    '  -c, --count            --count-matches         --include-zero',
+    '  -l, --files-with-matches                       --files-without-match',
+    '  -n, -N                 line numbers or not     -b, --byte-offset',
+    '  -H, -I                 file names or not       --column',
+    '  -o, --only-matching    -r, --replace TEXT      ($1, $name, ${name}, $$)',
+    '      --heading          --no-heading            --color never|auto|always',
+    '      --vimgrep          --passthru              --trim',
+    '  -M, --max-columns N    -0, --null              -p, --pretty',
+    '  -q, --quiet            -j, --threads N         -V, --version'
+  ], "\n")
+}
+
+\ text

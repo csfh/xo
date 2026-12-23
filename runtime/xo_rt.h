@@ -400,6 +400,29 @@ void xo_sleep_ms(int64_t ms);
 int64_t xo_now_ms(void);
 
 /*
+ * Program arguments (without the program's name), environment, files,
+ * standard streams, and byte search (runtime/xo_sys.c). The calling
+ * convention of everything but `xo_rt_set_*` is in src/types/rtcall.h.
+ */
+void xo_rt_set_args(int argc, char **argv);
+void xo_rt_set_main_args(int argc, char **argv);
+xo_list_t *xo_os_args(void (*drop_fn)(void *payload));
+uint8_t xo_os_env(const char *name, int64_t name_len, xo_str_t *out);
+uint8_t xo_fs_read(const char *path, int64_t path_len, int64_t max, xo_str_t *out);
+uint8_t xo_fs_list(const char *path, int64_t path_len, void (*drop_fn)(void *payload),
+                   xo_list_t **out, xo_str_t *err_out);
+int64_t xo_fs_kind(const char *path, int64_t path_len);
+uint8_t xo_fs_real(const char *path, int64_t path_len, xo_str_t *out);
+uint8_t xo_io_read(xo_str_t *out);
+void xo_io_write(int64_t fd, const char *ptr, int64_t len, int64_t start, int64_t end);
+int64_t xo_io_is_tty(int64_t fd);
+int64_t xo_str_find(const char *ptr, int64_t len, const char *needle, int64_t needle_len,
+                    int64_t from);
+int64_t xo_str_find_byte(const char *ptr, int64_t len, int64_t byte, int64_t from);
+int64_t xo_str_count_byte(const char *ptr, int64_t len, int64_t byte, int64_t start,
+                          int64_t end);
+
+/*
  * A failed contract check: flushes stdout, writes `msg` (`len` bytes: file,
  * line and clause) to stderr and exits with status 1.
  */

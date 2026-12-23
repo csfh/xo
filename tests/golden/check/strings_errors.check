@@ -1,23 +1,23 @@
 instance 0 <main>() -> unit
-  #7 bind_item: str $ sym 6 s slot 2:3
+  #7 bind_item: str $ sym 17 s slot 8:9
   #9 string: str
-  #11 bind_item: bool $ sym 7 bad_eq slot 2:4
-  #13 ident: str sym 6 s
+  #11 bind_item: bool $ sym 18 bad_eq slot 8:10
+  #13 ident: str sym 17 s
   #14 number: i64
   #15 binary: bool
-  #17 bind_item: bool $ sym 8 bad_lt slot 2:5
-  #19 ident: str sym 6 s
+  #17 bind_item: bool $ sym 19 bad_lt slot 8:11
+  #19 ident: str sym 17 s
   #20 string: str
   #21 binary: bool
-  #23 bind_item: str $ sym 9 bad_add slot 2:6
-  #25 ident: str sym 6 s
+  #23 bind_item: str $ sym 20 bad_add slot 8:12
+  #25 ident: str sym 17 s
   #26 string: str
   #27 binary: str
-  #29 bind_item: str $ sym 10 bad_interp slot 2:7
+  #29 bind_item: str $ sym 21 bad_interp slot 8:13
   #31 string: str
-  #33 bind_item: fn#35 $ sym 4 unit_fn slot 2:1
+  #33 bind_item: fn#35 $ sym 15 unit_fn slot 8:7
   #35 function: fn#35
-  #38 bind_item: fn#40 $ sym 5 fn_val slot 2:2
+  #38 bind_item: fn#40 $ sym 16 fn_val slot 8:8
   #40 function: fn#40
   #47 field: fn#77
   #49 call: <error>
@@ -27,15 +27,27 @@ instance 0 <main>() -> unit
   #56 number: i64
   #59 field: fn#77
   #61 call: <error>
-  #62 ident: fn#35 sym 4 unit_fn
+  #62 ident: fn#35 sym 15 unit_fn
   #63 call: unit -> instance 1
   #66 field: fn#77
   #68 call: unit -> instance 2
-  #69 ident: fn#40 sym 5 fn_val
+  #69 ident: fn#40 sym 16 fn_val
   #75 bind_item: fn#77 $ sym 1 print slot 0:0
   #77 function: fn#77
+  #87 bind_item: fn#89 $ sym 2 write slot 0:1
+  #89 function: fn#89
+  #104 bind_item: fn#106 $ sym 3 write_range slot 0:2
+  #106 function: fn#106
+  #121 bind_item: fn#123 $ sym 4 eprint slot 0:3
+  #123 function: fn#123
+  #142 bind_item: fn#144 $ sym 5 read slot 0:4
+  #144 function: fn#144
+  #152 bind_item: fn#154 $ sym 6 is_stdin_tty slot 0:5
+  #154 function: fn#154
+  #165 bind_item: fn#167 $ sym 7 is_stdout_tty slot 0:6
+  #167 function: fn#167
 instance 1 unit_fn() -> unit
 instance 2 print(fn#40) -> unit
-  #78 ident: fn#40 param sym 2 x slot 1:0
+  #78 ident: fn#40 param sym 8 x slot 1:0
   #84 call: unit
-  #85 ident: fn#40 sym 2 x
+  #85 ident: fn#40 sym 8 x

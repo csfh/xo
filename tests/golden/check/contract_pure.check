@@ -1,20 +1,32 @@
 instance 0 <main>() -> unit
-  #7 bind_item: fn#9 $ sym 4 is_small slot 2:1
+  #7 bind_item: fn#9 $ sym 15 is_small slot 8:7
   #9 function: fn#9
-  #17 bind_item: fn#19 $ sym 5 label slot 2:2
+  #17 bind_item: fn#19 $ sym 16 label slot 8:8
   #19 function: fn#19
   #39 field: fn#52
   #41 call: unit -> instance 3
-  #42 ident: fn#19 sym 5 label
+  #42 ident: fn#19 sym 16 label
   #43 call: str -> instance 1
   #44 number: i64
   #50 bind_item: fn#52 $ sym 1 print slot 0:0
   #52 function: fn#52
+  #62 bind_item: fn#64 $ sym 2 write slot 0:1
+  #64 function: fn#64
+  #79 bind_item: fn#81 $ sym 3 write_range slot 0:2
+  #81 function: fn#81
+  #96 bind_item: fn#98 $ sym 4 eprint slot 0:3
+  #98 function: fn#98
+  #117 bind_item: fn#119 $ sym 5 read slot 0:4
+  #119 function: fn#119
+  #127 bind_item: fn#129 $ sym 6 is_stdin_tty slot 0:5
+  #129 function: fn#129
+  #140 bind_item: fn#142 $ sym 7 is_stdout_tty slot 0:6
+  #142 function: fn#142
 instance 1 label(i64) -> str
-  #20 ident: i64 param sym 7 x slot 4:0
-  #23 ident: fn#9 sym 4 is_small
+  #20 ident: i64 param sym 18 x slot 10:0
+  #23 ident: fn#9 sym 15 is_small
   #24 call: bool -> instance 2
-  #25 ident: i64 sym 7 x
+  #25 ident: i64 sym 18 x
   #27 string: str
   #28 string: str
   #29 binary: bool
@@ -23,11 +35,11 @@ instance 1 label(i64) -> str
   #33 binary: bool
   #36 string: str
 instance 2 is_small(i64) -> bool
-  #10 ident: i64 param sym 6 n slot 3:0
-  #13 ident: i64 sym 6 n
+  #10 ident: i64 param sym 17 n slot 9:0
+  #13 ident: i64 sym 17 n
   #14 number: i64
   #15 binary: bool
 instance 3 print(str) -> unit
-  #53 ident: str param sym 2 x slot 1:0
+  #53 ident: str param sym 8 x slot 1:0
   #59 call: unit
-  #60 ident: str sym 2 x
+  #60 ident: str sym 8 x

@@ -1,0 +1,23 @@
+one
+two
+
+one
+
+error: No such file or directory (os error 2)
+error: Is a directory (os error 21)
+[("a.txt", "file"), ("b.txt", "file"), ("link", "link"), ("sub", "dir")]
+error: Not a directory (os error 20)
+file
+dir
+file
+none
+other
+|
+error: No such file or directory (os error 2)
+0
+unset
+[2, 3, -1, 6, -1]
+[2, 5, -1, 0]
+[2, 1, 0]
+no newline
+cabac

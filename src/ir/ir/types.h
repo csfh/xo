@@ -155,6 +155,12 @@ typedef enum : uint8_t {
      * is false. `check.clause` indexes `ir_module_t.clauses`.
      */
     IR_CHECK,
+    /*
+     * A call from the table in types/rtcall.h (files, arguments, streams,
+     * byte search). Borrows its operands; a returned `str` or list is a fresh
+     * RC value.
+     */
+    IR_RTCALL,
 } ir_op_t;
 
 /* What a contract clause, and each IR_CHECK of it, states. */

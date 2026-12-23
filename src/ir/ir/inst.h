@@ -14,6 +14,7 @@
 #include "ir/ir/types.h"
 #include "syntax/lexer.h"
 #include "types/check.h"
+#include "types/rtcall.h"
 
 /* One IR instruction inside `ir_fn_t.insts`. */
 typedef struct ir_inst_t {
@@ -152,6 +153,11 @@ typedef struct ir_inst_t {
             ir_val_t operand;  /* bool */
             uint32_t clause;   /* index in ir_module_t.clauses */
         } check;               /* IR_CHECK */
+        struct {
+            uint32_t id;       /* row in the table of types/rtcall.h */
+            uint32_t nargs;
+            ir_val_t args[RTCALL_MAX_ARGS];
+        } rtcall;              /* IR_RTCALL */
     };
 } ir_inst_t;
 

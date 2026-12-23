@@ -1274,6 +1274,11 @@ void smt_exec(smt_frame_t *f, const ir_inst_t *in) {
     case IR_NOW_MS:
         opaque(f, in, "depends on the clock");
         break;
+    case IR_RTCALL:
+        if (in->result != IR_VAL_NONE) {
+            opaque(f, in, "depends on a runtime call");
+        }
+        break;
     case IR_CHECK:
         exec_check(f, in);
         break;

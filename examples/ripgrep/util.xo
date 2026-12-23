@@ -1,0 +1,63 @@
+; util.xo - Empty typed lists and byte-slice helpers shared by the modules.
+
+/ std/str
+
+; Empty lists whose element type is fixed: `[]` alone takes it from context.
+$ ints = () {
+  ? _ {
+    ^ [0]
+  }
+  ^ []
+}
+
+$ strs = () {
+  ? _ {
+    ^ ['']
+  }
+  ^ []
+}
+
+$ filled = (n, value) {
+  ~ out = ints()
+  * i: 1..n {
+    ~ out[] = value
+  }
+  ^ out
+}
+
+; s[start..end), or '' when the ends split a UTF-8 character.
+$ sub = (s, start, end) {
+  | str.slice(s, start, end) {
+    $ part {
+      ^ part
+    }
+    ! e {
+      ^ ''
+    }
+  }
+}
+
+$ has = (xs, x) {
+  * y: xs {
+    ? y == x {
+      ^ |
+    }
+  }
+  ^ _
+}
+
+; The offset of a byte at or after `from`, or `end` when there is none before it.
+$ index_of = (s, byte, from, end) {
+  | str.find_byte(s, byte, from) {
+    $ i {
+      ? i < end {
+        ^ i
+      }
+    }
+    : {
+    }
+  }
+  ^ end
+}
+
+\ ints, strs, filled, sub, has, index_of

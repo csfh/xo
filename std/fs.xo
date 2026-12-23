@@ -1,0 +1,76 @@
+; std/fs - Reading files and directories.
+;
+; A `str` read from a file holds the file's bytes as they are, UTF-8 or not.
+/ runtime
+
+; The whole file: result(str, str).
+$ read = (path) {
+  ^ runtime.fs_read(path, -1)
+}
+
+; At most the first `max` bytes of a file.
+$ read_upto = (path, max) {
+  ^ runtime.fs_read(path, max)
+}
+
+$ kind_name = (n) {
+  | n {
+    0 {
+      ^ 'none'
+    }
+    1 {
+      ^ 'file'
+    }
+    2 {
+      ^ 'dir'
+    }
+    3 {
+      ^ 'link'
+    }
+    4 {
+      ^ 'pipe'
+    }
+    : {
+      ^ 'other'
+    }
+  }
+}
+
+; What a path names, symlinks followed: 'file', 'dir', 'pipe' (sockets too),
+; 'other', or 'none'.
+$ kind = (path) {
+  ^ kind_name(runtime.fs_kind(path))
+}
+
+; The absolute path without symlinks, `.`, or `..`: result(str, str).
+$ real = (path) {
+  ^ runtime.fs_real(path)
+}
+
+; The entries of a directory as (name, kind), sorted by name. Symlinks are not
+; followed here: their kind is 'link'.
+$ list = (path) {
+  | runtime.fs_list(path) {
+    $ raw {
+      ~ out = [('', '')]
+      ~ out = []
+      * entry: raw {
+        ; Each raw entry is a name and then the digit of its kind.
+        $ end = entry.len - 1
+        | runtime.str_slice(entry, 0, end) {
+          $ name {
+            ~ out[] = (name, kind_name(<i64> (entry[end]) - 48))
+          }
+          ! e {
+          }
+        }
+      }
+      ^ out
+    }
+    ! e {
+      ! e
+    }
+  }
+}
+
+\ read, read_upto, kind, real, list

@@ -122,6 +122,11 @@ LLVMValueRef lg_get_rt_helper(LLVMModuleRef mod, LLVMContextRef ctx, const char 
                               LLVMTypeRef *params, unsigned nparams, LLVMTypeRef *fn_ty_out);
 bool lg_run_passes(arena_t *arena, llvmgen_result_t *res, const char *pipeline,
                    LLVMTargetMachineRef tm);
+/* Emits what AOT `main(argc, argv)` does first: runtime setup and program arguments. */
+void lg_emit_aot_init(LLVMContextRef ctx, LLVMModuleRef mod, LLVMBuilderRef builder,
+                      LLVMValueRef main_fn);
+/* The type of C `int main(int, char **)`. */
+LLVMTypeRef lg_c_main_type(LLVMContextRef ctx);
 bool lg_emit_main_value_printer(arena_t *arena, llvmgen_result_t *res,
                                 const char *target_fn_name, const char *fn_name,
                                 bool returns_i32, bool print_it);

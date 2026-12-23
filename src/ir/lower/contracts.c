@@ -168,6 +168,7 @@ static ir_fn_t *lower_predicate(lower_t *l, node_id_t clause, type_id_t result,
     }
 
     blk_build_array_t outer_blocks = l->blocks;
+    val_def_array_t outer_defs = l->defs;
     ir_block_id_t outer_bb = l->cur_bb;
     size_t outer_scopes = l->scope_stack.len;
     size_t outer_effects = l->effects.len;
@@ -178,6 +179,7 @@ static ir_fn_t *lower_predicate(lower_t *l, node_id_t clause, type_id_t result,
 
     l->fn = pred;
     l->blocks = (blk_build_array_t){0};
+    l->defs = (val_def_array_t){0};
     l->scope_stack.len = 0;
     l->effects.len = 0;
     l->use_entry = false;
@@ -198,6 +200,7 @@ static ir_fn_t *lower_predicate(lower_t *l, node_id_t clause, type_id_t result,
 
     l->fn = owner;
     l->blocks = outer_blocks;
+    l->defs = outer_defs;
     l->cur_bb = outer_bb;
     l->scope_stack.len = outer_scopes;
     l->effects.len = outer_effects;

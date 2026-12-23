@@ -399,6 +399,18 @@ EOF
 printf '/ std/io\nio.print(7)\n' >"$mod_dir/override_use.xo"
 XO_STD_DIR="$mod_dir/std" XO_CACHE_DIR="$cache_dir" check_case "mod_std_dir_override" 0 '^OVERRIDE:7$' '' run "$mod_dir/override_use.xo"
 
+# Arguments after `--` reach the program, in `xo run` and in a built binary.
+printf '/ std/io\n/ std/os\nio.print(os.args())\n' >"$mod_dir/args.xo"
+check_case "run_args" 0 '^\["-n", "b c", "--"\]$' '' run "$mod_dir/args.xo" -- -n 'b c' --
+check_case "run_no_args" 0 '^\[\]$' '' run "$mod_dir/args.xo"
+check_case "build_args" 0 '' '' build "$mod_dir/args.xo" -o "$mod_dir/args"
+if [ "$("$mod_dir/args" -n 'b c' --)" = '["-n", "b c", "--"]' ]; then
+    printf '  ok   built_args\n'
+else
+    printf 'FAIL built_args\n' >&2
+    failures=$((failures + 1))
+fi
+
 rm -rf "$mod_dir"
 rm -rf "$cache_dir" "$src_dir" "$bin_a" "$bin_b"
 

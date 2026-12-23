@@ -54,6 +54,14 @@ typedef struct blk_build_t {
 
 typedef array_t(blk_build_t) blk_build_array_t;
 
+/* Where a value of the current function is defined, and its type. */
+typedef struct val_def_t {
+    ir_block_id_t bb;
+    type_id_t type;
+} val_def_t;
+
+typedef array_t(val_def_t) val_def_array_t;
+
 /* Saved snapshot slot for a mutable outer binding captured by `$ f = (...) { ... }`. */
 typedef struct cap_snap_t {
     node_id_t fn_node;
@@ -102,6 +110,7 @@ typedef struct lower_t {
     uint32_t hole_count;
 
     blk_build_array_t blocks;
+    val_def_array_t defs; /* by value id */
     ir_block_id_t cur_bb;
     array_t(uint32_t) scope_stack;
     loop_stack_t loops;

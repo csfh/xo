@@ -78,6 +78,161 @@ bool lw_cur_terminated(const lower_t *l) {
     return l->blocks.items[l->cur_bb].has_term;
 }
 
+/*
+ * Makes operand `*v` usable in the current block. Values are block-local, but
+ * lowering a later operand can end the block an earlier one was computed in
+ * (`f(g(x), p && q)`). Such a value is stored to a temp slot at the end of its
+ * own block, whose terminator is kept apart, and loaded back here.
+ */
+static void carry_operand(lower_t *l, ir_val_t *v) {
+    if (*v >= l->defs.len || l->defs.items[*v].bb == l->cur_bb) {
+        return;
+    }
+    val_def_t def = l->defs.items[*v];
+    ir_slot_id_t slot = lw_alloc_temp_slot(l, def.type);
+    ir_block_id_t here = l->cur_bb;
+    l->cur_bb = def.bb;
+    lw_emit_store_slot(l, slot, *v);
+    l->cur_bb = here;
+    *v = lw_emit_load_slot(l, slot, def.type);
+}
+
+static void carry_args(lower_t *l, uint32_t start, uint32_t count) {
+    for (uint32_t i = 0; i < count; i++) {
+        /* Carrying emits no args, so the pool does not move. */
+        carry_operand(l, &l->fn->args.items[start + i]);
+    }
+}
+
+static void carry_operands(lower_t *l, ir_inst_t *in) {
+    switch (in->op) {
+    case IR_CONST_INT:
+    case IR_CONST_FLOAT:
+    case IR_CONST_BOOL:
+    case IR_CONST_STR:
+    case IR_CONST_UNIT:
+    case IR_CONST_FN:
+    case IR_ALLOC:
+    case IR_LOAD_SLOT:
+    case IR_RELEASE_SLOT:
+    case IR_SCOPE_ENTER:
+    case IR_SCOPE_EXIT:
+    case IR_REGION_ENTER:
+    case IR_REGION_EXIT:
+    case IR_JOIN_FRAME_ENTER:
+    case IR_JOIN_FRAME_EXIT:
+    case IR_NOW_MS:
+    case IR_MAP_NEW:
+        break;
+    case IR_UNION_WRAP:
+    case IR_UNION_UNWRAP:
+        carry_operand(l, &in->union_op.operand);
+        break;
+    case IR_UNION_TAG:
+    case IR_LIST_LEN:
+    case IR_STR_LEN:
+    case IR_STR_PARSE_INT:
+    case IR_STR_PARSE_FLOAT:
+    case IR_RETAIN:
+    case IR_RELEASE:
+    case IR_PTR_LOAD:
+    case IR_UNOP:
+    case IR_CAST:
+    case IR_PRINT:
+    case IR_SLEEP_MS:
+    case IR_JOIN:
+        carry_operand(l, &in->unop.operand);
+        break;
+    case IR_RTCALL:
+        for (uint32_t i = 0; i < in->rtcall.nargs; i++) {
+            carry_operand(l, &in->rtcall.args[i]);
+        }
+        break;
+    case IR_MAP_PUT:
+    case IR_MAP_GET:
+    case IR_MAP_REMOVE:
+    case IR_MAP_HAS:
+    case IR_MAP_LEN:
+    case IR_MAP_SEED:
+    case IR_MAP_HASH_KEY:
+    case IR_MAP_BUCKET_INDEX:
+    case IR_MAP_KEYS:
+    case IR_MAP_VALUES:
+    case IR_MAP_ENTRIES:
+        carry_operand(l, &in->map_op.map);
+        carry_operand(l, &in->map_op.key);
+        carry_operand(l, &in->map_op.val);
+        break;
+    case IR_LIST_GET:
+    case IR_STR_GET:
+    case IR_LIST_PUSH:
+    case IR_LIST_RESERVE:
+    case IR_PTR_STORE:
+    case IR_BINOP:
+        carry_operand(l, &in->binop.lhs);
+        carry_operand(l, &in->binop.rhs);
+        break;
+    case IR_LIST_SET:
+        carry_operand(l, &in->list_set.list);
+        carry_operand(l, &in->list_set.index);
+        carry_operand(l, &in->list_set.val);
+        break;
+    case IR_CHECK:
+        carry_operand(l, &in->check.operand);
+        break;
+    case IR_STORE_SLOT:
+        carry_operand(l, &in->slot_op.val);
+        break;
+    case IR_TUPLE_GET:
+    case IR_FIELD_GET:
+        carry_operand(l, &in->field_get.base);
+        break;
+    case IR_FIELD_SET:
+        carry_operand(l, &in->field_set.val);
+        break;
+    case IR_LIST_NEW:
+        carry_args(l, in->list_new.arg_start, in->list_new.arg_count);
+        break;
+    case IR_TUPLE_INIT:
+    case IR_STRUCT_INIT:
+        carry_args(l, in->struct_init.arg_start, in->struct_init.arg_count);
+        break;
+    case IR_CALL:
+        carry_operand(l, &in->call.env);
+        carry_args(l, in->call.arg_start, in->call.arg_count);
+        break;
+    case IR_CLOSURE_NEW:
+        carry_args(l, in->closure_new.arg_start, in->closure_new.arg_count);
+        break;
+    case IR_SPAWN:
+        carry_args(l, in->spawn.arg_start, in->spawn.arg_count);
+        break;
+    case IR_CALL_INDIRECT:
+        carry_operand(l, &in->call_indirect.callee);
+        carry_args(l, in->call_indirect.arg_start, in->call_indirect.arg_count);
+        break;
+    case IR_STR_BUILD:
+        for (uint32_t i = 0; i < in->str_build.part_count; i++) {
+            ir_str_part_t *part = &l->fn->str_parts.items[in->str_build.part_start + i];
+            if (part->is_hole) {
+                carry_operand(l, &part->val);
+            }
+        }
+        break;
+    case IR_STR_SLICE:
+        carry_operand(l, &in->str_slice.str);
+        carry_operand(l, &in->str_slice.start);
+        carry_operand(l, &in->str_slice.end);
+        break;
+    case IR_STR_CASE:
+    case IR_STR_REPEAT:
+    case IR_STR_JOIN:
+        carry_operand(l, &in->str_alloc.a);
+        carry_operand(l, &in->str_alloc.b);
+        break;
+    }
+}
+
 ir_val_t lw_alloc_val(lower_t *l) {
     return l->fn->nvalues++;
 }
@@ -87,8 +242,14 @@ ir_val_t lw_emit_inst(lower_t *l, ir_inst_t in, bool yields_value) {
     if (l->oom || l->error != nullptr || l->cur_bb >= l->blocks.len) {
         return IR_VAL_NONE;
     }
+    carry_operands(l, &in);
     if (yields_value) {
         in.result = lw_alloc_val(l);
+        val_def_t def = {.bb = l->cur_bb, .type = in.type};
+        if (!array_push(l->arena, &l->defs, def)) {
+            l->oom = true;
+            return IR_VAL_NONE;
+        }
     } else {
         in.result = IR_VAL_NONE;
     }
@@ -145,6 +306,8 @@ void lw_set_term(lower_t *l, ir_term_t term) {
     if (bb->has_term) {
         return;
     }
+    carry_operand(l, &term.cond);
+    carry_operand(l, &term.ret_val);
     bb->term = term;
     bb->has_term = true;
 }

@@ -104,6 +104,10 @@ int xo_cli_cmd_llvm(const char *command, bool run, int argc, char **argv) {
     bool watch = false;
     if (run) {
         for (int i = 0; i < argc; i++) {
+            if (strcmp(argv[i], "--") == 0) {
+                xo_rt_set_args(argc - i - 1, argv + i + 1);
+                break;
+            }
             if (strcmp(argv[i], "-p") == 0 || strcmp(argv[i], "--profile") == 0) {
                 profile = true;
             } else if (strcmp(argv[i], "--json") == 0) {

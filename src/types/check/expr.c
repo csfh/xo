@@ -10,6 +10,7 @@
 #include <string.h>
 
 #include "modules/loader.h"
+#include "types/rtcall.h"
 
 type_id_t ck_check_binary(checker_t *k, node_id_t id, const ast_node_t *node) {
     op_class_t cls = ck_binary_class((token_kind_t)node->op);
@@ -215,6 +216,40 @@ type_id_t ck_check_cast(checker_t *k, node_id_t id, const ast_node_t *node) {
 }
 
 
+/* A call from the table in types/rtcall.h; the resolve pass checked the arity. */
+static type_id_t check_rtcall(checker_t *k, node_id_t id, const ast_node_t *node) {
+    str_t name = ast_node_text(k->c->ast, ast_get(k->c->ast, node->a)->b);
+    const rtcall_t *call = rtcall_get(rtcall_find(name));
+    node_list_t args = ast_kids(k->c->ast, id);
+    bool any_err = call == nullptr || args.len != call->nargs;
+    for (uint32_t i = 0; i < args.len; i++) {
+        type_id_t want = any_err ? TYPE_NONE : call->args[i];
+        type_id_t aty = (want == TYPE_I64 && ck_int_literal(k, args.items[i]) != NODE_NONE)
+                            ? ck_check_literal_as(k, args.items[i], TYPE_I64)
+                            : ck_check_expr(k, args.items[i]);
+        if (aty == TYPE_UNKNOWN) {
+            ck_saw_unknown(k);
+        } else if (aty == TYPE_ERROR) {
+            any_err = true;
+        } else if (want != TYPE_NONE && aty != want) {
+            char ab[64];
+            char wb[64];
+            REPORT(k, args.items[i], "'runtime.%.*s' expects %s, got %s", STR_ARG(name),
+                   ck_tname(k, want, wb), ck_tname(k, aty, ab));
+            any_err = true;
+        }
+    }
+    if (any_err) {
+        return TYPE_ERROR;
+    }
+    type_id_t type = rtcall_type(&k->c->types, call);
+    if (type == TYPE_NONE) {
+        ck_set_oom(k);
+        return TYPE_ERROR;
+    }
+    return type;
+}
+
 static type_id_t check_call_at(checker_t *k, node_id_t id, const ast_node_t *node, size_t base,
                                type_id_t hint) {
     if ((k->c->names.flags[id] & RESOLVE_F_BUILTIN_PRINT) != 0) {
@@ -277,6 +312,9 @@ static type_id_t check_call_at(checker_t *k, node_id_t id, const ast_node_t *nod
             REPORT(k, id, "'runtime.map_make' expects 0 arguments, got %u", args.len);
         }
         return ck_map_make_pending(k, id, hint);
+    }
+    if ((k->c->names.flags[id] & RESOLVE_F_RTCALL) != 0) {
+        return check_rtcall(k, id, node);
     }
     if ((k->c->names.flags[id] & RESOLVE_F_STR_INTRINSIC) != 0) {
         const ast_node_t *callee = ast_get(k->c->ast, node->a);
