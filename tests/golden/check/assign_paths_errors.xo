@@ -1,0 +1,31 @@
+; Assignment path errors: $, #, $ fields, str index, tuple elements, and [] not at end.
+
+% inner {
+  $ imm = 1
+  ~ mut = 2
+}
+
+% outer {
+  $ fixed_pts = 0
+  ~ pts
+}
+
+$ imm_pts = [inner{ mut: 1 }]
+~ imm_pts[0].mut = 9
+
+~ pts = [inner{ mut: 1 }]
+~ pts[0].imm = 9
+
+~ o = outer{ pts: pts }
+~ o.pts[0].imm = 8
+
+~ s = "abc"
+~ s[0] = <ui8> 65
+
+~ t = (1, 2)
+~ t.0 = 9
+~ ts = [(1, 2)]
+~ ts[0].0 = 9
+
+~ grid = [[1, 2]]
+~ grid[][0] = 3

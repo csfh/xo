@@ -4,7 +4,6 @@ tests/golden/check/lists_errors.xo:15:16: error: list index must be an integer, 
 tests/golden/check/lists_errors.xo:17:18: error: cannot index a value of type i64
 tests/golden/check/lists_errors.xo:18:3: error: cannot assign to element of 'xs': it is immutable, bound with '$'
 tests/golden/check/lists_errors.xo:20:5: error: cannot assign to field 'imm' of shape 'holder': it is immutable, bound with '$'
-tests/golden/check/lists_errors.xo:22:9: error: expected '='
 tests/golden/check/lists_errors.xo:24:15: error: operator '<' on list [i64] is not supported yet
 tests/golden/check/lists_errors.xo:25:18: error: operator '+' on list [i64] is not supported yet
 tests/golden/check/lists_errors.xo:28:20: error: cannot store a value of type unit in a list

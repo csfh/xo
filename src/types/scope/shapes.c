@@ -336,14 +336,8 @@ void sc_resolve_field_assign(resolver_t *r, const ast_node_t *node) {
     node_id_t root_id = node->a;
     const ast_node_t *root = ast_get(r->ast, root_id);
     bool saw_index = false;
-    bool saw_field = false;
     while (root != nullptr && (root->kind == AST_FIELD || root->kind == AST_INDEX)) {
         if (root->kind == AST_INDEX) {
-            if (saw_field) {
-                REPORT(r, node->a,
-                       "assigning to a field of an indexed element is not supported yet");
-                return;
-            }
             saw_index = true;
             if (root->b != NODE_NONE) {
                 sc_resolve_expr(r, root->b);
@@ -351,13 +345,16 @@ void sc_resolve_field_assign(resolver_t *r, const ast_node_t *node) {
             if ((root->flags & AST_F_APPEND) != 0 && root_id != node->a) {
                 REPORT(r, root_id, "append '[]' can only appear at the end of an assignment target");
             }
-        } else {
-            saw_field = true;
         }
         root_id = root->a;
         root = ast_get(r->ast, root_id);
     }
     if (root == nullptr || root->kind == AST_ERROR) {
+        return;
+    }
+    if (root->kind == AST_TUPLE_INDEX) {
+        sc_resolve_expr(r, root_id);
+        REPORT(r, root_id, "cannot assign to tuple element: tuples are immutable");
         return;
     }
     if (root->kind == AST_RECEIVER) {

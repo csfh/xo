@@ -208,12 +208,18 @@ static node_id_t parse_bind_item(parser_t *p) {
     return item;
 }
 
-/* { fieldAccess }, [ writeIndex ] after `target`, on its line. */
+/* { fieldAccess | writeIndex } after `target`, on its line. */
 static node_id_t parse_write_target(parser_t *p, node_id_t target) {
-    while (ps_tick(p) && here(p, TOK_DOT)) {
-        target = ps_parse_field_access(p, target);
+    while (ps_tick(p)) {
+        if (here(p, TOK_DOT)) {
+            target = ps_parse_field_access(p, target);
+        } else if (here(p, TOK_LBRACKET)) {
+            target = ps_parse_delimited(p, AST_INDEX, target, true);
+        } else {
+            break;
+        }
     }
-    return here(p, TOK_LBRACKET) ? ps_parse_delimited(p, AST_INDEX, target, true) : target;
+    return target;
 }
 
 /*

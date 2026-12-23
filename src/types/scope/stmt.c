@@ -418,6 +418,12 @@ static void resolve_stmt(resolver_t *r, node_id_t id) {
     }
     case AST_ASSIGN: {
         const ast_node_t *target = ast_get(r->ast, node->a);
+        if (target != nullptr && target->kind == AST_TUPLE_INDEX) {
+            sc_resolve_expr(r, node->b);
+            sc_resolve_expr(r, node->a);
+            REPORT(r, node->a, "cannot assign to tuple element: tuples are immutable");
+            break;
+        }
         if (target != nullptr && (target->kind == AST_FIELD || target->kind == AST_RECEIVER ||
                                   target->kind == AST_INDEX)) {
             sc_resolve_field_assign(r, node);

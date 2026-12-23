@@ -1,0 +1,7 @@
+tests/golden/check/assign_paths_errors.xo:14:3: error: cannot assign to element of 'imm_pts': it is immutable, bound with '$'
+tests/golden/check/assign_paths_errors.xo:17:10: error: cannot assign to field 'imm' of shape 'inner': it is immutable, bound with '$'
+tests/golden/check/assign_paths_errors.xo:20:12: error: cannot assign to field 'imm' of shape 'inner': it is immutable, bound with '$'
+tests/golden/check/assign_paths_errors.xo:23:3: error: cannot assign to element of str: strings are immutable
+tests/golden/check/assign_paths_errors.xo:26:1: error: assignment to this target is not supported yet in check v0
+tests/golden/check/assign_paths_errors.xo:28:1: error: assignment to this target is not supported yet in check v0
+tests/golden/check/assign_paths_errors.xo:31:3: error: append '[]' can only appear at the end of an assignment target

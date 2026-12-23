@@ -1,0 +1,58 @@
+shape inner
+  $ field imm: i64 (default)
+  ~ field mut: i64 (default)
+shape outer
+  $ field fixed_pts: i64 (default)
+  ~ field pts: [inner]
+instance 0 <main>() -> unit
+  #23 bind_item: [inner] $ sym 0 imm_pts slot 0:0
+  #25 list: [inner]
+  #31 number: i64
+  #32 named_struct: inner
+  #34 ident: [inner] sym 0 imm_pts
+  #35 index: inner
+  #36 number: i64
+  #37 field: i64
+  #39 number: i64
+  #41 bind_item: [inner] ~ sym 1 pts slot 0:1
+  #43 list: [inner]
+  #49 number: i64
+  #50 named_struct: inner
+  #52 ident: [inner] sym 1 pts
+  #53 index: inner
+  #54 number: i64
+  #55 field: i64
+  #57 number: i64
+  #59 bind_item: outer ~ sym 2 o slot 0:2
+  #66 ident: [inner] sym 1 pts
+  #67 named_struct: outer
+  #69 ident: outer sym 2 o
+  #70 field: [inner]
+  #72 index: inner
+  #73 number: i64
+  #74 field: i64
+  #76 number: i64
+  #78 bind_item: str ~ sym 3 s slot 0:3
+  #80 string: str
+  #82 ident: str sym 3 s
+  #84 number: i64
+  #86 tagged: ui8
+  #88 bind_item: (i64, i64) ~ sym 4 t slot 0:4
+  #90 tuple: (i64, i64)
+  #91 number: i64
+  #92 number: i64
+  #98 bind_item: [(i64, i64)] ~ sym 5 ts slot 0:5
+  #100 list: [(i64, i64)]
+  #101 tuple: (i64, i64)
+  #102 number: i64
+  #103 number: i64
+  #111 bind_item: [[i64]] ~ sym 6 grid slot 0:6
+  #113 list: [[i64]]
+  #114 list: [i64]
+  #115 number: i64
+  #116 number: i64
+  #118 ident: [[i64]] sym 6 grid
+  #119 index: [i64]
+  #120 index: i64
+  #121 number: i64
+  #122 number: i64

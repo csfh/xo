@@ -1,0 +1,78 @@
+; Assignment paths through indexed elements, nested lists, methods, RC fields, and invariants.
+
+/ std/io
+
+% inner {
+  ~ y = 0
+}
+
+% pos [
+  ? .x >= 0
+] {
+  ~ x = 0
+  ~ inner = inner{ y: 1 }
+  ~ label = "init"
+  ~ tags
+}
+
+% holder {
+  ~ pts
+  ~ grid
+  $ set_x = (i, v) {
+    ~ .pts[i].x = v
+  }
+}
+
+; Basic pts[i].x, pts[i].inner.y, pts[i].tags[]
+~ pts = [pos{ x: 1, tags: ["a"] }, pos{ x: 2, tags: ["b"] }]
+~ pts[0].x = 10
+~ pts[1].inner.y = 20
+~ pts[0].tags[] = "a2"
+io.print("{pts[0].x}|{pts[1].inner.y}|{pts[0].tags.len}|{pts[0].tags[1]}")
+
+; Through shape field and method receiver
+~ h = holder{ pts: pts, grid: [[1, 2], [3, 4]] }
+~ h.pts[1].x = 30
+h.set_x(0, 40)
+~ h.grid[1][0] = 99
+~ h.grid[0][] = 7
+io.print("{h.pts[0].x}|{h.pts[1].x}|{h.grid[1][0]}|{h.grid[0][2]}")
+
+; Nested list writes
+~ xss = [[10, 20], [30, 40]]
+~ xss[0][1] = 25
+~ xss[1][] = 50
+io.print("{xss[0][1]}|{xss[1][2]}")
+
+; Index evaluated once
+~ calls = [0]
+$ pick = (c) {
+  ~ c[0] = c[0] + 1
+  ^ 0
+}
+~ pts[pick(calls)].x = 77
+io.print("{calls[0]}|{pts[0].x}")
+
+; Auto-unwrapped RHS inside &
+$ fetch = () {
+  ? _ {
+    ! "boom"
+  }
+  ^ 88
+}
+& r = {
+  ~ pts[1].x = fetch()
+  ^ pts[1].x
+}
+io.print(r)
+
+; RC overwrite loop + region promotion through pts[0].label = ...
+~ k = 0
+* k < 50 {
+  ? | {
+    $ s = "step-" + "{k}"
+    ~ pts[0].label = s
+  }
+  ~ k = k + 1
+}
+io.print(pts[0].label)

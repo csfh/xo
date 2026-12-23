@@ -59,27 +59,28 @@ instance 0 <main>() -> unit
   #110 ident: [pt] sym 9 pts
   #111 index: pt
   #112 number: i64
-  #113 error: <error>
-  #115 bind_item: bool $ sym 10 bad_pt_eq slot 0:10
-  #117 ident: [pt] sym 9 pts
-  #118 list: [pt]
-  #124 number: i64
-  #125 named_struct: pt
-  #126 binary: bool
-  #128 bind_item: bool $ sym 11 bad_pt_lt slot 0:11
-  #130 ident: [i64] sym 4 xs
-  #131 list: [i64]
-  #132 number: i64
-  #133 binary: bool
-  #135 bind_item: <error> $ sym 12 bad_list_add slot 0:12
-  #137 ident: [i64] sym 4 xs
-  #138 list: [i64]
-  #139 number: i64
-  #140 binary: <error>
-  #142 bind_item: fn#144 $ sym 0 bad_unit slot 0:0
-  #144 function: fn#144
-  #147 bind_item: <error> $ sym 13 bad_elem_unit slot 0:13
-  #149 list: <error>
-  #150 ident: fn#144 sym 0 bad_unit
-  #151 call: unit -> instance 1
+  #113 field: i64
+  #115 number: i64
+  #117 bind_item: bool $ sym 10 bad_pt_eq slot 0:10
+  #119 ident: [pt] sym 9 pts
+  #120 list: [pt]
+  #126 number: i64
+  #127 named_struct: pt
+  #128 binary: bool
+  #130 bind_item: bool $ sym 11 bad_pt_lt slot 0:11
+  #132 ident: [i64] sym 4 xs
+  #133 list: [i64]
+  #134 number: i64
+  #135 binary: bool
+  #137 bind_item: <error> $ sym 12 bad_list_add slot 0:12
+  #139 ident: [i64] sym 4 xs
+  #140 list: [i64]
+  #141 number: i64
+  #142 binary: <error>
+  #144 bind_item: fn#146 $ sym 0 bad_unit slot 0:0
+  #146 function: fn#146
+  #149 bind_item: <error> $ sym 13 bad_elem_unit slot 0:13
+  #151 list: <error>
+  #152 ident: fn#146 sym 0 bad_unit
+  #153 call: unit -> instance 1
 instance 1 bad_unit() -> unit
