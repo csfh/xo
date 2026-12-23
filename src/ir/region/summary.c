@@ -216,6 +216,20 @@ bool region_compute_call_summaries(arena_t *arena, const ir_module_t *mod,
                                                            &vt[in->binop.lhs * nw], nw);
                             }
                             break;
+                        case IR_STR_SLICE:
+                            /* A slice shares the source string's backing buffer and owner. */
+                            if (in->result < fn->nvalues && in->str_slice.str < fn->nvalues) {
+                                local_changed |= bitset_or(&vt[in->result * nw],
+                                                           &vt[in->str_slice.str * nw], nw);
+                            }
+                            break;
+                        case IR_UNION_WRAP:
+                        case IR_UNION_UNWRAP:
+                            if (in->result < fn->nvalues && in->union_op.operand < fn->nvalues) {
+                                local_changed |= bitset_or(&vt[in->result * nw],
+                                                           &vt[in->union_op.operand * nw], nw);
+                            }
+                            break;
                         case IR_STRUCT_INIT:
                         case IR_TUPLE_INIT:
                             for (uint32_t k = 0; k < in->struct_init.arg_count; k++) {
@@ -301,6 +315,13 @@ bool region_compute_call_summaries(arena_t *arena, const ir_module_t *mod,
                             /* Task captures and call-body arguments escape to the spawned task. */
                             for (uint32_t k = 0; k < in->spawn.arg_count; k++) {
                                 ir_val_t av = fn->args.items[in->spawn.arg_start + k];
+                                changed |= mark_taint_escaping(fn, vt, nw, av,
+                                                               out->param_escapes[f]);
+                            }
+                            break;
+                        case IR_CALL_INDIRECT:
+                            for (uint32_t k = 0; k < in->call_indirect.arg_count; k++) {
+                                ir_val_t av = fn->args.items[in->call_indirect.arg_start + k];
                                 changed |= mark_taint_escaping(fn, vt, nw, av,
                                                                out->param_escapes[f]);
                             }

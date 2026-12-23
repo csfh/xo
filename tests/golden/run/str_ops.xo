@@ -64,3 +64,31 @@ io.print("repeat={str.repeat('ab', 3)}|{str.repeat('ab', 0)}|{str.repeat('ab', -
 ; parse_int and parse_float.
 io.print("pint={str.parse_int('42')},{str.parse_int('-9223372036854775808')},{str.parse_int('9223372036854775808')},{str.parse_int(' 1')},{str.parse_int('12x')},{str.parse_int('')}")
 io.print("pflt={str.parse_float('3.5')},{str.parse_float('-2.5e1')},{str.parse_float('nan')},{str.parse_float('1e999')},{str.parse_float(' 1.0')},{str.parse_float('')}")
+
+; Region-allocated strings escaping an inner scope via str.slice and str.trim.
+$ slice_region_escape = () {
+  ~ out = ''
+  ? | {
+    $ big = str.repeat('a', 5000) + 'Z'
+    | str.slice(big, 0, 10) {
+      $ p {
+        ~ out = p
+      }
+      ! e {
+        ~ out = e
+      }
+    }
+  }
+  ^ out
+}
+$ trim_region_escape = () {
+  ~ out = ''
+  ? | {
+    $ big = '   ' + str.repeat('b', 5000) + '   '
+    ~ out = str.trim(big)
+  }
+  ^ out
+}
+$ esc_slice = slice_region_escape()
+$ esc_trim = trim_region_escape()
+io.print("esc={esc_slice},{esc_trim.len},{esc_trim[0]},{esc_trim[4999]}")

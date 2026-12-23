@@ -20,3 +20,4 @@ rep=XX-b-XX|ba|hi
 repeat=ababab|||
 pint=ok(42),ok(-9223372036854775808),err("parse failed"),err("parse failed"),err("parse failed"),err("parse failed")
 pflt=ok(3.5),ok(-25),err("parse failed"),err("parse failed"),err("parse failed"),err("parse failed")
+esc=aaaaaaaaaa,5000,98,98
