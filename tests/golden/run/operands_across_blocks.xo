@@ -1,0 +1,37 @@
+; Values computed before a `&&` or `||` operand of the same expression end up
+; in an earlier block than the instruction that uses them.
+/ std/io
+
+% s {
+  $ a
+  $ b
+  $ c
+}
+
+$ mk = (n) {
+  ^ ["{n}", 'x']
+}
+
+$ even = (x) {
+  ^ x % 2 == 0
+}
+
+$ pick = (l, b, m) {
+  ? b {
+    ^ l[0]
+  }
+  ^ m[1] + l[1]
+}
+
+~ all = [mk(0)]
+* i: 1..6 {
+  $ v = s{ a: mk(i), b: even(i) && i > 2, c: [mk(i + 1), mk(2)] }
+  io.print("{v.a} {v.b} {v.c} {pick(mk(i), even(i) || i == 5, mk(9))}")
+  ? even(i) && pick(mk(i), even(i) || i == 5, mk(9)) == "{i}" {
+    ~ all[] = v.a
+  }
+  ? even(i) == (i > 3 && i < 7) {
+    io.print((mk(i), even(i) && |, [mk(i)[0], "{even(i) && _}"]))
+  }
+}
+io.print(all)

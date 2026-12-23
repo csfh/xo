@@ -138,6 +138,7 @@ static void lower_fn(lower_t *l, const fn_instance_t *inst, ir_fn_t *fn) {
     l->fn = fn;
     l->is_main = inst->id == 0;
     l->blocks = (blk_build_array_t){0};
+    l->defs = (val_def_array_t){0};
     l->scope_stack.len = 0;
     l->loops.len = 0;
     l->effects.len = 0;
