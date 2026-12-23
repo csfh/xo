@@ -1,0 +1,3 @@
+tests/golden/check/mutability_rules.xo:6:3: error: cannot assign to element of 'imm_xs': it is immutable, bound with '$'
+tests/golden/check/mutability_rules.xo:7:3: error: cannot assign to element of 'imm_xs': it is immutable, bound with '$'
+tests/golden/check/mutability_rules.xo:16:3: error: cannot assign to 'm': it is immutable, bound with '$'

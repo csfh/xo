@@ -126,8 +126,8 @@ else
     fail "watch_clean_sigterm_exit: rc=$rc err=$(cat "$tmp_err")"
 fi
 
-# Verify v14/hs/ cache entries exist and `xo cache stats` / `clear` account for them.
-hs_count=$(find "$tmp_cache" -path '*/v14/hs/*' -name '*.o' | wc -l | tr -d ' ')
+# Verify v15/hs/ cache entries exist and `xo cache stats` / `clear` account for them.
+hs_count=$(find "$tmp_cache" -path '*/v15/hs/*' -name '*.o' | wc -l | tr -d ' ')
 XO_CACHE_DIR="$tmp_cache" "$BIN" cache stats >"$tmp_out" 2>"$tmp_err"
 stats_ok=0
 if [ "$hs_count" -ge 3 ] && grep -q "entries  $hs_count" "$tmp_out"; then

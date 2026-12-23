@@ -1,0 +1,66 @@
+; Built-in string operators, indexing, byte iteration, and std/str functions.
+
+/ std/io
+/ std/str
+
+; Concatenation (including empty operands and escaping RC results).
+$ make_greeting = (who) {
+  ^ 'hi, ' + who + ''
+}
+$ g = make_greeting('xo')
+io.print("cat={g}|empty={'' + ''}|left={'' + 'a'}|right={'b' + ''}")
+
+; Lexicographic byte ordering.
+io.print("ord={'a' < 'b'},{'b' < 'a'},{'a' <= 'a'},{'ab' < 'abc'},{'abc' > 'ab'},{'z' < 'é'}")
+
+; Byte length, byte indexing, and byte iteration.
+$ utf8 = 'héllo'
+$ jp = '日本語'
+io.print("len={utf8.len},{jp.len},{str.len(utf8)},{str.is_empty('')},{str.is_empty(utf8)}")
+io.print("idx={utf8[0]},{utf8[1]},{utf8[2]},{utf8[5]}")
+~ sum = 0
+* b: 'ABC' {
+  ~ sum = sum + <i64> b
+}
+io.print("iter={sum}")
+
+; cat, contains, starts_with, ends_with (including empty needle/prefix/suffix).
+io.print("catfn={str.cat('foo', 'bar')}")
+io.print("pred={str.contains('hello', 'ell')},{str.contains('hello', 'xyz')},{str.contains('hello', '')},{str.contains('', '')}")
+io.print("affix={str.starts_with('hello', 'he')},{str.starts_with('hello', '')},{str.starts_with('hi', 'hello')},{str.ends_with('hello', 'lo')},{str.ends_with('hello', '')},{str.ends_with('hi', 'hello')}")
+
+; get (valid, negative, out of bounds).
+io.print("get={str.get('ab', 0)},{str.get('ab', 1)},{str.get('ab', -1)},{str.get('ab', 2)}")
+
+; slice (valid ASCII, UTF-8 boundaries, empty, OOB, RC slice outliving source).
+$ slice_from_temp = (n) {
+  $ owned = "prefix-{n}-suffix"
+  | str.slice(owned, 7, 9) {
+    $ mid {
+      ^ mid
+    }
+    ! e {
+      ^ e
+    }
+  }
+}
+io.print("slice_rc={slice_from_temp(42)}")
+io.print("slice_utf8={str.slice(utf8, 0, 3)},{str.slice(utf8, 0, 2)},{str.slice(jp, 0, 3)},{str.slice(jp, 1, 3)},{str.slice(utf8, 2, 2)},{str.slice(utf8, -1, 2)},{str.slice(utf8, 0, 9)}")
+
+; trim, to_lower, to_upper.
+$ ws = " \t\r\nhéllo \n"
+io.print("trim=[{str.trim(ws)}],[{str.trim('   ')}],[{str.trim('')}]")
+io.print("case={str.to_lower('AbC-héllo!123')},{str.to_upper('AbC-héllo!123')}")
+
+; split, join, replace, repeat.
+io.print("split1={str.split('a,b,c', ',')}")
+io.print("split2={str.split(',a,,b,', ',')}")
+io.print("split3={str.split('abc', '')}")
+io.print("split4={str.split('a::b::c', '::')}")
+io.print("join={str.join(['x', 'y', 'z'], '-')}|{str.join(['only'], ',')}|{str.join(str.split('', ','), '-')}")
+io.print("rep={str.replace('a-b-a', 'a', 'XX')}|{str.replace('aaa', 'aa', 'b')}|{str.replace('hi', '', 'x')}")
+io.print("repeat={str.repeat('ab', 3)}|{str.repeat('ab', 0)}|{str.repeat('ab', -2)}|{str.repeat('', 5)}")
+
+; parse_int and parse_float.
+io.print("pint={str.parse_int('42')},{str.parse_int('-9223372036854775808')},{str.parse_int('9223372036854775808')},{str.parse_int(' 1')},{str.parse_int('12x')},{str.parse_int('')}")
+io.print("pflt={str.parse_float('3.5')},{str.parse_float('-2.5e1')},{str.parse_float('nan')},{str.parse_float('1e999')},{str.parse_float(' 1.0')},{str.parse_float('')}")

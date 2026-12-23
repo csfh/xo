@@ -409,6 +409,24 @@ void sc_resolve_expr(resolver_t *r, node_id_t id) {
                                 REPORT(r, id, "'runtime.map_make' takes 0 arguments, but %" PRIu32 " %s given",
                                        args.len, args.len == 1 ? "was" : "were");
                             }
+                        } else if (str_eq_cstr(mname, "str_slice") ||
+                                   str_eq_cstr(mname, "str_to_lower") ||
+                                   str_eq_cstr(mname, "str_to_upper") ||
+                                   str_eq_cstr(mname, "str_repeat") ||
+                                   str_eq_cstr(mname, "str_join") ||
+                                   str_eq_cstr(mname, "str_parse_int") ||
+                                   str_eq_cstr(mname, "str_parse_float")) {
+                            r->out->flags[id] |= RESOLVE_F_STR_INTRINSIC;
+                            uint32_t want = str_eq_cstr(mname, "str_slice") ? 3u
+                                            : (str_eq_cstr(mname, "str_repeat") ||
+                                               str_eq_cstr(mname, "str_join"))
+                                                ? 2u
+                                                : 1u;
+                            if (args.len != want) {
+                                REPORT(r, id, "'runtime.%.*s' takes %" PRIu32 " argument%s, but %" PRIu32 " %s given",
+                                       STR_ARG(mname), want, want == 1 ? "" : "s", args.len,
+                                       args.len == 1 ? "was" : "were");
+                            }
                         } else {
                             REPORT(r, callee->b, "module 'runtime' has no function '%.*s'",
                                    STR_ARG(mname));

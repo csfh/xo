@@ -566,15 +566,41 @@ LLVMValueRef lg_emit_binary_op(gen_t *g, token_kind_t op, LLVMValueRef lhs, LLVM
     case TOK_GT_GT:
         return emit_shift(g, lhs, rhs, op_ty, true);
     case TOK_LT:
-        return is_flt ? LLVMBuildFCmp(g->builder, LLVMRealOLT, lhs, rhs, "flt")
-                      : LLVMBuildICmp(g->builder, is_sig ? LLVMIntSLT : LLVMIntULT, lhs, rhs, "lt");
     case TOK_LT_EQ:
-        return is_flt ? LLVMBuildFCmp(g->builder, LLVMRealOLE, lhs, rhs, "fle")
-                      : LLVMBuildICmp(g->builder, is_sig ? LLVMIntSLE : LLVMIntULE, lhs, rhs, "le");
     case TOK_GT:
-        return is_flt ? LLVMBuildFCmp(g->builder, LLVMRealOGT, lhs, rhs, "fgt")
-                      : LLVMBuildICmp(g->builder, is_sig ? LLVMIntSGT : LLVMIntUGT, lhs, rhs, "gt");
     case TOK_GT_EQ:
+        if (op_ty == TYPE_STR) {
+            LLVMTypeRef ptr_ty = LLVMPointerTypeInContext(g->ctx, 0);
+            LLVMTypeRef i64_ty = LLVMInt64TypeInContext(g->ctx);
+            LLVMTypeRef i32_ty = LLVMInt32TypeInContext(g->ctx);
+            LLVMTypeRef params[4] = {ptr_ty, i64_ty, ptr_ty, i64_ty};
+            LLVMTypeRef fn_ty = nullptr;
+            LLVMValueRef fn = lg_get_rt_fn(g->mod, g->ctx, "xo_str_cmp", i32_ty, params, 4, &fn_ty);
+            LLVMValueRef args[4] = {
+                LLVMBuildExtractValue(g->builder, lhs, 0, "aptr"),
+                LLVMBuildExtractValue(g->builder, lhs, 1, "alen"),
+                LLVMBuildExtractValue(g->builder, rhs, 0, "bptr"),
+                LLVMBuildExtractValue(g->builder, rhs, 1, "blen"),
+            };
+            LLVMValueRef cmp = LLVMBuildCall2(g->builder, fn_ty, fn, args, 4, "scmp");
+            LLVMIntPredicate pred = op == TOK_LT      ? LLVMIntSLT
+                                    : op == TOK_LT_EQ ? LLVMIntSLE
+                                    : op == TOK_GT    ? LLVMIntSGT
+                                                      : LLVMIntSGE;
+            return LLVMBuildICmp(g->builder, pred, cmp, LLVMConstInt(i32_ty, 0, 0), "scmpb");
+        }
+        if (op == TOK_LT) {
+            return is_flt ? LLVMBuildFCmp(g->builder, LLVMRealOLT, lhs, rhs, "flt")
+                          : LLVMBuildICmp(g->builder, is_sig ? LLVMIntSLT : LLVMIntULT, lhs, rhs, "lt");
+        }
+        if (op == TOK_LT_EQ) {
+            return is_flt ? LLVMBuildFCmp(g->builder, LLVMRealOLE, lhs, rhs, "fle")
+                          : LLVMBuildICmp(g->builder, is_sig ? LLVMIntSLE : LLVMIntULE, lhs, rhs, "le");
+        }
+        if (op == TOK_GT) {
+            return is_flt ? LLVMBuildFCmp(g->builder, LLVMRealOGT, lhs, rhs, "fgt")
+                          : LLVMBuildICmp(g->builder, is_sig ? LLVMIntSGT : LLVMIntUGT, lhs, rhs, "gt");
+        }
         return is_flt ? LLVMBuildFCmp(g->builder, LLVMRealOGE, lhs, rhs, "fge")
                       : LLVMBuildICmp(g->builder, is_sig ? LLVMIntSGE : LLVMIntUGE, lhs, rhs, "ge");
     case TOK_EQ_EQ:

@@ -1366,6 +1366,13 @@ static const char *loop_entry_cond(smt_frame_t *f, const ir_loop_t *loop,
         case IR_UNION_WRAP:
         case IR_UNION_TAG:
         case IR_UNION_UNWRAP:
+        case IR_STR_LEN:
+        case IR_STR_GET:
+        case IR_STR_SLICE:
+        case IR_STR_CASE:
+        case IR_STR_REPEAT:
+        case IR_STR_PARSE_INT:
+        case IR_STR_PARSE_FLOAT:
         case IR_SCOPE_ENTER:
         case IR_SCOPE_EXIT:
         case IR_REGION_ENTER:

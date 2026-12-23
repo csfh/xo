@@ -145,6 +145,7 @@ for name in \
     unions \
     option \
     map \
+    str_ops \
     sums_rc \
     effects \
     effects_rc \
@@ -171,7 +172,11 @@ for case in \
 ^ xs[-1]" \
     "trap_neg_write|~ xs = [1, 2, 3]
 ~ xs[-1] = 9
-^ 0"; do
+^ 0" \
+    "trap_str_oob|\$ s = 'abc'
+^ s[3]" \
+    "trap_str_neg|\$ s = 'abc'
+^ s[-1]"; do
     label=${case%%|*}
     src=${case#*|}
     trap_xo="$tmp_dir/${label}.xo"
@@ -266,6 +271,7 @@ for name in \
     closure_result \
     option \
     map \
+    str_ops \
     top_err \
     tasks \
     tasks_stress \

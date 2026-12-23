@@ -44,5 +44,5 @@ instance 3 bad_iter() -> unit
   #64 ident: <error> param sym 13 x slot 8:0
   #65 number: i64
 instance 4 bad_str_iter() -> unit
-  #76 ident: <error> param sym 14 c slot 10:0
+  #76 ident: ui8 param sym 14 c slot 10:0
   #77 string: str

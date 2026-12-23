@@ -1,0 +1,54 @@
+instance 0 <main>() -> unit
+  #2 bind_item: str $ sym 0 a slot 0:0
+  #4 string: str
+  #6 bind_item: str $ sym 1 b slot 0:1
+  #8 string: str
+  #10 bind_item: str $ sym 2 cat slot 0:2
+  #12 ident: str sym 0 a
+  #13 ident: str sym 1 b
+  #14 binary: str
+  #16 bind_item: bool $ sym 3 lt slot 0:3
+  #18 ident: str sym 0 a
+  #19 ident: str sym 1 b
+  #20 binary: bool
+  #22 bind_item: bool $ sym 4 le slot 0:4
+  #24 ident: str sym 0 a
+  #25 ident: str sym 1 b
+  #26 binary: bool
+  #28 bind_item: bool $ sym 5 gt slot 0:5
+  #30 ident: str sym 0 a
+  #31 ident: str sym 1 b
+  #32 binary: bool
+  #34 bind_item: bool $ sym 6 ge slot 0:6
+  #36 ident: str sym 0 a
+  #37 ident: str sym 1 b
+  #38 binary: bool
+  #40 bind_item: i64 $ sym 7 n slot 0:7
+  #42 ident: str sym 0 a
+  #43 field: i64
+  #46 bind_item: ui8 $ sym 8 ch slot 0:8
+  #48 ident: str sym 0 a
+  #49 index: ui8
+  #50 number: i64
+  #52 bind_item: i64 ~ sym 9 sum slot 0:9
+  #54 number: i64
+  #56 ident: ui8 param sym 10 byte_v slot 1:10
+  #57 ident: str sym 0 a
+  #60 bind_item: i64 assign sym 9 sum slot 0:9
+  #62 ident: i64 sym 9 sum
+  #64 cast: i64
+  #65 ident: ui8 sym 10 byte_v
+  #66 binary: i64
+  #68 bind_item: <error> $ sym 11 bad_mix slot 0:11
+  #70 string: str
+  #71 number: i64
+  #72 binary: <error>
+  #74 bind_item: <error> $ sym 12 bad_sub slot 0:12
+  #76 ident: str sym 0 a
+  #77 ident: str sym 1 b
+  #78 binary: <error>
+  #80 bind_item: str ~ sym 13 s slot 0:13
+  #82 string: str
+  #84 ident: str sym 13 s
+  #86 number: i64
+  #88 tagged: ui8

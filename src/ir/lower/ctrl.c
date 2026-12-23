@@ -214,8 +214,9 @@ void lw_lower_for_in(lower_t *l, const ast_node_t *node) {
         return;
     }
 
-    /* List iterable `[T]`. */
+    /* List `[T]` or string `str` iterable. */
     type_id_t list_ty = check_type_of(l->check, l->inst->id, node->b);
+    bool is_str = list_ty == TYPE_STR;
     ir_val_t list_val = lw_lower_expr(l, node->b);
     if (l->oom || l->error != nullptr) {
         return;
@@ -239,8 +240,11 @@ void lw_lower_for_in(lower_t *l, const ast_node_t *node) {
     lw_emit_br(l, cond_bb);
     l->cur_bb = cond_bb;
     ir_val_t lv = lw_emit_load_slot(l, list_slot, list_ty);
-    ir_inst_t len_in = {.op = IR_LIST_LEN, .tok_op = TOK_EOF, .type = TYPE_I64,
-                        .aux_type = list_ty, .unop = {.operand = lv}};
+    ir_inst_t len_in = {.op = is_str ? IR_STR_LEN : IR_LIST_LEN,
+                        .tok_op = TOK_EOF,
+                        .type = TYPE_I64,
+                        .aux_type = list_ty,
+                        .unop = {.operand = lv}};
     ir_val_t len_v = lw_emit_inst(l, len_in, true);
     ir_val_t iv = lw_emit_load_slot(l, idx_slot, TYPE_I64);
     ir_val_t ok = lw_emit_binop(l, TOK_LT, TYPE_I64, TYPE_BOOL, iv, len_v);
@@ -270,8 +274,11 @@ void lw_lower_for_in(lower_t *l, const ast_node_t *node) {
     }
     ir_val_t blv = lw_emit_load_slot(l, list_slot, list_ty);
     ir_val_t biv = lw_emit_load_slot(l, idx_slot, TYPE_I64);
-    ir_inst_t get_in = {.op = IR_LIST_GET, .tok_op = TOK_EOF, .type = elem_ty,
-                        .aux_type = TYPE_I64, .binop = {.lhs = blv, .rhs = biv}};
+    ir_inst_t get_in = {.op = is_str ? IR_STR_GET : IR_LIST_GET,
+                        .tok_op = TOK_EOF,
+                        .type = elem_ty,
+                        .aux_type = TYPE_I64,
+                        .binop = {.lhs = blv, .rhs = biv}};
     ir_val_t elem_v = lw_emit_inst(l, get_in, true);
     if (is_pat) {
         lw_lower_tuple_pat_store(l, node->a, elem_v, elem_ty);

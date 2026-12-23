@@ -304,18 +304,19 @@ static ir_val_t lower_expr(lower_t *l, node_id_t id) {
         return lw_emit_inst(l, in, true);
     }
     case AST_INDEX: {
-        ir_val_t list = lw_lower_expr(l, node->a);
+        ir_val_t base = lw_lower_expr(l, node->a);
         ir_val_t idx = lw_lower_expr(l, node->b);
         if (l->oom || l->error != nullptr) {
             return IR_VAL_NONE;
         }
+        type_id_t base_ty = lw_cur_type_of(l, node->a);
         type_id_t idx_ty = lw_cur_type_of(l, node->b);
         ir_inst_t in = {
-            .op = IR_LIST_GET,
+            .op = base_ty == TYPE_STR ? IR_STR_GET : IR_LIST_GET,
             .tok_op = TOK_EOF,
             .type = ty,
             .aux_type = idx_ty,
-            .binop = {.lhs = list, .rhs = idx},
+            .binop = {.lhs = base, .rhs = idx},
         };
         return lw_emit_inst(l, in, true);
     }
@@ -361,6 +362,29 @@ static ir_val_t lower_expr(lower_t *l, node_id_t id) {
             return IR_VAL_NONE;
         }
         type_id_t op_ty = lw_cur_type_of(l, node->a);
+        if (op == TOK_PLUS && op_ty == TYPE_STR) {
+            uint32_t part_start = (uint32_t)l->fn->str_parts.len;
+            ir_str_part_t p0 = {.is_hole = true, .val = lhs, .type = TYPE_STR};
+            ir_str_part_t p1 = {.is_hole = true, .val = rhs, .type = TYPE_STR};
+            if (!array_push(l->arena, &l->fn->str_parts, p0) ||
+                !array_push(l->arena, &l->fn->str_parts, p1)) {
+                l->oom = true;
+                return IR_VAL_NONE;
+            }
+            ir_inst_t in = {
+                .op = IR_STR_BUILD,
+                .tok_op = TOK_EOF,
+                .type = TYPE_STR,
+                .aux_type = TYPE_NONE,
+                .str_build = {
+                    .part_start = part_start,
+                    .part_count = 2,
+                    .kind = IR_ALLOC_NONE,
+                    .scope_id = UINT32_MAX,
+                },
+            };
+            return lw_emit_inst(l, in, true);
+        }
         return lw_emit_binop(l, op, op_ty, ty, lhs, rhs);
     }
     case AST_CAST: {
@@ -390,9 +414,10 @@ static ir_val_t lower_expr(lower_t *l, node_id_t id) {
         }
         type_id_t base_ty = lw_cur_type_of(l, node->a);
         str_t fname = ast_node_text(ast, node->b);
-        if (type_is_list(&l->check->types, base_ty) && str_eq_cstr(fname, "len")) {
+        if ((type_is_list(&l->check->types, base_ty) || base_ty == TYPE_STR) &&
+            str_eq_cstr(fname, "len")) {
             ir_inst_t in = {
-                .op = IR_LIST_LEN,
+                .op = base_ty == TYPE_STR ? IR_STR_LEN : IR_LIST_LEN,
                 .tok_op = TOK_EOF,
                 .type = TYPE_I64,
                 .aux_type = base_ty,
@@ -421,10 +446,11 @@ static ir_val_t lower_expr(lower_t *l, node_id_t id) {
             return self;
         }
         str_t fname = ast_node_text(ast, node->a);
-        if (l->in_post && type_is_list(&l->check->types, l->result_type) &&
+        if (l->in_post &&
+            (type_is_list(&l->check->types, l->result_type) || l->result_type == TYPE_STR) &&
             str_eq_cstr(fname, "len")) {
             ir_inst_t in = {
-                .op = IR_LIST_LEN,
+                .op = l->result_type == TYPE_STR ? IR_STR_LEN : IR_LIST_LEN,
                 .tok_op = TOK_EOF,
                 .type = TYPE_I64,
                 .aux_type = l->result_type,
@@ -499,6 +525,93 @@ static ir_val_t lower_expr(lower_t *l, node_id_t id) {
                 .map_new = {.kind = IR_ALLOC_NONE, .scope_id = UINT32_MAX},
             };
             return lw_emit_inst(l, in, true);
+        }
+        if ((lw_cur_flags_of(l, id) & RESOLVE_F_STR_INTRINSIC) != 0) {
+            const ast_node_t *scallee = ast_get(ast, node->a);
+            str_t mname = scallee != nullptr ? ast_node_text(ast, scallee->b) : STR("");
+            node_list_t arg_nodes = ast_kids(ast, id);
+            if (str_eq_cstr(mname, "str_slice")) {
+                ir_val_t sv = lw_lower_expr(l, arg_nodes.items[0]);
+                ir_val_t st = lw_lower_expr(l, arg_nodes.items[1]);
+                ir_val_t en = lw_lower_expr(l, arg_nodes.items[2]);
+                if (l->oom || l->error != nullptr) return IR_VAL_NONE;
+                ir_inst_t in = {
+                    .op = IR_STR_SLICE,
+                    .tok_op = TOK_EOF,
+                    .type = ty,
+                    .aux_type = TYPE_STR,
+                    .str_slice = {.str = sv, .start = st, .end = en},
+                };
+                return lw_emit_inst(l, in, true);
+            }
+            if (str_eq_cstr(mname, "str_to_lower") || str_eq_cstr(mname, "str_to_upper")) {
+                ir_val_t sv = lw_lower_expr(l, arg_nodes.items[0]);
+                if (l->oom || l->error != nullptr) return IR_VAL_NONE;
+                ir_inst_t in = {
+                    .op = IR_STR_CASE,
+                    .tok_op = TOK_EOF,
+                    .type = TYPE_STR,
+                    .aux_type = TYPE_STR,
+                    .str_alloc = {
+                        .a = sv,
+                        .b = IR_VAL_NONE,
+                        .kind = IR_ALLOC_NONE,
+                        .scope_id = UINT32_MAX,
+                        .subop = str_eq_cstr(mname, "str_to_upper") ? 1u : 0u,
+                    },
+                };
+                return lw_emit_inst(l, in, true);
+            }
+            if (str_eq_cstr(mname, "str_repeat")) {
+                ir_val_t sv = lw_lower_expr(l, arg_nodes.items[0]);
+                ir_val_t nv = lw_lower_expr(l, arg_nodes.items[1]);
+                if (l->oom || l->error != nullptr) return IR_VAL_NONE;
+                ir_inst_t in = {
+                    .op = IR_STR_REPEAT,
+                    .tok_op = TOK_EOF,
+                    .type = TYPE_STR,
+                    .aux_type = TYPE_STR,
+                    .str_alloc = {
+                        .a = sv,
+                        .b = nv,
+                        .kind = IR_ALLOC_NONE,
+                        .scope_id = UINT32_MAX,
+                    },
+                };
+                return lw_emit_inst(l, in, true);
+            }
+            if (str_eq_cstr(mname, "str_join")) {
+                ir_val_t pv = lw_lower_expr(l, arg_nodes.items[0]);
+                ir_val_t sepv = lw_lower_expr(l, arg_nodes.items[1]);
+                if (l->oom || l->error != nullptr) return IR_VAL_NONE;
+                type_id_t pty = lw_cur_type_of(l, arg_nodes.items[0]);
+                ir_inst_t in = {
+                    .op = IR_STR_JOIN,
+                    .tok_op = TOK_EOF,
+                    .type = TYPE_STR,
+                    .aux_type = pty,
+                    .str_alloc = {
+                        .a = pv,
+                        .b = sepv,
+                        .kind = IR_ALLOC_NONE,
+                        .scope_id = UINT32_MAX,
+                    },
+                };
+                return lw_emit_inst(l, in, true);
+            }
+            if (str_eq_cstr(mname, "str_parse_int") || str_eq_cstr(mname, "str_parse_float")) {
+                ir_val_t sv = lw_lower_expr(l, arg_nodes.items[0]);
+                if (l->oom || l->error != nullptr) return IR_VAL_NONE;
+                ir_inst_t in = {
+                    .op = str_eq_cstr(mname, "str_parse_int") ? IR_STR_PARSE_INT
+                                                              : IR_STR_PARSE_FLOAT,
+                    .tok_op = TOK_EOF,
+                    .type = ty,
+                    .aux_type = TYPE_STR,
+                    .unop = {.operand = sv},
+                };
+                return lw_emit_inst(l, in, true);
+            }
         }
         /* Map method calls (`m.put`, `m.get`, `m.remove`, `m.has`, `m.len`, ...). */
         const ast_node_t *mcallee = ast_get(ast, node->a);

@@ -4,7 +4,7 @@ tests/golden/check/unsupported.xo:7:9: error: durations are not supported yet in
 tests/golden/check/unsupported.xo:9:7: error: objects are not supported yet in check v0
 tests/golden/check/unsupported.xo:10:8: error: unknown shape 'point'
 tests/golden/check/unsupported.xo:13:8: error: '..' ranges are only supported as a for-in iterable
-tests/golden/check/unsupported.xo:14:10: error: operator '+' on str is not supported yet
+tests/golden/check/unsupported.xo:14:10: error: mismatched operand types for '+': str and i64 (no implicit conversion)
 tests/golden/check/unsupported.xo:18:3: error: shape 'Other' is not declared (missing '% Other')
 tests/golden/check/unsupported.xo:25:3: error: cannot assign to field of 'o': it is immutable, bound with '$'
 tests/golden/check/unsupported.xo:26:3: error: '.' can only be used inside a method

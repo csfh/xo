@@ -1,0 +1,19 @@
+; Built-in string operators, byte indexing, byte length, byte iteration, and errors.
+$ a = 'hi'
+$ b = 'xo'
+$ cat = a + b
+$ lt = a < b
+$ le = a <= b
+$ gt = a > b
+$ ge = a >= b
+$ n = a.len
+$ ch = a[0]
+~ sum = 0
+* byte_v: a {
+  ~ sum = sum + <i64> byte_v
+}
+
+$ bad_mix = 'n=' + 1
+$ bad_sub = a - b
+~ s = 'abc'
+~ s[0] = <ui8> 65

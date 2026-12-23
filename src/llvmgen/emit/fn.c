@@ -57,6 +57,8 @@ void lg_emit_fn(gen_t *g, const ir_fn_t *fn) {
         if (fn->insts.items[i].op == IR_ALLOC && !type_is_list(g->ir->types, fn->insts.items[i].type)) {
             has_raw_alloc = true;
         } else if (fn->insts.items[i].op == IR_STR_BUILD ||
+                   fn->insts.items[i].op == IR_STR_REPEAT ||
+                   fn->insts.items[i].op == IR_STR_JOIN ||
                    (fn->insts.items[i].op == IR_PRINT &&
                     (fn->insts.items[i].flags & IR_F_STDERR) != 0)) {
             has_str_build = true;

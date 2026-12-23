@@ -247,6 +247,52 @@ bool lg_emit_heap_inst(gen_t *g, const ir_fn_t *fn, const ir_inst_t *in, LLVMVal
     case IR_STR_BUILD: {
         LLVMTypeRef ptr_ty = LLVMPointerTypeInContext(g->ctx, 0);
         LLVMTypeRef i64_ty = LLVMInt64TypeInContext(g->ctx);
+        /* Fast path for `a + b` on two `str` values: single exact-size allocation. */
+        if (in->str_build.part_count == 2) {
+            ir_str_part_t p0 = fn->str_parts.items[in->str_build.part_start];
+            ir_str_part_t p1 = fn->str_parts.items[in->str_build.part_start + 1];
+            if (p0.is_hole && p1.is_hole && p0.type == TYPE_STR && p1.type == TYPE_STR) {
+                LLVMValueRef sa = g->vals[p0.val];
+                LLVMValueRef sbv = g->vals[p1.val];
+                LLVMValueRef aptr = LLVMBuildExtractValue(g->builder, sa, 0, "aptr");
+                LLVMValueRef alen = LLVMBuildExtractValue(g->builder, sa, 1, "alen");
+                LLVMValueRef bptr = LLVMBuildExtractValue(g->builder, sbv, 0, "bptr");
+                LLVMValueRef blen = LLVMBuildExtractValue(g->builder, sbv, 1, "blen");
+                LLVMValueRef len_ptr = g->strlen_alloca;
+                LLVMValueRef buf_ptr = nullptr;
+                LLVMValueRef owner = nullptr;
+                if (in->str_build.kind == IR_ALLOC_REGION) {
+                    LLVMValueRef reg = lg_find_region_alloca(g, in->str_build.scope_id);
+                    if (reg == nullptr) {
+                        lg_fail(g, "IR_STR_BUILD references missing region %" PRIu32,
+                                in->str_build.scope_id);
+                        return true;
+                    }
+                    LLVMTypeRef cparams[6] = {ptr_ty, ptr_ty, i64_ty, ptr_ty, i64_ty, ptr_ty};
+                    LLVMTypeRef cty = nullptr;
+                    LLVMValueRef cfn = lg_get_rt_fn(g->mod, g->ctx, "xo_str_cat_region", ptr_ty,
+                                                    cparams, 6, &cty);
+                    LLVMValueRef cargs[6] = {reg, aptr, alen, bptr, blen, len_ptr};
+                    buf_ptr = LLVMBuildCall2(g->builder, cty, cfn, cargs, 6, "catbuf");
+                    owner = LLVMConstNull(ptr_ty);
+                } else {
+                    LLVMTypeRef cparams[5] = {ptr_ty, i64_ty, ptr_ty, i64_ty, ptr_ty};
+                    LLVMTypeRef cty = nullptr;
+                    LLVMValueRef cfn =
+                        lg_get_rt_fn(g->mod, g->ctx, "xo_str_cat_rc", ptr_ty, cparams, 5, &cty);
+                    LLVMValueRef cargs[5] = {aptr, alen, bptr, blen, len_ptr};
+                    buf_ptr = LLVMBuildCall2(g->builder, cty, cfn, cargs, 5, "catbuf");
+                    owner = buf_ptr;
+                }
+                LLVMValueRef len = LLVMBuildLoad2(g->builder, i64_ty, len_ptr, "catlen");
+                LLVMValueRef res = LLVMGetUndef(lg_llvm_str_type(g->ctx));
+                res = LLVMBuildInsertValue(g->builder, res, buf_ptr, 0, "c0");
+                res = LLVMBuildInsertValue(g->builder, res, len, 1, "c1");
+                res = LLVMBuildInsertValue(g->builder, res, owner, 2, "c2");
+                out = res;
+                break;
+            }
+        }
         LLVMValueRef sb = g->strbuf_alloca;
         LLVMTypeRef init_ty = nullptr;
         LLVMValueRef init_fn = lg_get_rt_helper(g->mod, g->ctx, "xo_strbuf_init", &ptr_ty, 1,
@@ -309,6 +355,339 @@ bool lg_emit_heap_inst(gen_t *g, const ir_fn_t *fn, const ir_inst_t *in, LLVMVal
         res = LLVMBuildInsertValue(g->builder, res, len, 1, "s1");
         res = LLVMBuildInsertValue(g->builder, res, owner, 2, "s2");
         out = res;
+        break;
+    }
+    case IR_STR_LEN: {
+        out = LLVMBuildExtractValue(g->builder, g->vals[in->unop.operand], 1, "slen");
+        break;
+    }
+    case IR_STR_GET: {
+        LLVMTypeRef i8_ty = LLVMInt8TypeInContext(g->ctx);
+        LLVMTypeRef i64_ty = LLVMInt64TypeInContext(g->ctx);
+        LLVMValueRef sv = g->vals[in->binop.lhs];
+        LLVMValueRef sptr = LLVMBuildExtractValue(g->builder, sv, 0, "sptr");
+        LLVMValueRef slen = LLVMBuildExtractValue(g->builder, sv, 1, "slen");
+        LLVMValueRef idx = g->vals[in->binop.rhs];
+        type_id_t ity = in->aux_type;
+        unsigned bits = lg_type_bits(ity);
+        bool is_sig = type_is_signed_int(ity);
+        LLVMValueRef idx64 =
+            bits == 64 ? idx : (is_sig ? LLVMBuildSExt(g->builder, idx, i64_ty, "isext")
+                                       : LLVMBuildZExt(g->builder, idx, i64_ty, "izext"));
+        if ((in->flags & IR_F_UNCHECKED) == 0) {
+            LLVMValueRef bad;
+            if (is_sig) {
+                LLVMValueRef neg =
+                    LLVMBuildICmp(g->builder, LLVMIntSLT, idx64, LLVMConstInt(i64_ty, 0, 0), "sneg");
+                LLVMValueRef hi = LLVMBuildICmp(g->builder, LLVMIntSGE, idx64, slen, "shi");
+                bad = LLVMBuildOr(g->builder, neg, hi, "soob");
+            } else {
+                bad = LLVMBuildICmp(g->builder, LLVMIntUGE, idx64, slen, "suoob");
+            }
+            lg_emit_trap_if(g, bad, "str.oob");
+        }
+        LLVMValueRef bp = LLVMBuildGEP2(g->builder, i8_ty, sptr, &idx64, 1, "sbp");
+        out = LLVMBuildLoad2(g->builder, i8_ty, bp, "sbyte");
+        break;
+    }
+    case IR_STR_SLICE: {
+        LLVMTypeRef ptr_ty = LLVMPointerTypeInContext(g->ctx, 0);
+        LLVMTypeRef i8_ty = LLVMInt8TypeInContext(g->ctx);
+        LLVMTypeRef i32_ty = LLVMInt32TypeInContext(g->ctx);
+        LLVMTypeRef i64_ty = LLVMInt64TypeInContext(g->ctx);
+        LLVMTypeRef str_ty = lg_llvm_str_type(g->ctx);
+        LLVMTypeRef res_ty = lg_llvm_type_of(g, in->type);
+        if (res_ty == nullptr) {
+            return true;
+        }
+        LLVMValueRef sv = g->vals[in->str_slice.str];
+        LLVMValueRef start_v = g->vals[in->str_slice.start];
+        LLVMValueRef end_v = g->vals[in->str_slice.end];
+        LLVMValueRef sptr = LLVMBuildExtractValue(g->builder, sv, 0, "slptr");
+        LLVMValueRef slen = LLVMBuildExtractValue(g->builder, sv, 1, "sllen");
+        LLVMValueRef sowner = LLVMBuildExtractValue(g->builder, sv, 2, "slown");
+
+        LLVMTypeRef cparams[4] = {ptr_ty, i64_ty, i64_ty, i64_ty};
+        LLVMTypeRef cty = nullptr;
+        LLVMValueRef cfn =
+            lg_get_rt_fn(g->mod, g->ctx, "xo_str_slice_check", i32_ty, cparams, 4, &cty);
+        LLVMValueRef cargs[4] = {sptr, slen, start_v, end_v};
+        LLVMValueRef status = LLVMBuildCall2(g->builder, cty, cfn, cargs, 4, "slchk");
+
+        LLVMBasicBlockRef entry = LLVMGetEntryBasicBlock(g->cur_fn);
+        LLVMValueRef first = LLVMGetFirstInstruction(entry);
+        LLVMBuilderRef eb = LLVMCreateBuilderInContext(g->ctx);
+        if (first != nullptr) {
+            LLVMPositionBuilderBefore(eb, first);
+        } else {
+            LLVMPositionBuilderAtEnd(eb, entry);
+        }
+        LLVMValueRef rslot = LLVMBuildAlloca(eb, res_ty, "slres");
+        LLVMDisposeBuilder(eb);
+
+        LLVMBasicBlockRef ok_bb = LLVMAppendBasicBlockInContext(g->ctx, g->cur_fn, "sl.ok");
+        LLVMBasicBlockRef nonempty_bb =
+            LLVMAppendBasicBlockInContext(g->ctx, g->cur_fn, "sl.nonempty");
+        LLVMBasicBlockRef empty_bb = LLVMAppendBasicBlockInContext(g->ctx, g->cur_fn, "sl.empty");
+        LLVMBasicBlockRef oob_bb = LLVMAppendBasicBlockInContext(g->ctx, g->cur_fn, "sl.oob");
+        LLVMBasicBlockRef utf8_bb = LLVMAppendBasicBlockInContext(g->ctx, g->cur_fn, "sl.utf8");
+        LLVMBasicBlockRef done_bb = LLVMAppendBasicBlockInContext(g->ctx, g->cur_fn, "sl.done");
+
+        LLVMValueRef sw = LLVMBuildSwitch(g->builder, status, oob_bb, 2);
+        LLVMAddCase(sw, LLVMConstInt(i32_ty, 0, 0), ok_bb);
+        LLVMAddCase(sw, LLVMConstInt(i32_ty, 2, 0), utf8_bb);
+
+        LLVMPositionBuilderAtEnd(g->builder, ok_bb);
+        LLVMValueRef nlen = LLVMBuildSub(g->builder, end_v, start_v, "slnlen");
+        LLVMValueRef is_nonempty =
+            LLVMBuildICmp(g->builder, LLVMIntSGT, nlen, LLVMConstInt(i64_ty, 0, 0), "slne");
+        LLVMBuildCondBr(g->builder, is_nonempty, nonempty_bb, empty_bb);
+
+        LLVMPositionBuilderAtEnd(g->builder, nonempty_bb);
+        LLVMValueRef nptr = LLVMBuildGEP2(g->builder, i8_ty, sptr, &start_v, 1, "slnptr");
+        LLVMValueRef slice_val = LLVMGetUndef(str_ty);
+        slice_val = LLVMBuildInsertValue(g->builder, slice_val, nptr, 0, "sl0");
+        slice_val = LLVMBuildInsertValue(g->builder, slice_val, nlen, 1, "sl1");
+        slice_val = LLVMBuildInsertValue(g->builder, slice_val, sowner, 2, "sl2");
+        lg_emit_rc_op_raw(g->ctx, g->mod, g->builder, g->ir->types, g->ir->shapes,
+                          g->ir->shape_field_types, g->ir->cap_fn_nodes, g->ir->n_cap_fn_nodes,
+                          TYPE_STR, slice_val, true);
+        LLVMBuildStore(g->builder, LLVMConstNull(res_ty), rslot);
+        LLVMBuildStore(g->builder, LLVMConstInt(i8_ty, 0, 0),
+                       LLVMBuildStructGEP2(g->builder, res_ty, rslot, 0, "slokt"));
+        LLVMBuildStore(g->builder, slice_val,
+                       LLVMBuildStructGEP2(g->builder, res_ty, rslot, 1, "slokp"));
+        LLVMBuildBr(g->builder, done_bb);
+
+        LLVMPositionBuilderAtEnd(g->builder, empty_bb);
+        LLVMBuildStore(g->builder, LLVMConstNull(res_ty), rslot);
+        LLVMBuildStore(g->builder, LLVMConstInt(i8_ty, 0, 0),
+                       LLVMBuildStructGEP2(g->builder, res_ty, rslot, 0, "slemt"));
+        LLVMBuildBr(g->builder, done_bb);
+
+        LLVMPositionBuilderAtEnd(g->builder, oob_bb);
+        {
+            LLVMValueRef emsg = LLVMBuildGlobalStringPtr(g->builder, "out of bounds", "sloobmsg");
+            LLVMValueRef estr = LLVMGetUndef(str_ty);
+            estr = LLVMBuildInsertValue(g->builder, estr, emsg, 0, "oe0");
+            estr = LLVMBuildInsertValue(g->builder, estr, LLVMConstInt(i64_ty, 13, 0), 1, "oe1");
+            estr = LLVMBuildInsertValue(g->builder, estr, LLVMConstNull(ptr_ty), 2, "oe2");
+            LLVMBuildStore(g->builder, LLVMConstNull(res_ty), rslot);
+            LLVMBuildStore(g->builder, LLVMConstInt(i8_ty, 1, 0),
+                           LLVMBuildStructGEP2(g->builder, res_ty, rslot, 0, "sloobt"));
+            LLVMBuildStore(g->builder, estr,
+                           LLVMBuildStructGEP2(g->builder, res_ty, rslot, 1, "sloobp"));
+            LLVMBuildBr(g->builder, done_bb);
+        }
+
+        LLVMPositionBuilderAtEnd(g->builder, utf8_bb);
+        {
+            LLVMValueRef emsg =
+                LLVMBuildGlobalStringPtr(g->builder, "not a utf-8 boundary", "slutf8msg");
+            LLVMValueRef estr = LLVMGetUndef(str_ty);
+            estr = LLVMBuildInsertValue(g->builder, estr, emsg, 0, "ue0");
+            estr = LLVMBuildInsertValue(g->builder, estr, LLVMConstInt(i64_ty, 20, 0), 1, "ue1");
+            estr = LLVMBuildInsertValue(g->builder, estr, LLVMConstNull(ptr_ty), 2, "ue2");
+            LLVMBuildStore(g->builder, LLVMConstNull(res_ty), rslot);
+            LLVMBuildStore(g->builder, LLVMConstInt(i8_ty, 1, 0),
+                           LLVMBuildStructGEP2(g->builder, res_ty, rslot, 0, "slutf8t"));
+            LLVMBuildStore(g->builder, estr,
+                           LLVMBuildStructGEP2(g->builder, res_ty, rslot, 1, "slutf8p"));
+            LLVMBuildBr(g->builder, done_bb);
+        }
+
+        LLVMPositionBuilderAtEnd(g->builder, done_bb);
+        out = LLVMBuildLoad2(g->builder, res_ty, rslot, "slval");
+        break;
+    }
+    case IR_STR_CASE: {
+        LLVMTypeRef ptr_ty = LLVMPointerTypeInContext(g->ctx, 0);
+        LLVMTypeRef i8_ty = LLVMInt8TypeInContext(g->ctx);
+        LLVMTypeRef i64_ty = LLVMInt64TypeInContext(g->ctx);
+        LLVMValueRef sv = g->vals[in->str_alloc.a];
+        LLVMValueRef sptr = LLVMBuildExtractValue(g->builder, sv, 0, "cptr");
+        LLVMValueRef slen = LLVMBuildExtractValue(g->builder, sv, 1, "clen");
+        LLVMValueRef up = LLVMConstInt(i8_ty, in->str_alloc.subop, 0);
+        LLVMValueRef buf_ptr = nullptr;
+        LLVMValueRef owner = nullptr;
+        if (in->str_alloc.kind == IR_ALLOC_REGION) {
+            LLVMValueRef reg = lg_find_region_alloca(g, in->str_alloc.scope_id);
+            if (reg == nullptr) {
+                lg_fail(g, "IR_STR_CASE references missing region %" PRIu32,
+                        in->str_alloc.scope_id);
+                return true;
+            }
+            LLVMTypeRef cparams[4] = {ptr_ty, ptr_ty, i64_ty, i8_ty};
+            LLVMTypeRef cty = nullptr;
+            LLVMValueRef cfn =
+                lg_get_rt_fn(g->mod, g->ctx, "xo_str_case_region", ptr_ty, cparams, 4, &cty);
+            LLVMValueRef cargs[4] = {reg, sptr, slen, up};
+            buf_ptr = LLVMBuildCall2(g->builder, cty, cfn, cargs, 4, "casebuf");
+            owner = LLVMConstNull(ptr_ty);
+        } else {
+            LLVMTypeRef cparams[3] = {ptr_ty, i64_ty, i8_ty};
+            LLVMTypeRef cty = nullptr;
+            LLVMValueRef cfn =
+                lg_get_rt_fn(g->mod, g->ctx, "xo_str_case_rc", ptr_ty, cparams, 3, &cty);
+            LLVMValueRef cargs[3] = {sptr, slen, up};
+            buf_ptr = LLVMBuildCall2(g->builder, cty, cfn, cargs, 3, "casebuf");
+            owner = buf_ptr;
+        }
+        LLVMValueRef res = LLVMGetUndef(lg_llvm_str_type(g->ctx));
+        res = LLVMBuildInsertValue(g->builder, res, buf_ptr, 0, "cs0");
+        res = LLVMBuildInsertValue(g->builder, res, slen, 1, "cs1");
+        res = LLVMBuildInsertValue(g->builder, res, owner, 2, "cs2");
+        out = res;
+        break;
+    }
+    case IR_STR_REPEAT: {
+        LLVMTypeRef ptr_ty = LLVMPointerTypeInContext(g->ctx, 0);
+        LLVMTypeRef i64_ty = LLVMInt64TypeInContext(g->ctx);
+        LLVMValueRef sv = g->vals[in->str_alloc.a];
+        LLVMValueRef nv = g->vals[in->str_alloc.b];
+        LLVMValueRef sptr = LLVMBuildExtractValue(g->builder, sv, 0, "rptr");
+        LLVMValueRef slen = LLVMBuildExtractValue(g->builder, sv, 1, "rlen");
+        LLVMValueRef len_ptr = g->strlen_alloca;
+        LLVMValueRef buf_ptr = nullptr;
+        LLVMValueRef owner = nullptr;
+        if (in->str_alloc.kind == IR_ALLOC_REGION) {
+            LLVMValueRef reg = lg_find_region_alloca(g, in->str_alloc.scope_id);
+            if (reg == nullptr) {
+                lg_fail(g, "IR_STR_REPEAT references missing region %" PRIu32,
+                        in->str_alloc.scope_id);
+                return true;
+            }
+            LLVMTypeRef rparams[5] = {ptr_ty, ptr_ty, i64_ty, i64_ty, ptr_ty};
+            LLVMTypeRef rty = nullptr;
+            LLVMValueRef rfn =
+                lg_get_rt_fn(g->mod, g->ctx, "xo_str_repeat_region", ptr_ty, rparams, 5, &rty);
+            LLVMValueRef rargs[5] = {reg, sptr, slen, nv, len_ptr};
+            buf_ptr = LLVMBuildCall2(g->builder, rty, rfn, rargs, 5, "repbuf");
+            owner = LLVMConstNull(ptr_ty);
+        } else {
+            LLVMTypeRef rparams[4] = {ptr_ty, i64_ty, i64_ty, ptr_ty};
+            LLVMTypeRef rty = nullptr;
+            LLVMValueRef rfn =
+                lg_get_rt_fn(g->mod, g->ctx, "xo_str_repeat_rc", ptr_ty, rparams, 4, &rty);
+            LLVMValueRef rargs[4] = {sptr, slen, nv, len_ptr};
+            buf_ptr = LLVMBuildCall2(g->builder, rty, rfn, rargs, 4, "repbuf");
+            owner = buf_ptr;
+        }
+        LLVMValueRef out_len = LLVMBuildLoad2(g->builder, i64_ty, len_ptr, "replen");
+        LLVMValueRef res = LLVMGetUndef(lg_llvm_str_type(g->ctx));
+        res = LLVMBuildInsertValue(g->builder, res, buf_ptr, 0, "rp0");
+        res = LLVMBuildInsertValue(g->builder, res, out_len, 1, "rp1");
+        res = LLVMBuildInsertValue(g->builder, res, owner, 2, "rp2");
+        out = res;
+        break;
+    }
+    case IR_STR_JOIN: {
+        LLVMTypeRef ptr_ty = LLVMPointerTypeInContext(g->ctx, 0);
+        LLVMTypeRef i64_ty = LLVMInt64TypeInContext(g->ctx);
+        LLVMValueRef parts = g->vals[in->str_alloc.a];
+        LLVMValueRef sep = g->vals[in->str_alloc.b];
+        LLVMValueRef sep_ptr = LLVMBuildExtractValue(g->builder, sep, 0, "jsep");
+        LLVMValueRef sep_len = LLVMBuildExtractValue(g->builder, sep, 1, "jsepl");
+        LLVMValueRef len_ptr = g->strlen_alloca;
+        LLVMValueRef buf_ptr = nullptr;
+        LLVMValueRef owner = nullptr;
+        if (in->str_alloc.kind == IR_ALLOC_REGION) {
+            LLVMValueRef reg = lg_find_region_alloca(g, in->str_alloc.scope_id);
+            if (reg == nullptr) {
+                lg_fail(g, "IR_STR_JOIN references missing region %" PRIu32,
+                        in->str_alloc.scope_id);
+                return true;
+            }
+            LLVMTypeRef jparams[5] = {ptr_ty, ptr_ty, ptr_ty, i64_ty, ptr_ty};
+            LLVMTypeRef jty = nullptr;
+            LLVMValueRef jfn =
+                lg_get_rt_fn(g->mod, g->ctx, "xo_str_join_region", ptr_ty, jparams, 5, &jty);
+            LLVMValueRef jargs[5] = {reg, parts, sep_ptr, sep_len, len_ptr};
+            buf_ptr = LLVMBuildCall2(g->builder, jty, jfn, jargs, 5, "jbuf");
+            owner = LLVMConstNull(ptr_ty);
+        } else {
+            LLVMTypeRef jparams[4] = {ptr_ty, ptr_ty, i64_ty, ptr_ty};
+            LLVMTypeRef jty = nullptr;
+            LLVMValueRef jfn =
+                lg_get_rt_fn(g->mod, g->ctx, "xo_str_join_rc", ptr_ty, jparams, 4, &jty);
+            LLVMValueRef jargs[4] = {parts, sep_ptr, sep_len, len_ptr};
+            buf_ptr = LLVMBuildCall2(g->builder, jty, jfn, jargs, 4, "jbuf");
+            owner = buf_ptr;
+        }
+        LLVMValueRef out_len = LLVMBuildLoad2(g->builder, i64_ty, len_ptr, "jlen");
+        LLVMValueRef res = LLVMGetUndef(lg_llvm_str_type(g->ctx));
+        res = LLVMBuildInsertValue(g->builder, res, buf_ptr, 0, "jn0");
+        res = LLVMBuildInsertValue(g->builder, res, out_len, 1, "jn1");
+        res = LLVMBuildInsertValue(g->builder, res, owner, 2, "jn2");
+        out = res;
+        break;
+    }
+    case IR_STR_PARSE_INT:
+    case IR_STR_PARSE_FLOAT: {
+        bool is_int = in->op == IR_STR_PARSE_INT;
+        LLVMTypeRef ptr_ty = LLVMPointerTypeInContext(g->ctx, 0);
+        LLVMTypeRef i8_ty = LLVMInt8TypeInContext(g->ctx);
+        LLVMTypeRef i64_ty = LLVMInt64TypeInContext(g->ctx);
+        LLVMTypeRef val_ty = is_int ? i64_ty : LLVMDoubleTypeInContext(g->ctx);
+        LLVMTypeRef str_ty = lg_llvm_str_type(g->ctx);
+        LLVMTypeRef res_ty = lg_llvm_type_of(g, in->type);
+        if (res_ty == nullptr) {
+            return true;
+        }
+        LLVMBasicBlockRef entry = LLVMGetEntryBasicBlock(g->cur_fn);
+        LLVMValueRef first = LLVMGetFirstInstruction(entry);
+        LLVMBuilderRef eb = LLVMCreateBuilderInContext(g->ctx);
+        if (first != nullptr) {
+            LLVMPositionBuilderBefore(eb, first);
+        } else {
+            LLVMPositionBuilderAtEnd(eb, entry);
+        }
+        LLVMValueRef vslot = LLVMBuildAlloca(eb, val_ty, "pval");
+        LLVMValueRef rslot = LLVMBuildAlloca(eb, res_ty, "pres");
+        LLVMDisposeBuilder(eb);
+
+        LLVMValueRef sv = g->vals[in->unop.operand];
+        LLVMValueRef sptr = LLVMBuildExtractValue(g->builder, sv, 0, "pptr");
+        LLVMValueRef slen = LLVMBuildExtractValue(g->builder, sv, 1, "plen");
+        LLVMTypeRef pparams[3] = {ptr_ty, i64_ty, ptr_ty};
+        LLVMTypeRef pty = nullptr;
+        LLVMValueRef pfn = lg_get_rt_fn(g->mod, g->ctx,
+                                        is_int ? "xo_str_parse_int" : "xo_str_parse_float",
+                                        i8_ty, pparams, 3, &pty);
+        LLVMValueRef pargs[3] = {sptr, slen, vslot};
+        LLVMValueRef ok_raw = LLVMBuildCall2(g->builder, pty, pfn, pargs, 3, "pok");
+        LLVMValueRef ok_b =
+            LLVMBuildICmp(g->builder, LLVMIntNE, ok_raw, LLVMConstInt(i8_ty, 0, 0), "pokb");
+
+        LLVMBasicBlockRef ok_bb = LLVMAppendBasicBlockInContext(g->ctx, g->cur_fn, "p.ok");
+        LLVMBasicBlockRef err_bb = LLVMAppendBasicBlockInContext(g->ctx, g->cur_fn, "p.err");
+        LLVMBasicBlockRef done_bb = LLVMAppendBasicBlockInContext(g->ctx, g->cur_fn, "p.done");
+        LLVMBuildCondBr(g->builder, ok_b, ok_bb, err_bb);
+
+        LLVMPositionBuilderAtEnd(g->builder, ok_bb);
+        LLVMValueRef parsed = LLVMBuildLoad2(g->builder, val_ty, vslot, "pv");
+        LLVMBuildStore(g->builder, LLVMConstNull(res_ty), rslot);
+        LLVMBuildStore(g->builder, LLVMConstInt(i8_ty, 0, 0),
+                       LLVMBuildStructGEP2(g->builder, res_ty, rslot, 0, "pokt"));
+        LLVMBuildStore(g->builder, parsed,
+                       LLVMBuildStructGEP2(g->builder, res_ty, rslot, 1, "pokp"));
+        LLVMBuildBr(g->builder, done_bb);
+
+        LLVMPositionBuilderAtEnd(g->builder, err_bb);
+        LLVMValueRef emsg = LLVMBuildGlobalStringPtr(g->builder, "parse failed", "pfmsg");
+        LLVMValueRef estr = LLVMGetUndef(str_ty);
+        estr = LLVMBuildInsertValue(g->builder, estr, emsg, 0, "pe0");
+        estr = LLVMBuildInsertValue(g->builder, estr, LLVMConstInt(i64_ty, 12, 0), 1, "pe1");
+        estr = LLVMBuildInsertValue(g->builder, estr, LLVMConstNull(ptr_ty), 2, "pe2");
+        LLVMBuildStore(g->builder, LLVMConstNull(res_ty), rslot);
+        LLVMBuildStore(g->builder, LLVMConstInt(i8_ty, 1, 0),
+                       LLVMBuildStructGEP2(g->builder, res_ty, rslot, 0, "perrt"));
+        LLVMBuildStore(g->builder, estr,
+                       LLVMBuildStructGEP2(g->builder, res_ty, rslot, 1, "perrp"));
+        LLVMBuildBr(g->builder, done_bb);
+
+        LLVMPositionBuilderAtEnd(g->builder, done_bb);
+        out = LLVMBuildLoad2(g->builder, res_ty, rslot, "pvalres");
         break;
     }
     default:

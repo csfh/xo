@@ -1,0 +1,22 @@
+cat=hi, xo|empty=|left=a|right=b
+ord=|,_,|,|,|,|
+len=6,9,6,|,_
+idx=104,195,169,111
+iter=198
+catfn=foobar
+pred=|,_,|,|
+affix=|,|,_,|,|,_
+get=ok(97),ok(98),err("out of bounds"),err("out of bounds")
+slice_rc=42
+slice_utf8=ok("hé"),err("not a utf-8 boundary"),ok("日"),err("not a utf-8 boundary"),err("not a utf-8 boundary"),err("out of bounds"),err("out of bounds")
+trim=[héllo],[],[]
+case=abc-héllo!123,ABC-HéLLO!123
+split1=["a", "b", "c"]
+split2=["", "a", "", "b", ""]
+split3=["abc"]
+split4=["a", "b", "c"]
+join=x-y-z|only|
+rep=XX-b-XX|ba|hi
+repeat=ababab|||
+pint=ok(42),ok(-9223372036854775808),err("parse failed"),err("parse failed"),err("parse failed"),err("parse failed")
+pflt=ok(3.5),ok(-25),err("parse failed"),err("parse failed"),err("parse failed"),err("parse failed")

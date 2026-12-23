@@ -63,9 +63,11 @@ type_id_t ck_check_binary(checker_t *k, node_id_t id, const ast_node_t *node) {
     type_id_t sides[2] = {left, right};
     for (int i = 0; i < 2; i++) {
         if (sides[i] != TYPE_UNKNOWN && sides[i] != TYPE_ERROR &&
+            !(node->op == TOK_PLUS && sides[i] == TYPE_STR) &&
             !ck_class_accepts(&k->c->types, cls, sides[i])) {
             if (sides[i] == TYPE_STR) {
-                REPORT(k, id, "operator '%.*s' on str is not supported yet", STR_ARG(op));
+                REPORT(k, id, "operator '%.*s' needs %s, found str", STR_ARG(op),
+                       ck_class_needs(cls));
             } else if (type_is_shape(&k->c->types, sides[i])) {
                 REPORT(k, id, "operator '%.*s' on shape %s is not supported yet", STR_ARG(op),
                        ck_tname(k, sides[i], a));
@@ -278,6 +280,70 @@ static type_id_t check_call_at(checker_t *k, node_id_t id, const ast_node_t *nod
             REPORT(k, id, "'runtime.map_make' expects 0 arguments, got %u", args.len);
         }
         return ck_map_make_pending(k, id, hint);
+    }
+    if ((k->c->names.flags[id] & RESOLVE_F_STR_INTRINSIC) != 0) {
+        const ast_node_t *callee = ast_get(k->c->ast, node->a);
+        str_t mname = callee != nullptr ? ast_node_text(k->c->ast, callee->b) : STR("");
+        node_list_t args = ast_kids(k->c->ast, id);
+        bool is_slice = str_eq_cstr(mname, "str_slice");
+        bool is_repeat = str_eq_cstr(mname, "str_repeat");
+        bool is_join = str_eq_cstr(mname, "str_join");
+        bool is_pi = str_eq_cstr(mname, "str_parse_int");
+        bool is_pf = str_eq_cstr(mname, "str_parse_float");
+        type_id_t str_list_ty = is_join ? type_list(&k->c->types, TYPE_STR) : TYPE_NONE;
+        if (is_join && str_list_ty == TYPE_NONE) {
+            ck_set_oom(k);
+            return TYPE_ERROR;
+        }
+        bool any_err = false;
+        bool any_unk = false;
+        for (uint32_t i = 0; i < args.len; i++) {
+            type_id_t want = TYPE_STR;
+            if (is_slice && i >= 1) {
+                want = TYPE_I64;
+            } else if (is_repeat && i == 1) {
+                want = TYPE_I64;
+            } else if (is_join && i == 0) {
+                want = str_list_ty;
+            }
+            type_id_t aty = (want == TYPE_I64 && ck_int_literal(k, args.items[i]) != NODE_NONE)
+                                ? ck_check_literal_as(k, args.items[i], TYPE_I64)
+                                : ck_check_expr_hint(k, args.items[i], want);
+            if (aty == TYPE_ERROR) {
+                any_err = true;
+            } else if (aty == TYPE_UNKNOWN) {
+                any_unk = true;
+            } else if (aty != want) {
+                char ab[64];
+                char wb[64];
+                REPORT(k, args.items[i], "'runtime.%.*s' expects %s, got %s", STR_ARG(mname),
+                       ck_tname(k, want, wb), ck_tname(k, aty, ab));
+                any_err = true;
+            }
+        }
+        if (any_unk) {
+            ck_saw_unknown(k);
+        }
+        if (any_err) {
+            return TYPE_ERROR;
+        }
+        if (is_slice) {
+            type_id_t rty = type_result(&k->c->types, TYPE_STR, TYPE_STR);
+            if (rty == TYPE_NONE) {
+                ck_set_oom(k);
+                return TYPE_ERROR;
+            }
+            return rty;
+        }
+        if (is_pi || is_pf) {
+            type_id_t rty = type_result(&k->c->types, is_pi ? TYPE_I64 : TYPE_F64, TYPE_STR);
+            if (rty == TYPE_NONE) {
+                ck_set_oom(k);
+                return TYPE_ERROR;
+            }
+            return rty;
+        }
+        return TYPE_STR;
     }
     const ast_node_t *callee_node = ast_get(k->c->ast, node->a);
     if (callee_node != nullptr &&

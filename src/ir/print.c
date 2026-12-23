@@ -343,6 +343,54 @@ bool ir_print(const ir_module_t *mod, FILE *out) {
                         fputs(" rc", out);
                     }
                     break;
+                case IR_STR_LEN:
+                    fprintf(out, "%%%" PRIu32 " = str.len %%%" PRIu32, in->result,
+                            in->unop.operand);
+                    break;
+                case IR_STR_GET:
+                    fprintf(out, "%%%" PRIu32 " = str.get%s %%%" PRIu32 "[%%%" PRIu32 "]",
+                            in->result, (in->flags & IR_F_UNCHECKED) != 0 ? ".unchecked" : "",
+                            in->binop.lhs, in->binop.rhs);
+                    break;
+                case IR_STR_SLICE:
+                    fprintf(out, "%%%" PRIu32 " = str.slice %%%" PRIu32 "[%%%" PRIu32 "..%%%" PRIu32 "]",
+                            in->result, in->str_slice.str, in->str_slice.start, in->str_slice.end);
+                    break;
+                case IR_STR_CASE:
+                    fprintf(out, "%%%" PRIu32 " = str.%s %%%" PRIu32, in->result,
+                            in->str_alloc.subop != 0 ? "to_upper" : "to_lower", in->str_alloc.a);
+                    if (in->str_alloc.kind == IR_ALLOC_REGION) {
+                        fprintf(out, " region %" PRIu32, in->str_alloc.scope_id);
+                    } else if (in->str_alloc.kind == IR_ALLOC_RC) {
+                        fputs(" rc", out);
+                    }
+                    break;
+                case IR_STR_REPEAT:
+                    fprintf(out, "%%%" PRIu32 " = str.repeat %%%" PRIu32 ", %%%" PRIu32, in->result,
+                            in->str_alloc.a, in->str_alloc.b);
+                    if (in->str_alloc.kind == IR_ALLOC_REGION) {
+                        fprintf(out, " region %" PRIu32, in->str_alloc.scope_id);
+                    } else if (in->str_alloc.kind == IR_ALLOC_RC) {
+                        fputs(" rc", out);
+                    }
+                    break;
+                case IR_STR_JOIN:
+                    fprintf(out, "%%%" PRIu32 " = str.join %%%" PRIu32 ", %%%" PRIu32, in->result,
+                            in->str_alloc.a, in->str_alloc.b);
+                    if (in->str_alloc.kind == IR_ALLOC_REGION) {
+                        fprintf(out, " region %" PRIu32, in->str_alloc.scope_id);
+                    } else if (in->str_alloc.kind == IR_ALLOC_RC) {
+                        fputs(" rc", out);
+                    }
+                    break;
+                case IR_STR_PARSE_INT:
+                    fprintf(out, "%%%" PRIu32 " = str.parse_int %%%" PRIu32, in->result,
+                            in->unop.operand);
+                    break;
+                case IR_STR_PARSE_FLOAT:
+                    fprintf(out, "%%%" PRIu32 " = str.parse_float %%%" PRIu32, in->result,
+                            in->unop.operand);
+                    break;
                 case IR_RETAIN:
                     fprintf(out, "retain %s %%%" PRIu32,
                             type_name(mod->types, in->aux_type, a, sizeof a), in->unop.operand);

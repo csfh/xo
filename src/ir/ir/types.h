@@ -59,7 +59,26 @@ typedef enum : uint8_t {
      * Builds an interpolated (computed) `str` from literal string-pool pieces
      * and formatted hole expressions (`ir_inst_allocates()` returns true).
      */
+    /*
+     * String operations:
+     *   - `IR_STR_BUILD`: allocates a new string from literal/hole parts (also `+`).
+     *   - `IR_STR_LEN`: byte length of a `str` (`i64`).
+     *   - `IR_STR_GET`: bounds-checked byte read `s[i]` (`ui8`).
+     *   - `IR_STR_SLICE`: UTF-8-validated half-open slice `result(str, str)` sharing owner.
+     *   - `IR_STR_CASE`: ASCII `to_lower` (subop 0) / `to_upper` (subop 1), region/RC.
+     *   - `IR_STR_REPEAT`: linear-time `repeat(s, n)`, region/RC.
+     *   - `IR_STR_JOIN`: single-pass `join(parts, sep)`, region/RC.
+     *   - `IR_STR_PARSE_INT` / `IR_STR_PARSE_FLOAT`: strict numeric parse to `result`.
+     */
     IR_STR_BUILD,
+    IR_STR_LEN,
+    IR_STR_GET,
+    IR_STR_SLICE,
+    IR_STR_CASE,
+    IR_STR_REPEAT,
+    IR_STR_JOIN,
+    IR_STR_PARSE_INT,
+    IR_STR_PARSE_FLOAT,
     /*
      * Explicit RC ownership operations emitted after region inference.
      * `IR_RETAIN` / `IR_RELEASE` operate on a value; `IR_RELEASE_SLOT`

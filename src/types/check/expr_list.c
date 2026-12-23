@@ -232,8 +232,7 @@ static type_id_t check_index(checker_t *k, node_id_t id, const ast_node_t *node)
         return base;
     }
     if (base == TYPE_STR) {
-        REPORT(k, id, "indexing on str is not supported yet");
-        return TYPE_ERROR;
+        return TYPE_UI8;
     }
     if (!type_is_list(&k->c->types, base)) {
         char a[32];

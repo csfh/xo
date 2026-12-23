@@ -221,13 +221,24 @@ bool rc_inst_uses_val(const ir_fn_t *fn, const ir_inst_t *in, ir_val_t v) {
         return in->union_op.operand == v;
     case IR_UNION_TAG:
     case IR_LIST_LEN:
+    case IR_STR_LEN:
+    case IR_STR_PARSE_INT:
+    case IR_STR_PARSE_FLOAT:
     case IR_PRINT:
     case IR_SLEEP_MS:
         return in->unop.operand == v;
     case IR_LIST_GET:
+    case IR_STR_GET:
     case IR_LIST_PUSH:
     case IR_BINOP:
         return in->binop.lhs == v || in->binop.rhs == v;
+    case IR_STR_SLICE:
+        return in->str_slice.str == v || in->str_slice.start == v || in->str_slice.end == v;
+    case IR_STR_CASE:
+    case IR_STR_REPEAT:
+    case IR_STR_JOIN:
+        return in->str_alloc.a == v ||
+               (in->str_alloc.b != IR_VAL_NONE && in->str_alloc.b == v);
     case IR_LIST_SET:
         return in->list_set.list == v || in->list_set.index == v || in->list_set.val == v;
     case IR_MAP_PUT:
@@ -387,6 +398,13 @@ bool rc_compute_may_be_rc(arena_t *arena, const ir_module_t *mod,
                         if (in->result < fn->nvalues && in->binop.lhs < fn->nvalues &&
                             vr[in->binop.lhs] && ir_type_is_rc_capable(mod, in->type) &&
                             !vr[in->result]) {
+                            vr[in->result] = true;
+                            changed = true;
+                        }
+                        break;
+                    case IR_STR_SLICE:
+                        if (in->result < fn->nvalues && in->str_slice.str < fn->nvalues &&
+                            vr[in->str_slice.str] && !vr[in->result]) {
                             vr[in->result] = true;
                             changed = true;
                         }

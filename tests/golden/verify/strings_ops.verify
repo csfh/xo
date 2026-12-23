@@ -1,0 +1,11 @@
+ok      main: 2 obligations
+ok      cat_len_ok(str, str): 1 obligation
+ok      order_ok(str, str, str): 1 obligation
+ok      safe_byte_ok(str, i64): 1 obligation
+FAIL    oob_byte_fail(str, i64)
+  strings_ops.xo:26: index out of bounds
+    counterexample: <values>
+unknown parse_unknown(str)
+  strings_ops.xo:31: postcondition of 'parse_unknown': ^ . == 1, at strings_ops.xo:38: cannot be proven; it depends on a string runtime helper
+  strings_ops.xo:31: postcondition of 'parse_unknown': ^ . == 1, at strings_ops.xo:35: cannot be proven; it depends on a string runtime helper
+4 ok, 1 failed, 1 unknown

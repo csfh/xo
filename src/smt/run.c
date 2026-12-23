@@ -869,6 +869,26 @@ static bool eval_binop(run_ctx_t *ctx, bool active, uint32_t fn_id, uint32_t ins
         out->b = !values_equal(ctx->mod, ty, lhs, rhs);
         return true;
     }
+    if (ty == TYPE_STR) {
+        int32_t cmp = xo_str_cmp(lhs.str.ptr, (int64_t)lhs.str.len, rhs.str.ptr,
+                                 (int64_t)rhs.str.len);
+        switch (op) {
+        case TOK_LT:
+            out->b = cmp < 0;
+            return true;
+        case TOK_LT_EQ:
+            out->b = cmp <= 0;
+            return true;
+        case TOK_GT:
+            out->b = cmp > 0;
+            return true;
+        case TOK_GT_EQ:
+            out->b = cmp >= 0;
+            return true;
+        default:
+            return false;
+        }
+    }
     if (type_is_float(ty)) {
         double a = ty == TYPE_F32 ? (double)(float)lhs.f : lhs.f;
         double b = ty == TYPE_F32 ? (double)(float)rhs.f : rhs.f;
@@ -1764,6 +1784,43 @@ static bool exec_fn(run_ctx_t *ctx, const ir_fn_t *fn, const run_val_t *args, ui
                 out.str.len = len;
                 break;
             }
+            case IR_STR_LEN:
+                out.u = (uint64_t)vals[in->unop.operand].str.len;
+                break;
+            case IR_STR_GET: {
+                run_val_t sv = vals[in->binop.lhs];
+                run_val_t iv = vals[in->binop.rhs];
+                type_id_t ity = type_is_int(in->aux_type) ? in->aux_type : TYPE_I64;
+                bool ok = false;
+                size_t pos = 0;
+                if (type_is_signed_int(ity)) {
+                    int64_t s = sign_ext(iv.u, ity);
+                    if (s >= 0 && (uint64_t)s < sv.str.len) {
+                        ok = true;
+                        pos = (size_t)s;
+                    }
+                } else {
+                    uint64_t u = mask_int(iv.u, ity);
+                    if (u < sv.str.len) {
+                        ok = true;
+                        pos = (size_t)u;
+                    }
+                }
+                if (!ok) {
+                    trap_site(ctx, active, SMT_SITE_BOUNDS, fn->id, inst_idx, UINT32_MAX);
+                    break;
+                }
+                out.u = (uint8_t)sv.str.ptr[pos];
+                break;
+            }
+            case IR_STR_SLICE:
+            case IR_STR_CASE:
+            case IR_STR_REPEAT:
+            case IR_STR_JOIN:
+            case IR_STR_PARSE_INT:
+            case IR_STR_PARSE_FLOAT:
+                stop_run(ctx, SMT_RUN_INCONCLUSIVE);
+                break;
             case IR_CALL: {
                 if (in->call.target >= mod->fns.len) {
                     stop_run(ctx, SMT_RUN_INCONCLUSIVE);

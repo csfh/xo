@@ -1,0 +1,3 @@
+tests/golden/check/strings_ops.xo:16:13: error: mismatched operand types for '+': str and i64 (no implicit conversion)
+tests/golden/check/strings_ops.xo:17:13: error: operator '-' needs numeric operands, found str
+tests/golden/check/strings_ops.xo:19:3: error: cannot assign to element of str: strings are immutable

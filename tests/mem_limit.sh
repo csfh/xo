@@ -61,13 +61,20 @@ cat >"$list_xo" <<'EOF'
 }
 EOF
 
-# 2. Bounded interpolated string doubling (~4 MiB peak): trips --mem-limit 1M.
+# 2. Bounded string concatenation doubling (~4 MiB peak): trips --mem-limit 1M.
 str_xo="$tmp_dir/str_grow.xo"
 cat >"$str_xo" <<'EOF'
 ~ s = 'abcd'
 * i: 1..20 {
-  ~ s = "{s}{s}"
+  ~ s = s + s
 }
+EOF
+
+# 2b. Bounded std/str repeat (~3 MiB): trips --mem-limit 1M.
+str_rep_xo="$tmp_dir/str_repeat.xo"
+cat >"$str_rep_xo" <<'EOF'
+/ std/str
+$ big = str.repeat('abcd', 800000)
 EOF
 
 # 3. Bounded region allocation growth (~3 MiB in one region): trips --mem-limit 1M.
@@ -149,6 +156,8 @@ for entry in "debug:$DEBUG_BIN" "release:$REL_BIN"; do
         "$bin" run --mem-limit 1M "$list_xo"
     run_expect "${tag}_str_exceeds_1m" 1 "xo runtime: memory limit exceeded" \
         "$bin" run --mem-limit=1M "$str_xo"
+    run_expect "${tag}_str_repeat_exceeds_1m" 1 "xo runtime: memory limit exceeded" \
+        "$bin" run --mem-limit=1M "$str_rep_xo"
     run_expect "${tag}_region_exceeds_1m" 1 "xo runtime: memory limit exceeded" \
         "$bin" run --mem-limit 1M "$reg_xo"
     run_expect "${tag}_task_exceeds_1m" 1 "xo runtime: memory limit exceeded" \

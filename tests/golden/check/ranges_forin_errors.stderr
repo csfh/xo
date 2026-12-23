@@ -5,6 +5,4 @@ tests/golden/check/ranges_forin_errors.xo:12:18: error: '..' ranges are only sup
 tests/golden/check/ranges_forin_errors.xo:14:12: error: '..' ranges are only supported as a for-in iterable
 tests/golden/check/ranges_forin_errors.xo:18:8: error: cannot iterate over a value of type i64
 tests/golden/check/ranges_forin_errors.xo:21:1: note: in bad_iter(), called here
-tests/golden/check/ranges_forin_errors.xo:23:8: error: cannot iterate over a value of type str
-tests/golden/check/ranges_forin_errors.xo:26:1: note: in bad_str_iter(), called here
 tests/golden/check/ranges_forin_errors.xo:28:3: error: 'outer' is already declared (names cannot be shadowed)

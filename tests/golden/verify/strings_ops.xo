@@ -1,0 +1,47 @@
+; SMT verification for string concatenation length, ordering, and index bounds.
+/ std/str
+
+$ cat_len_ok = (a, b) [
+  ^ . == a.len + b.len
+] {
+  $ c = a + b
+  ^ c.len
+}
+
+$ order_ok = (a, b, c) [
+  ? a < b && b < c,
+  ^ .
+] {
+  ^ a < c
+}
+
+$ safe_byte_ok = (s, i) [
+  ? i >= 0 && i < s.len
+] {
+  $ b = s[i]
+  ^ 0
+}
+
+$ oob_byte_fail = (s, i) {
+  $ b = s[i]
+  ^ 0
+}
+
+$ parse_unknown = (s) [
+  ^ . == 1
+] {
+  | str.parse_int(s) {
+    $ v {
+      ^ v
+    }
+    ! e {
+      ^ 0
+    }
+  }
+}
+
+cat_len_ok('a', 'bc')
+order_ok('a', 'b', 'c')
+safe_byte_ok('hi', 0)
+oob_byte_fail('hi', 0)
+parse_unknown('1')

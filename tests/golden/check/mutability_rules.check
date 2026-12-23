@@ -1,0 +1,43 @@
+instance 0 <main>() -> unit
+  #9 bind_item: [i64] $ sym 8 imm_xs slot 4:2
+  #11 list: [i64]
+  #12 number: i64
+  #13 number: i64
+  #14 number: i64
+  #16 ident: [i64] sym 8 imm_xs
+  #17 index: i64
+  #18 number: i64
+  #19 number: i64
+  #21 ident: [i64] sym 8 imm_xs
+  #22 index: i64
+  #23 number: i64
+  #25 bind_item: [i64] ~ sym 9 mut_xs slot 4:3
+  #27 list: [i64]
+  #28 number: i64
+  #29 number: i64
+  #30 number: i64
+  #32 ident: [i64] sym 9 mut_xs
+  #33 index: i64
+  #34 number: i64
+  #35 number: i64
+  #37 bind_item: map(str, i64) $ sym 10 m slot 4:4
+  #40 field: fn#77
+  #42 call: map(str, i64)
+  #44 ident: map(str, i64) sym 10 m
+  #47 call: result(map(str, i64), str)
+  #48 number: ui64
+  #49 number: ui64
+  #51 ident: map(str, i64) sym 10 m
+  #54 call: map(str, i64)
+  #55 string: str
+  #56 number: i64
+  #58 ident: map(str, i64) sym 10 m
+  #61 call: option(i64)
+  #62 string: str
+  #64 bind_item: <error>
+  #67 field: fn#77
+  #69 call: map(i64, i64)
+  #75 bind_item: fn#77 $ sym 1 make slot 0:0
+  #77 function: fn#77
+  #85 bind_item: fn#87 $ sym 2 from_indexed slot 0:1
+  #87 function: fn#87

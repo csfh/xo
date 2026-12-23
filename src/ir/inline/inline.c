@@ -74,6 +74,14 @@ bool inline_analyze_leaf(arena_t *arena, const ir_fn_t *fn, leaf_info_t *out, bo
         case IR_MAP_VALUES:
         case IR_MAP_ENTRIES:
         case IR_STR_BUILD:
+        case IR_STR_LEN:
+        case IR_STR_GET:
+        case IR_STR_SLICE:
+        case IR_STR_CASE:
+        case IR_STR_REPEAT:
+        case IR_STR_JOIN:
+        case IR_STR_PARSE_INT:
+        case IR_STR_PARSE_FLOAT:
         case IR_CHECK:
         case IR_PRINT:
         case IR_SLEEP_MS:
@@ -276,6 +284,28 @@ static bool compact_values(arena_t *arena, ir_fn_t *fn, bool *oom) {
                     if (part->is_hole) {
                         part->val = RM(part->val);
                     }
+                }
+                break;
+            case IR_STR_LEN:
+            case IR_STR_PARSE_INT:
+            case IR_STR_PARSE_FLOAT:
+                in->unop.operand = RM(in->unop.operand);
+                break;
+            case IR_STR_GET:
+                in->binop.lhs = RM(in->binop.lhs);
+                in->binop.rhs = RM(in->binop.rhs);
+                break;
+            case IR_STR_SLICE:
+                in->str_slice.str = RM(in->str_slice.str);
+                in->str_slice.start = RM(in->str_slice.start);
+                in->str_slice.end = RM(in->str_slice.end);
+                break;
+            case IR_STR_CASE:
+            case IR_STR_REPEAT:
+            case IR_STR_JOIN:
+                in->str_alloc.a = RM(in->str_alloc.a);
+                if (in->str_alloc.b != IR_VAL_NONE) {
+                    in->str_alloc.b = RM(in->str_alloc.b);
                 }
                 break;
             }

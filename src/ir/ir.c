@@ -99,7 +99,8 @@ bool ir_type_is_rc_capable(const ir_module_t *mod, type_id_t tid) {
 bool ir_inst_allocates(const ir_inst_t *in) {
     return in != nullptr &&
            (in->op == IR_ALLOC || in->op == IR_LIST_NEW || in->op == IR_MAP_NEW ||
-            in->op == IR_STR_BUILD || in->op == IR_CLOSURE_NEW);
+            in->op == IR_STR_BUILD || in->op == IR_STR_CASE || in->op == IR_STR_REPEAT ||
+            in->op == IR_STR_JOIN || in->op == IR_CLOSURE_NEW);
 }
 
 ir_alloc_kind_t ir_inst_alloc_kind(const ir_inst_t *in) {
@@ -115,6 +116,10 @@ ir_alloc_kind_t ir_inst_alloc_kind(const ir_inst_t *in) {
         return in->map_new.kind;
     case IR_STR_BUILD:
         return in->str_build.kind;
+    case IR_STR_CASE:
+    case IR_STR_REPEAT:
+    case IR_STR_JOIN:
+        return in->str_alloc.kind;
     case IR_CLOSURE_NEW:
         return in->closure_new.kind;
     default:
@@ -135,6 +140,10 @@ uint32_t ir_inst_alloc_scope(const ir_inst_t *in) {
         return in->map_new.scope_id;
     case IR_STR_BUILD:
         return in->str_build.scope_id;
+    case IR_STR_CASE:
+    case IR_STR_REPEAT:
+    case IR_STR_JOIN:
+        return in->str_alloc.scope_id;
     case IR_CLOSURE_NEW:
         return in->closure_new.scope_id;
     default:
@@ -162,6 +171,12 @@ void ir_inst_set_alloc(ir_inst_t *in, ir_alloc_kind_t kind, uint32_t scope_id) {
     case IR_STR_BUILD:
         in->str_build.kind = kind;
         in->str_build.scope_id = scope_id;
+        break;
+    case IR_STR_CASE:
+    case IR_STR_REPEAT:
+    case IR_STR_JOIN:
+        in->str_alloc.kind = kind;
+        in->str_alloc.scope_id = scope_id;
         break;
     case IR_CLOSURE_NEW:
         in->closure_new.kind = kind;

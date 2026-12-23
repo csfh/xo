@@ -412,6 +412,28 @@ bool bounds_clone_loop_unchecked(arena_t *arena, ir_fn_t *fn,
                 in.str_build.part_start = start;
                 break;
             }
+            case IR_STR_LEN:
+            case IR_STR_PARSE_INT:
+            case IR_STR_PARSE_FLOAT:
+                in.unop.operand = RM(in.unop.operand);
+                break;
+            case IR_STR_GET:
+                in.binop.lhs = RM(in.binop.lhs);
+                in.binop.rhs = RM(in.binop.rhs);
+                break;
+            case IR_STR_SLICE:
+                in.str_slice.str = RM(in.str_slice.str);
+                in.str_slice.start = RM(in.str_slice.start);
+                in.str_slice.end = RM(in.str_slice.end);
+                break;
+            case IR_STR_CASE:
+            case IR_STR_REPEAT:
+            case IR_STR_JOIN:
+                in.str_alloc.a = RM(in.str_alloc.a);
+                if (in.str_alloc.b != IR_VAL_NONE) {
+                    in.str_alloc.b = RM(in.str_alloc.b);
+                }
+                break;
             }
 
             if ((in.op == IR_LIST_GET || in.op == IR_LIST_SET) && is_marked(marks, ob, k)) {

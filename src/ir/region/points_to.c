@@ -319,6 +319,22 @@ bool region_solve_points_to(fn_ctx_t *ctx, const call_summary_t *summaries, regi
                         }
                     }
                     break;
+                case IR_STR_SLICE:
+                    if (in->result < fn->nvalues && in->str_slice.str < fn->nvalues) {
+                        ir_val_t sv = in->str_slice.str;
+                        changed |= bitset_or(&pts_val[in->result * nw], &pts_val[sv * nw], nw);
+                        if (is_rc_val[sv] && !is_rc_val[in->result]) {
+                            is_rc_val[in->result] = true;
+                            changed = true;
+                        }
+                        for (uint32_t a = 0; a < nalloc; a++) {
+                            if (bitset_test(&pts_val[in->result * nw], a) &&
+                                is_rc_val[in->result]) {
+                                changed |= region_promote_alloc_to_rc(a, place_kind, place_ls);
+                            }
+                        }
+                    }
+                    break;
                 case IR_MAP_GET:
                 case IR_MAP_REMOVE:
                     if (in->result < fn->nvalues && in->map_op.map < fn->nvalues) {

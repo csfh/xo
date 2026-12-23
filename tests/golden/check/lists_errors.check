@@ -27,9 +27,9 @@ instance 0 <main>() -> unit
   #54 ident: [i64] sym 4 xs
   #55 index: i64
   #56 string: str
-  #58 bind_item: <error> $ sym 6 bad_str_idx slot 0:6
+  #58 bind_item: ui8 $ sym 6 bad_str_idx slot 0:6
   #60 string: str
-  #61 index: <error>
+  #61 index: ui8
   #62 number: i64
   #64 bind_item: <error> $ sym 7 bad_non_list slot 0:7
   #66 number: i64

@@ -80,6 +80,18 @@ typedef struct ir_inst_t {
             uint32_t scope_id;
         } str_build;           /* IR_STR_BUILD */
         struct {
+            ir_val_t str;
+            ir_val_t start;
+            ir_val_t end;
+        } str_slice;           /* IR_STR_SLICE */
+        struct {
+            ir_val_t a;
+            ir_val_t b; /* IR_VAL_NONE for IR_STR_CASE */
+            ir_alloc_kind_t kind;
+            uint32_t scope_id;
+            uint8_t subop; /* IR_STR_CASE: 0 = lower, 1 = upper */
+        } str_alloc;           /* IR_STR_CASE, IR_STR_REPEAT, IR_STR_JOIN */
+        struct {
             ir_slot_id_t slot;
             ir_val_t val; /* IR_STORE_SLOT only */
         } slot_op;

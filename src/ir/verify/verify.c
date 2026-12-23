@@ -60,7 +60,7 @@ bool ir_verify_binop_types(const ir_module_t *mod, token_kind_t op, type_id_t op
     case TOK_LT_EQ:
     case TOK_GT:
     case TOK_GT_EQ:
-        if (!type_is_numeric(op_ty)) {
+        if (!type_is_numeric(op_ty) && op_ty != TYPE_STR) {
             return false;
         }
         *res_ty = TYPE_BOOL;

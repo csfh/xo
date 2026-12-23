@@ -1,6 +1,165 @@
-; std/str - String conversion helpers.
+; std/str - String inspection, slicing, transformation, splitting, and parsing.
+;
+; Public API:
+;   \ from, len, is_empty, cat, contains, starts_with, ends_with, get, slice,
+;     trim, to_lower, to_upper, split, replace, join, repeat, parse_int,
+;     parse_float
+
+/ runtime
+
 $ from = (x) {
   ^ "{x}"
 }
 
-\ from
+$ len = (s) {
+  ^ s.len
+}
+
+$ is_empty = (s) {
+  ^ s.len == 0
+}
+
+$ cat = (a, b) {
+  ^ a + b
+}
+
+$ matches_at = (hay, off, needle) {
+  ~ i = 0
+  * i < needle.len {
+    ? hay[off + i] != needle[i] {
+      ^ _
+    }
+    ~ i = i + 1
+  }
+  ^ |
+}
+
+$ starts_with = (s, prefix) {
+  ? prefix.len > s.len {
+    ^ _
+  }
+  ^ matches_at(s, 0, prefix)
+}
+
+$ ends_with = (s, suffix) {
+  ? suffix.len > s.len {
+    ^ _
+  }
+  ^ matches_at(s, s.len - suffix.len, suffix)
+}
+
+$ contains = (hay, needle) {
+  ? needle.len == 0 {
+    ^ |
+  }
+  ? needle.len > hay.len {
+    ^ _
+  }
+  ~ i = 0
+  * i + needle.len <= hay.len {
+    ? matches_at(hay, i, needle) {
+      ^ |
+    }
+    ~ i = i + 1
+  }
+  ^ _
+}
+
+$ get = (s, i) {
+  ? i < 0 || i >= s.len {
+    ! 'out of bounds'
+  }
+  ^ s[i]
+}
+
+$ slice = (s, start, end) {
+  ^ runtime.str_slice(s, start, end)
+}
+
+$ slice_or_empty = (s, start, end) {
+  | runtime.str_slice(s, start, end) {
+    $ part {
+      ^ part
+    }
+    ! e {
+      ^ ''
+    }
+  }
+}
+
+$ is_ascii_space = (b) {
+  ^ b == 32 || b == 9 || b == 10 || b == 13
+}
+
+$ trim = (s) {
+  ~ lo = 0
+  * lo < s.len && is_ascii_space(s[lo]) {
+    ~ lo = lo + 1
+  }
+  ~ hi = s.len
+  * hi > lo && is_ascii_space(s[hi - 1]) {
+    ~ hi = hi - 1
+  }
+  ^ slice_or_empty(s, lo, hi)
+}
+
+$ to_lower = (s) {
+  ^ runtime.str_to_lower(s)
+}
+
+$ to_upper = (s) {
+  ^ runtime.str_to_upper(s)
+}
+
+$ empty_str_list = () {
+  ? _ {
+    ^ ['']
+  }
+  ^ []
+}
+
+$ split = (s, sep) {
+  ? sep.len == 0 {
+    ^ [s]
+  }
+  ~ out = empty_str_list()
+  ~ start = 0
+  ~ i = 0
+  * i + sep.len <= s.len {
+    ? matches_at(s, i, sep) {
+      ~ out[] = slice_or_empty(s, start, i)
+      ~ i = i + sep.len
+      ~ start = i
+    }
+    : {
+      ~ i = i + 1
+    }
+  }
+  ~ out[] = slice_or_empty(s, start, s.len)
+  ^ out
+}
+
+$ join = (parts, sep) {
+  ^ runtime.str_join(parts, sep)
+}
+
+$ replace = (s, from_s, to_s) {
+  ? from_s.len == 0 {
+    ^ s
+  }
+  ^ join(split(s, from_s), to_s)
+}
+
+$ repeat = (s, n) {
+  ^ runtime.str_repeat(s, n)
+}
+
+$ parse_int = (s) {
+  ^ runtime.str_parse_int(s)
+}
+
+$ parse_float = (s) {
+  ^ runtime.str_parse_float(s)
+}
+
+\ from, len, is_empty, cat, contains, starts_with, ends_with, get, slice, trim, to_lower, to_upper, split, replace, join, repeat, parse_int, parse_float

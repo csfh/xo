@@ -177,6 +177,28 @@ static void exec_binop(smt_frame_t *f, const ir_inst_t *in) {
                smt_fmt(e->arena, "(%s %s %s)", ne ? "distinct" : "=", x.term, y.term), doubt);
         return;
     }
+    if (type == TYPE_STR) {
+        const char *term = nullptr;
+        switch (op) {
+        case TOK_LT:
+            term = smt_fmt(e->arena, "(str.< %s %s)", x.term, y.term);
+            break;
+        case TOK_LT_EQ:
+            term = smt_fmt(e->arena, "(str.<= %s %s)", x.term, y.term);
+            break;
+        case TOK_GT:
+            term = smt_fmt(e->arena, "(str.< %s %s)", y.term, x.term);
+            break;
+        case TOK_GT_EQ:
+            term = smt_fmt(e->arena, "(str.<= %s %s)", y.term, x.term);
+            break;
+        default:
+            opaque(f, in, "depends on a string operator");
+            return;
+        }
+        define(f, in, term, doubt);
+        return;
+    }
     const char *sym = nullptr;
     switch (op) {
     case TOK_LT:
@@ -1170,6 +1192,30 @@ void smt_exec(smt_frame_t *f, const ir_inst_t *in) {
         break;
     case IR_STR_BUILD:
         exec_str_build(f, in);
+        break;
+    case IR_STR_LEN: {
+        smt_sym_t s = value(f, in->unop.operand);
+        define(f, in, smt_fmt(e->arena, "(str.len %s)", s.term), s.doubt);
+        break;
+    }
+    case IR_STR_GET: {
+        smt_sym_t s = value(f, in->binop.lhs);
+        smt_sym_t idx = value(f, in->binop.rhs);
+        const char *len = smt_fmt(e->arena, "(str.len %s)", s.term);
+        const char *inside =
+            smt_fmt(e->arena, "(and (<= 0 %s) (< %s %s))", idx.term, idx.term, len);
+        safety(f, in, SMT_SITE_BOUNDS, "index is in bounds", "index out of bounds", inside,
+               either(s.doubt, idx.doubt));
+        opaque(f, in, "depends on a byte read from a string");
+        break;
+    }
+    case IR_STR_SLICE:
+    case IR_STR_CASE:
+    case IR_STR_REPEAT:
+    case IR_STR_JOIN:
+    case IR_STR_PARSE_INT:
+    case IR_STR_PARSE_FLOAT:
+        opaque(f, in, "depends on a string runtime helper");
         break;
     case IR_CALL:
         smt_call(f, in);

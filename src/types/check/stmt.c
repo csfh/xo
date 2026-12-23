@@ -1629,6 +1629,8 @@ static void check_loop(checker_t *k, node_id_t id, const ast_node_t *node) {
                 }
             } else if (type_is_list(&k->c->types, ity)) {
                 elem_ty = type_list_elem(&k->c->types, ity);
+            } else if (ity == TYPE_STR) {
+                elem_ty = TYPE_UI8;
             } else {
                 char a[32];
                 REPORT(k, node->b, "cannot iterate over a value of type %s",

@@ -382,6 +382,13 @@ void sc_resolve_field_assign(resolver_t *r, const ast_node_t *node) {
                 break;
             }
             r->out->symbol_of[root_id] = symbol;
+            /*
+             * Lists are primitive types: binding a list with `$` makes both the
+             * binding and its elements immutable, so `~ xs[0] = v` and `~ xs[] = v`
+             * require `~` (or a parameter). Maps (`std/collections/map`) are not
+             * primitive; `$ m` only prevents reassigning `m` itself, so map methods
+             * (`put`, `remove`, `seed`) are intentionally allowed through `$`.
+             */
             if (sym->kind != BIND_TILDE && sym->kind != BIND_PARAM) {
                 const char *why = sym->kind == BIND_HASH ? "it is a constant bound with '#'"
                                                          : "it is immutable, bound with '$'";

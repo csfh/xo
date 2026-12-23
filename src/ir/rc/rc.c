@@ -146,15 +146,32 @@ static bool insert_rc_for_fn(arena_t *arena, const ir_module_t *mod, ir_fn_t *fn
                 break;
             case IR_UNION_TAG:
             case IR_LIST_LEN:
+            case IR_STR_LEN:
+            case IR_STR_PARSE_INT:
+            case IR_STR_PARSE_FLOAT:
             case IR_PRINT:
             case IR_SLEEP_MS:
                 if (in->unop.operand < fn->nvalues) total_uses[in->unop.operand]++;
                 break;
             case IR_LIST_GET:
+            case IR_STR_GET:
             case IR_LIST_PUSH:
             case IR_BINOP:
                 if (in->binop.lhs < fn->nvalues) total_uses[in->binop.lhs]++;
                 if (in->binop.rhs < fn->nvalues) total_uses[in->binop.rhs]++;
+                break;
+            case IR_STR_SLICE:
+                if (in->str_slice.str < fn->nvalues) total_uses[in->str_slice.str]++;
+                if (in->str_slice.start < fn->nvalues) total_uses[in->str_slice.start]++;
+                if (in->str_slice.end < fn->nvalues) total_uses[in->str_slice.end]++;
+                break;
+            case IR_STR_CASE:
+            case IR_STR_REPEAT:
+            case IR_STR_JOIN:
+                if (in->str_alloc.a < fn->nvalues) total_uses[in->str_alloc.a]++;
+                if (in->str_alloc.b != IR_VAL_NONE && in->str_alloc.b < fn->nvalues) {
+                    total_uses[in->str_alloc.b]++;
+                }
                 break;
             case IR_LIST_SET:
                 if (in->list_set.list < fn->nvalues) total_uses[in->list_set.list]++;
@@ -336,10 +353,38 @@ static bool insert_rc_for_fn(arena_t *arena, const ir_module_t *mod, ir_fn_t *fn
             case IR_SLEEP_MS:
             case IR_UNION_TAG:
             case IR_LIST_LEN:
+            case IR_STR_LEN:
+            case IR_STR_PARSE_INT:
+            case IR_STR_PARSE_FLOAT:
             case IR_JOIN:
                 if (in.unop.operand < fn->nvalues && val_rc[in.unop.operand] &&
                     !elided_borrow[in.unop.operand]) {
                     if (!push_release(arena, &rebuilt, in.unop.operand, val_ty[in.unop.operand])) {
+                        return false;
+                    }
+                }
+                break;
+            case IR_STR_SLICE:
+                if (in.str_slice.str < fn->nvalues && val_rc[in.str_slice.str] &&
+                    !elided_borrow[in.str_slice.str]) {
+                    if (!push_release(arena, &rebuilt, in.str_slice.str,
+                                      val_ty[in.str_slice.str])) {
+                        return false;
+                    }
+                }
+                break;
+            case IR_STR_CASE:
+            case IR_STR_REPEAT:
+            case IR_STR_JOIN:
+                if (in.str_alloc.a < fn->nvalues && val_rc[in.str_alloc.a] &&
+                    !elided_borrow[in.str_alloc.a]) {
+                    if (!push_release(arena, &rebuilt, in.str_alloc.a, val_ty[in.str_alloc.a])) {
+                        return false;
+                    }
+                }
+                if (in.str_alloc.b != IR_VAL_NONE && in.str_alloc.b < fn->nvalues &&
+                    val_rc[in.str_alloc.b] && !elided_borrow[in.str_alloc.b]) {
+                    if (!push_release(arena, &rebuilt, in.str_alloc.b, val_ty[in.str_alloc.b])) {
                         return false;
                     }
                 }
@@ -354,6 +399,7 @@ static bool insert_rc_for_fn(arena_t *arena, const ir_module_t *mod, ir_fn_t *fn
                 }
                 break;
             case IR_LIST_GET:
+            case IR_STR_GET:
             case IR_LIST_PUSH:
                 if (in.binop.lhs < fn->nvalues && val_rc[in.binop.lhs] &&
                     !elided_borrow[in.binop.lhs]) {

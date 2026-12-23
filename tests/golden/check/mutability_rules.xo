@@ -1,0 +1,16 @@
+; Mutability rule: `$` locks primitive list elements, while std/collections/map
+; allows `put`, `remove`, and `seed` through `$` and only blocks rebinding `~ m = ...`.
+/ std/collections/map
+
+$ imm_xs = [1, 2, 3]
+~ imm_xs[0] = 9
+~ imm_xs[] = 4
+
+~ mut_xs = [1, 2, 3]
+~ mut_xs[0] = 9
+
+$ m = map.make()
+m.seed(1, 2)
+m.put('b', 20)
+m.remove('b')
+~ m = map.make()

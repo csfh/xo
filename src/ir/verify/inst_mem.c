@@ -280,6 +280,80 @@ bool ir_verify_inst_mem(const ir_module_t *mod, const ir_fn_t *fn, ir_block_id_t
         }
         break;
     }
+    case IR_STR_LEN: {
+        if (in->type != TYPE_I64 || in->aux_type != TYPE_STR ||
+            !ir_verify_check_val_use(mod, fn, b, def_bb, val_ty, in->unop.operand, TYPE_STR, diags,
+                                     "str.len")) {
+            *ok = false;
+        }
+        break;
+    }
+    case IR_STR_GET: {
+        if (in->type != TYPE_UI8 || !type_is_int(in->aux_type) ||
+            !ir_verify_check_val_use(mod, fn, b, def_bb, val_ty, in->binop.lhs, TYPE_STR, diags,
+                                     "str.get str") ||
+            !ir_verify_check_val_use(mod, fn, b, def_bb, val_ty, in->binop.rhs, in->aux_type,
+                                     diags, "str.get idx")) {
+            *ok = false;
+        }
+        break;
+    }
+    case IR_STR_SLICE: {
+        const result_sig_t *rs = type_result_sig(mod->types, in->type);
+        if (rs == nullptr || rs->ok != TYPE_STR || rs->err != TYPE_STR ||
+            !ir_verify_check_val_use(mod, fn, b, def_bb, val_ty, in->str_slice.str, TYPE_STR,
+                                     diags, "str.slice str") ||
+            !ir_verify_check_val_use(mod, fn, b, def_bb, val_ty, in->str_slice.start, TYPE_I64,
+                                     diags, "str.slice start") ||
+            !ir_verify_check_val_use(mod, fn, b, def_bb, val_ty, in->str_slice.end, TYPE_I64,
+                                     diags, "str.slice end")) {
+            *ok = false;
+        }
+        break;
+    }
+    case IR_STR_CASE: {
+        if (in->type != TYPE_STR ||
+            !ir_verify_alloc_placement(in->str_alloc.kind, in->str_alloc.scope_id) ||
+            !ir_verify_check_val_use(mod, fn, b, def_bb, val_ty, in->str_alloc.a, TYPE_STR, diags,
+                                     "str.case")) {
+            *ok = false;
+        }
+        break;
+    }
+    case IR_STR_REPEAT: {
+        if (in->type != TYPE_STR ||
+            !ir_verify_alloc_placement(in->str_alloc.kind, in->str_alloc.scope_id) ||
+            !ir_verify_check_val_use(mod, fn, b, def_bb, val_ty, in->str_alloc.a, TYPE_STR, diags,
+                                     "str.repeat str") ||
+            !ir_verify_check_val_use(mod, fn, b, def_bb, val_ty, in->str_alloc.b, TYPE_I64, diags,
+                                     "str.repeat count")) {
+            *ok = false;
+        }
+        break;
+    }
+    case IR_STR_JOIN: {
+        if (in->type != TYPE_STR || !type_is_list(mod->types, in->aux_type) ||
+            type_list_elem(mod->types, in->aux_type) != TYPE_STR ||
+            !ir_verify_alloc_placement(in->str_alloc.kind, in->str_alloc.scope_id) ||
+            !ir_verify_check_val_use(mod, fn, b, def_bb, val_ty, in->str_alloc.a, in->aux_type,
+                                     diags, "str.join parts") ||
+            !ir_verify_check_val_use(mod, fn, b, def_bb, val_ty, in->str_alloc.b, TYPE_STR, diags,
+                                     "str.join sep")) {
+            *ok = false;
+        }
+        break;
+    }
+    case IR_STR_PARSE_INT:
+    case IR_STR_PARSE_FLOAT: {
+        const result_sig_t *rs = type_result_sig(mod->types, in->type);
+        type_id_t want_ok = in->op == IR_STR_PARSE_INT ? TYPE_I64 : TYPE_F64;
+        if (rs == nullptr || rs->ok != want_ok || rs->err != TYPE_STR ||
+            !ir_verify_check_val_use(mod, fn, b, def_bb, val_ty, in->unop.operand, TYPE_STR, diags,
+                                     "str.parse")) {
+            *ok = false;
+        }
+        break;
+    }
     case IR_CLOSURE_NEW: {
         const type_t *t = type_get(mod->types, in->type);
         if (t == nullptr || (t->kind != TYPE_KIND_CLOSURE && t->kind != TYPE_KIND_FN) ||

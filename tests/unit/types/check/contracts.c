@@ -39,7 +39,7 @@ static void test_result_value_types(void) {
 /* Clauses are specialized with the function. */
 static void test_specialized_with_each_instance(void) {
     expect("$ id = (x) [^ . == x] {\n  ^ x\n}\nid(1)\nid('a')\n", nullptr);
-    expect("$ pos = (x) [? x > 0] {\n  ^ x\n}\npos(1)\npos('a')\n", "on str is not supported");
+    expect("$ pos = (x) [? x > 0] {\n  ^ x\n}\npos(1)\npos('a')\n", "mismatched operand types");
 }
 
 static void test_contracts_must_be_pure(void) {

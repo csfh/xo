@@ -168,6 +168,9 @@ enum : uint16_t {
 
     /* Call node: direct call to privileged `runtime.map_make()`. */
     RESOLVE_F_MAP_MAKE = 1u << 10,
+
+    /* Call node: direct call to a privileged `runtime.str_*` intrinsic. */
+    RESOLVE_F_STR_INTRINSIC = 1u << 11,
 };
 
 /*

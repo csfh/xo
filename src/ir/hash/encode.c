@@ -511,6 +511,32 @@ void hash_fn_stream(arena_t *arena, xo_blake3_t *h, const ir_module_t *mod,
                     }
                 }
                 break;
+            case IR_STR_LEN:
+            case IR_STR_PARSE_INT:
+            case IR_STR_PARSE_FLOAT:
+                xo_blake3_u32(h, canon_id(&vals, in->unop.operand));
+                break;
+            case IR_STR_GET:
+                xo_blake3_u32(h, canon_id(&vals, in->binop.lhs));
+                xo_blake3_u32(h, canon_id(&vals, in->binop.rhs));
+                break;
+            case IR_STR_SLICE:
+                xo_blake3_u32(h, canon_id(&vals, in->str_slice.str));
+                xo_blake3_u32(h, canon_id(&vals, in->str_slice.start));
+                xo_blake3_u32(h, canon_id(&vals, in->str_slice.end));
+                break;
+            case IR_STR_CASE:
+            case IR_STR_REPEAT:
+            case IR_STR_JOIN:
+                xo_blake3_u8(h, (uint8_t)in->str_alloc.kind);
+                xo_blake3_u8(h, in->str_alloc.subop);
+                xo_blake3_u32(h, in->str_alloc.kind == IR_ALLOC_REGION
+                                     ? canon_id(&scopes, in->str_alloc.scope_id)
+                                     : UINT32_MAX);
+                xo_blake3_u32(h, canon_id(&vals, in->str_alloc.a));
+                xo_blake3_u32(h, in->str_alloc.b != IR_VAL_NONE ? canon_id(&vals, in->str_alloc.b)
+                                                                : UINT32_MAX);
+                break;
             case IR_LOAD_SLOT:
             case IR_RELEASE_SLOT:
                 xo_blake3_u32(h, canon_id(&slots, in->slot_op.slot));

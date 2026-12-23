@@ -1,0 +1,41 @@
+; Strings: concatenation, ordering, byte indexing, slicing, and word counting.
+
+/ std/io
+/ std/str
+/ std/collections/map
+
+$ greeting = 'hello' + ', ' + 'xo'
+io.print("{greeting} (bytes={greeting.len}, first={greeting[0]})")
+io.print("order: {'apple' < 'banana'} {'abc' < 'abcd'}")
+
+; Slice on valid UTF-8 byte boundaries.
+$ utf8 = 'héllo'
+| str.slice(utf8, 0, 3) {
+  $ head {
+    io.print("slice: {head}")
+  }
+  ! err {
+    io.print("slice err: {err}")
+  }
+}
+
+; Count words in a sentence with split and a hash map.
+$ text = str.trim('  xo is small and xo is fast  ')
+$ words = str.split(text, ' ')
+$ counts = map.make()
+* w: words {
+  ? w.len > 0 {
+    | counts.get(w) {
+      $ n {
+        counts.put(w, n + 1)
+      }
+      : {
+        counts.put(w, 1)
+      }
+    }
+  }
+}
+
+* (word, count): counts.to_list() {
+  io.print("{word}: {count}")
+}

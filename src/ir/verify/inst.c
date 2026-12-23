@@ -82,6 +82,14 @@ bool ir_verify_inst(const ir_module_t *mod, const ir_fn_t *fn, ir_block_id_t b,
     case IR_MAP_VALUES:
     case IR_MAP_ENTRIES:
     case IR_STR_BUILD:
+    case IR_STR_LEN:
+    case IR_STR_GET:
+    case IR_STR_SLICE:
+    case IR_STR_CASE:
+    case IR_STR_REPEAT:
+    case IR_STR_JOIN:
+    case IR_STR_PARSE_INT:
+    case IR_STR_PARSE_FLOAT:
     case IR_CLOSURE_NEW:
         (void)ir_verify_inst_mem(mod, fn, b, in, def_bb, val_ty, diags, &produces_val, &ok);
         break;

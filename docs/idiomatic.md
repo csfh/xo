@@ -137,9 +137,22 @@ Use single quotes `'...'` for plain strings. Use double quotes `"..."` when
 interpolating expressions with `{expr}`.
 
 ```xo
-io.print('done')
-io.print("{st.name}: avg {avg}")
+/ std/io
+/ std/str
+
+$ full = 'hello' + ', ' + 'xo'
+io.print("{full} (bytes={full.len}, first={full[0]})")
+io.print('apple' < 'banana')
+
+$ parts = str.split(str.trim('  a,b,c  '), ',')
+io.print(str.join(parts, ' | '))
+io.print(str.replace(str.to_upper('hi xo'), 'XO', 'WORLD'))
 ```
+
+`s.len` is the UTF-8 byte length, `s[i]` reads a `byte` (`ui8`) with bounds
+checks, and `* b: s { ... }` iterates bytes. Use `str.get(s, i)` or
+`str.slice(s, start, end)` when you want a `result` value instead of a bounds
+trap, and `str.parse_int` / `str.parse_float` for strict whole-string parsing.
 
 Interpolation holes must be single-line expressions. Bind multi-line values
 (like a lambda passed to a helper) to a `$` variable first, then interpolate

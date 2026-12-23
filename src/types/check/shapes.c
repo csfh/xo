@@ -227,7 +227,8 @@ type_id_t ck_check_field_or_receiver(checker_t *k, node_id_t id, const ast_node_
         return base_ty;
     }
     str_t fname = ast_node_text(k->c->ast, name_node);
-    if (type_is_list(&k->c->types, base_ty) && str_eq_cstr(fname, "len")) {
+    if ((type_is_list(&k->c->types, base_ty) || base_ty == TYPE_STR) &&
+        str_eq_cstr(fname, "len")) {
         return TYPE_I64;
     }
     if (!type_is_shape(&k->c->types, base_ty)) {

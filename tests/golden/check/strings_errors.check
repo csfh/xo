@@ -9,10 +9,10 @@ instance 0 <main>() -> unit
   #19 ident: str sym 6 s
   #20 string: str
   #21 binary: bool
-  #23 bind_item: <error> $ sym 9 bad_add slot 2:6
+  #23 bind_item: str $ sym 9 bad_add slot 2:6
   #25 ident: str sym 6 s
   #26 string: str
-  #27 binary: <error>
+  #27 binary: str
   #29 bind_item: str $ sym 10 bad_interp slot 2:7
   #31 string: str
   #33 bind_item: fn#35 $ sym 4 unit_fn slot 2:1

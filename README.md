@@ -86,7 +86,7 @@ collide at link or JIT time. A small uncached per-invocation glue object emits
 `xo.main_print`/`xo.main_bench` (JIT, only when `<main>` returns `str`, `[T]`,
 or a shape) or C `main()` (AOT).
 
-Entries live at `$XO_CACHE_DIR/v13/fn/<hh>/<64-hex>.o` (default
+Entries live at `$XO_CACHE_DIR/v15/fn/<hh>/<64-hex>.o` (default
 `$XDG_CACHE_HOME/xo` or `$HOME/.cache/xo`). Pass `--no-cache` or set
 `XO_NO_CACHE=1` to bypass the cache. `xo cache stats` reports both new `.o`
 entries and any leftover legacy `v1/*.xoc` files; `xo cache clear` deletes
@@ -210,30 +210,36 @@ The rules it enforces:
   or parameter root and `~` fields along the entire path. Direct or indirect
   value-containment cycles are rejected. Equality, ordering, arithmetic, match,
   and `#` constants on shapes are not supported yet.
-- Strings (`str`) are immutable `{ ptr, i64 len, ptr owner }` UTF-8 fat slices.
-  `owner` is `NULL` for static constant-pool literals and region-allocated
-  interpolated strings, and equals `ptr` (an `xo_rc_alloc` payload) for
-  RC-allocated interpolated strings, so `xo_rc_retain`/`xo_rc_release` are
-  no-ops on `NULL`. Pure `'...'` strings keep raw bytes and never interpolate;
-  rich `"..."` strings decode `\n`, `\t`, `\r`, `\\`, `\"`, `\{`, `\}`, and
-  `\xHH`/`\XHH`, and split unescaped `{expr}` holes in a later pass. Hole
-  expressions may be any printable type (integers, floats, `bool`, `str`,
-  shapes, lists) and format identically to `print(x)`. Strings support `==`,
-  `!=`, `===`, `!==` (byte-wise via `xo_str_eq`), `match` with `:` default,
-  `#` constants (literals only), and shape fields. Ordering and `+` on strings
-  are not supported yet.
-- Lists (`[T]`) are reference-semantic heap objects (`xo_list_t`:
+- Strings (`str`) are immutable `{ ptr, i64 len, ptr owner }` UTF-8 fat slices,
+  where `len` is the byte length. `owner` is `NULL` for static constant-pool
+  literals and region-allocated strings, and points to an `xo_rc_alloc` payload
+  for RC-allocated strings (and slices sharing an RC source), so
+  `xo_rc_retain`/`xo_rc_release` are no-ops on `NULL`. Pure `'...'` strings
+  keep raw bytes and never interpolate; rich `"..."` strings decode `\n`, `\t`,
+  `\r`, `\\`, `\"`, `\{`, `\}`, and `\xHH`/`\XHH`, and split unescaped `{expr}`
+  holes in a later pass. Hole expressions may be any printable type (integers,
+  floats, `bool`, `str`, shapes, lists, tuples, maps) and format identically to
+  `io.print(x)`. Strings support `==`, `!=`, `===`, `!==` (byte-wise via
+  `xo_str_eq`), unsigned byte-wise lexicographic `<`, `<=`, `>`, `>=` (via
+  `xo_str_cmp`), `+` concatenation on two `str` values (no implicit
+  conversion), `s.len` (`i64`), bounds-checked byte indexing `s[i]` (`ui8` /
+  `byte`, trapping on negative or out-of-range indices; `~ s[i] = v` is
+  rejected because strings are immutable), `* b: s { ... }` byte iteration,
+  `match` with `:` default, `#` constants (literals only), and shape fields.
+- Lists (`[T]`) are primitive reference-semantic heap objects (`xo_list_t`:
   `{ data, len, cap, owner, region }`). Binding, assignment, passing,
-  returning, and storing in a shape field copy the reference, not the
-  elements; copying a shape that holds a list shares that list. Empty `[]`
-  adopts its element type from context (other operand, `~` target, return type,
-  shape field, or outer list literal). `xs.len` returns `i64`. `xs[i]` and
-  `~ xs[i] = v` check bounds as unsigned against `len` and trap on negative or
-  out-of-range indices; `~ xs[] = v` appends, growing capacity `0 -> 4 -> x2`
-  from the list's owning region (or `realloc`/aligned alloc for RC lists).
+  returning, and storing in a shape field copy the reference; copying a shape
+  that holds a list shares that list. Because lists are primitive, binding a
+  list with `$` makes both the binding and its elements immutable (`~ xs[i] = v`
+  and `~ xs[] = v` require `~` or a parameter). Empty `[]` adopts its element
+  type from context (other operand, `~` target, return type, shape field, or
+  outer list literal). `xs.len` returns `i64`. `xs[i]` and `~ xs[i] = v` check
+  bounds as unsigned against `len` and trap on negative or out-of-range
+  indices; `~ xs[] = v` appends, growing capacity `0 -> 4 -> x2` from the
+  list's owning region (or `realloc`/aligned alloc for RC lists).
   `~ obj.f[] = v` and `~ .f[i] = v` follow the normal field-write mutability
   rules. Lists support structural `==`/`!=`/`===`/`!==` (except lists of
-  shapes). Indexing a `str` is not supported yet.
+  shapes).
 - Tuples (`(T0, T1, ...)`) are immutable stack value types of two or more
   elements (no trailing comma; single `(expr)` remains grouping). Elements are
   projected by 0-based index (`t.0`, `t.1`, nested `t.0.1`) or destructured via
@@ -243,11 +249,14 @@ The rules it enforces:
   Tuples print/interpolate as `(e0, e1)` (with strings quoted), support
   element-wise structural `==`/`!=`/`===`/`!==`, and may be used as map keys
   when all element types are valid map keys.
-- Hash maps (`/ std/collections/map`) are reference-semantic heap objects
-  (`xo_map_t`: compact insertion-ordered entry table plus a power-of-two
-  open-addressed index table hashed with kind-tagged SipHash-2-4; there is no
-  map-literal syntax, keeping `{ k: v }` reserved for objects). `$ m = map.make()`
-  specializes per call site from key/value operations in the checker's fixpoint
+- Hash maps (`/ std/collections/map`) are standard-library reference-semantic
+  heap objects (`xo_map_t`: compact insertion-ordered entry table plus a
+  power-of-two open-addressed index table hashed with kind-tagged SipHash-2-4;
+  there is no map-literal syntax, keeping `{ k: v }` reserved for objects).
+  Because maps are standard-library types rather than primitive types, `$ m`
+  only prevents reassigning `m` itself (`~ m = other` requires `~ m`), and
+  mutating methods (`put`, `remove`, `seed`) are allowed through `$`.
+  `$ m = map.make()` specializes per call site from key/value operations in the checker's fixpoint
   pass (an untouched empty map settles to `map(i64, i64)`), and
   `map.from_indexed(xs)` keys a list by `i64` index. Valid keys are integers,
   `bool`, `str`, tuples of valid keys, and unions of valid keys (mixed keys such
@@ -285,9 +294,13 @@ The rules it enforces:
   `<path>.xo` or a directory module (sorted `*.xo` files with unioned exports).
   Private names stay module-local; only `\ name` / `\ a, b` exports are visible
   via `mod.name` (or `mod.shape{ ... }`). Standard library modules (`std/io`,
-  `std/str`) are versioned with the compiler and embedded via C23 `#embed`
-  (override with `XO_STD_DIR`). `/ runtime` is restricted to embedded `std/`
-  sources. There is no free `print`; import `/ std/io` and call `io.print(x)`.
+  `std/str`, `std/time`, `std/collections/map`) are versioned with the compiler
+  and embedded via C23 `#embed` (override with `XO_STD_DIR`). `std/str` exports
+  `from`, `len`, `is_empty`, `cat`, `contains`, `starts_with`, `ends_with`,
+  `get`, `slice`, `trim`, `to_lower`, `to_upper`, `split`, `replace`, `join`,
+  `repeat`, `parse_int`, and `parse_float`. `/ runtime` is restricted to
+  embedded `std/` sources. There is no free `print`; import `/ std/io` and call
+  `io.print(x)`.
 - `&` effect blocks (`& { ... }` and `& name = { ... }`) create a nested scope
   that auto-unwraps calls and method calls of type `result(Ok, Err)`,
   `option(T)`, and `result(option(T), Err)` in `$` bindings, `~` assignments,

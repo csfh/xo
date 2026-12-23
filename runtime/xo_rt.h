@@ -63,8 +63,22 @@ void xo_print_f64(double val);
 void xo_print_bool(uint8_t val);
 void xo_print_bytes(const char *ptr, int64_t len);
 
-/* Byte-wise equality for `{ ptr, i64 }` string slices (no NUL requirement). */
+/* Fat string slice ABI matching LLVM `{ ptr, i64 len, ptr owner }`. */
+typedef struct xo_str_t {
+    const char *ptr;
+    int64_t len;
+    void *owner;
+} xo_str_t;
+
+static_assert(sizeof(xo_str_t) == 3 * sizeof(void *),
+              "xo_str_t ABI layout changed; update llvmgen str type");
+
+/* Byte-wise equality and ordering for `{ ptr, i64 }` string slices (no NUL requirement). */
 bool xo_str_eq(const char *a, int64_t alen, const char *b, int64_t blen);
+int32_t xo_str_cmp(const char *a, int64_t alen, const char *b, int64_t blen);
+int32_t xo_str_slice_check(const char *ptr, int64_t len, int64_t start, int64_t end);
+bool xo_str_parse_int(const char *ptr, int64_t len, int64_t *out);
+bool xo_str_parse_float(const char *ptr, int64_t len, double *out);
 
 /*
  * Per-scope bump arena (`xo_region_t`).
@@ -254,6 +268,18 @@ xo_list_t *xo_map_entries(const xo_map_t *m, uint64_t entry_size, uint64_t key_o
                           void (*key_retain_fn)(void *p),
                           void (*val_retain_fn)(void *p),
                           void (*drop_fn)(void *payload));
+
+char *xo_str_cat_region(xo_region_t *r, const char *a, int64_t alen, const char *b, int64_t blen,
+                        int64_t *out_len);
+char *xo_str_cat_rc(const char *a, int64_t alen, const char *b, int64_t blen, int64_t *out_len);
+char *xo_str_case_region(xo_region_t *r, const char *ptr, int64_t len, uint8_t to_upper);
+char *xo_str_case_rc(const char *ptr, int64_t len, uint8_t to_upper);
+char *xo_str_repeat_region(xo_region_t *r, const char *ptr, int64_t len, int64_t n,
+                           int64_t *out_len);
+char *xo_str_repeat_rc(const char *ptr, int64_t len, int64_t n, int64_t *out_len);
+char *xo_str_join_region(xo_region_t *r, const xo_list_t *parts, const char *sep, int64_t sep_len,
+                         int64_t *out_len);
+char *xo_str_join_rc(const xo_list_t *parts, const char *sep, int64_t sep_len, int64_t *out_len);
 
 /*
  * Caller-owned growable scratch string builder used by interpolated strings

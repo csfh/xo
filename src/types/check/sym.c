@@ -467,8 +467,9 @@ bool ck_list_supports_eq(const type_table_t *types, type_id_t ty) {
 bool ck_class_accepts(const type_table_t *types, op_class_t cls, type_id_t type) {
     switch (cls) {
     case OPS_ARITH:
-    case OPS_ORDER:
         return type_is_numeric(type);
+    case OPS_ORDER:
+        return type_is_numeric(type) || type == TYPE_STR;
     case OPS_INT:
         return type_is_int(type);
     case OPS_LOGIC:

@@ -143,6 +143,10 @@ static void type_facts(smt_enc_t *e, const smt_state_t *st, const char *term, ty
     (*parts)--;
     if (type == TYPE_UNIT) {
         smt_assume(e, guard, term);
+    } else if (type == TYPE_STR) {
+        const char *len = smt_fmt(e->arena, "(str.len %s)", term);
+        smt_assume(e, guard,
+                   smt_fmt(e->arena, "(and (<= 0 %s) (<= %s 4611686018427387903))", len, len));
     } else if (type_is_int(type)) {
         const char *lo;
         const char *hi;

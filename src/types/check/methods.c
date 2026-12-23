@@ -8,6 +8,15 @@
 #include <inttypes.h>
 #include <string.h>
 
+/*
+ * Checks a built-in method call on a `std/collections/map` value.
+ *
+ * Maps are standard-library heap objects rather than primitive types: `$ m`
+ * only prevents reassigning the binding `m` itself (`~ m = other`), while
+ * mutating methods (`put`, `remove`, `seed`) are intentionally allowed through
+ * `$` bindings. Do not add a `~` receiver mutability check here to mirror
+ * primitive list element assignment.
+ */
 static type_id_t check_map_method(checker_t *k, node_id_t call_id, node_id_t name_node,
                                   str_t mname, type_id_t recv_ty, node_list_t args,
                                   type_id_t *arg_types, bool any_error, bool any_unknown) {
@@ -479,7 +488,7 @@ void ck_check_field_assign(checker_t *k, const ast_node_t *node) {
                 return;
             }
             if (cur_ty == TYPE_STR) {
-                REPORT(k, step_id, "indexing on str is not supported yet");
+                REPORT(k, step_id, "cannot assign to element of str: strings are immutable");
                 (void)ck_check_expr(k, node->b);
                 return;
             }
