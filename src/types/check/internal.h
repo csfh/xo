@@ -162,6 +162,12 @@ typedef struct checker_t {
     closure_spawn_array_t closure_spawns;
 
     /* Per-symbol callable/union type hint (for `~` promotion across re-checks). */
+    /* Structural canonicalization map for anonymous `{ k: v }` objects -> shape_id_t. */
+    map_t anon_shapes;
+
+    /* Allocated capacity of `c->shape_field_types`, `field_saw_literal`, and `shape_names`. */
+    size_t shape_cap;
+
     /* Per-symbol widened type hints now live per-instance on `fn_instance_t.slot_hints`. */
 
     /* Active `% Shape` match-arm subject narrowings (innermost last). */
@@ -326,6 +332,7 @@ void ck_check_block(checker_t *k, node_id_t id);
 type_id_t ck_check_field_value(checker_t *k, shape_id_t sid, const shape_member_t *mem,
                                node_id_t val_id, bool is_default);
 type_id_t ck_check_named_struct(checker_t *k, node_id_t id, const ast_node_t *node);
+type_id_t ck_check_object(checker_t *k, node_id_t id, const ast_node_t *node, type_id_t hint);
 type_id_t ck_check_field_or_receiver(checker_t *k, node_id_t id, const ast_node_t *node);
 type_id_t ck_check_method_call_at(checker_t *k, node_id_t id, const ast_node_t *node,
                                   size_t base);

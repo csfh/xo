@@ -44,6 +44,9 @@ bool check_print(const check_t *check, FILE *out) {
     char buf[128];
     for (size_t s = 0; s < check->names.shapes.len; s++) {
         const shape_info_t *shape = &check->names.shapes.items[s];
+        if (shape->is_anon) {
+            continue;
+        }
         fprintf(out, "shape %.*s\n", STR_ARG(shape->name));
         for (size_t m = 0; m < shape->members.len; m++) {
             const shape_member_t *mem = &shape->members.items[m];

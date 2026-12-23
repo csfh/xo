@@ -416,6 +416,8 @@ static ir_val_t lower_expr(lower_t *l, node_id_t id) {
     }
     case AST_NAMED_STRUCT:
         return lw_lower_named_struct(l, id, node, ty);
+    case AST_OBJECT:
+        return lw_lower_object(l, id, ty);
     case AST_FIELD: {
         if ((lw_cur_flags_of(l, id) & RESOLVE_F_MOD_REF) != 0) {
             return lower_symbol_ref(l, id, lw_cur_symbol_of(l, id), ty);

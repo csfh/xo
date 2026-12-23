@@ -1,0 +1,50 @@
+; Anonymous { k: v } objects: structural typing, sorted printing, mutation, nesting, equality, match, and # constants.
+
+/ std/io
+
+; Order-insensitive structural type & sorted printing
+$ o1 = { y: 2, x: 1 }
+$ o2 = { x: 1, y: 2 }
+io.print(o1)
+io.print(o1 == o2)
+
+; Empty object
+$ e = {}
+io.print(e)
+io.print(e == {})
+
+; Field access, mutation, copy semantics
+~ m = { b: "hi", a: 10 }
+~ copy = m
+~ m.a = 42
+~ m.b = "bye" + "!"
+io.print(m)
+io.print(copy)
+
+; Nested objects & lists of objects & indexed field writes
+~ nested = { n: 0, inner: { v: 3, tag: "ok" } }
+~ nested.inner.v = 9
+io.print("{nested.n}|{nested.inner.v}|{nested.inner.tag}")
+
+~ xs = [{ b: 2, a: 1 }, { a: 3, b: 4 }]
+~ xs[1].a = 30
+io.print(xs)
+
+; Passing and returning objects
+$ swap_xy = (p) {
+  ^ { x: p.y, y: p.x }
+}
+io.print(swap_xy({ y: 7, x: 5 }))
+
+; # constant anonymous objects and match value arms
+# CFG = { host: "localhost", port: 8080 }
+# PORT = CFG.port
+io.print("{CFG.host}:{PORT}")
+| { port: 8080, host: "localhost" } {
+  CFG {
+    io.print("matched")
+  }
+  : {
+    io.print("missed")
+  }
+}

@@ -21,6 +21,7 @@ static bool init_shape_fields(checker_t *k) {
     }
     c->shape_field_types = arena_alloc_zeroed(c->arena, nshapes * sizeof *c->shape_field_types);
     k->field_saw_literal = arena_alloc_zeroed(c->arena, nshapes * sizeof *k->field_saw_literal);
+    k->shape_cap = nshapes;
     if (c->shape_field_types == nullptr || k->field_saw_literal == nullptr) {
         ck_set_oom(k);
         return false;
@@ -277,6 +278,7 @@ static check_t check_common(arena_t *arena, const ast_t *ast,
     c.has_errors = c.names.has_errors;
 
     checker_t k = {.c = &c, .result_type = TYPE_NONE};
+    map_init(&k.anon_shapes, arena);
     str_t key = {0};
     if (!ck_build_key(&k, 0, nullptr, 0, nullptr, 0, &key)) {
         c.oom = true;

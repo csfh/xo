@@ -1,0 +1,21 @@
+instance 0 <main>() -> unit
+  #2 bind_item: { x: i64 } $ sym 0 dup slot 0:0
+  #4 object: { x: i64 }
+  #7 number: i64
+  #10 number: i64
+  #12 bind_item: { x: i64 } $ sym 1 imm slot 0:1
+  #14 object: { x: i64 }
+  #17 number: i64
+  #19 ident: { x: i64 } sym 1 imm
+  #20 field: i64
+  #22 number: i64
+  #24 bind_item: { x: i64 } $ sym 2 a slot 0:2
+  #26 object: { x: i64 }
+  #29 number: i64
+  #31 bind_item: { y: i64 } $ sym 3 b slot 0:3
+  #33 object: { y: i64 }
+  #36 number: i64
+  #38 bind_item: bool $ sym 4 cmp slot 0:4
+  #40 ident: { x: i64 } sym 2 a
+  #41 ident: { y: i64 } sym 3 b
+  #42 binary: bool

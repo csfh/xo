@@ -1,0 +1,3 @@
+tests/golden/check/objects_errors.xo:3:17: error: duplicate field 'x' in object
+tests/golden/check/objects_errors.xo:6:3: error: cannot assign to field of 'imm': it is immutable, bound with '$'
+tests/golden/check/objects_errors.xo:10:9: error: mismatched operand types for '==': { x: i64 } and { y: i64 } (no implicit conversion)

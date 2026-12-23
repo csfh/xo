@@ -271,6 +271,26 @@ void sc_resolve_expr(resolver_t *r, node_id_t id) {
         }
         break;
     }
+    case AST_OBJECT: {
+        node_list_t fields = ast_kids(r->ast, id);
+        for (uint32_t i = 0; i < fields.len; i++) {
+            const ast_node_t *f = ast_get(r->ast, fields.items[i]);
+            if (f == nullptr || f->kind != AST_OBJ_FIELD) {
+                continue;
+            }
+            str_t key = ast_node_text(r->ast, f->a);
+            for (uint32_t j = 0; j < i; j++) {
+                const ast_node_t *prev = ast_get(r->ast, fields.items[j]);
+                if (prev != nullptr && prev->kind == AST_OBJ_FIELD &&
+                    str_eq(key, ast_node_text(r->ast, prev->a))) {
+                    REPORT(r, f->a, "duplicate field '%.*s' in object", STR_ARG(key));
+                    break;
+                }
+            }
+            sc_resolve_expr(r, f->b);
+        }
+        break;
+    }
     case AST_TUPLE_INDEX:
         sc_resolve_expr(r, node->a);
         break;

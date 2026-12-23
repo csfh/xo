@@ -83,9 +83,6 @@ const char *resolve_unsupported(const ast_t *ast, node_id_t id) {
         return "locators are not supported yet in check v0";
     case AST_DURATION:
         return "durations are not supported yet in check v0";
-    case AST_OBJECT:
-    case AST_OBJ_FIELD:
-        return "objects are not supported yet in check v0";
     case AST_PATH:
         return sc_unsupported_target(ast, id);
     case AST_DOT:

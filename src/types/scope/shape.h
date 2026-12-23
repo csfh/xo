@@ -77,6 +77,9 @@ typedef struct shape_info_t {
 
     /* True when check detected a value-containment cycle through this shape. */
     bool cyclic;
+
+    /* True for anonymous structural `{ k: v }` object types (no declared name). */
+    bool is_anon;
 } shape_info_t;
 
 typedef array_t(shape_info_t) shape_info_array_t;

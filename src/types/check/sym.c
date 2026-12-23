@@ -427,9 +427,11 @@ bool ck_sum_supports_eq(const checker_t *k, type_id_t ty) {
     return sum_eq_rec(k, ty, 0);
 }
 
-static bool is_shape_or_shape_union(const type_table_t *types, type_id_t ty) {
+static bool is_shape_or_shape_union(const checker_t *k, type_id_t ty) {
+    const type_table_t *types = &k->c->types;
     if (type_is_shape(types, ty)) {
-        return true;
+        shape_id_t sid = type_shape_id(types, ty);
+        return sid < k->c->names.shapes.len && !k->c->names.shapes.items[sid].is_anon;
     }
     if (!type_is_union(types, ty)) {
         return false;
@@ -442,6 +444,10 @@ static bool is_shape_or_shape_union(const type_table_t *types, type_id_t ty) {
         if (!type_is_shape(types, us->variants[i])) {
             return false;
         }
+        shape_id_t sid = type_shape_id(types, us->variants[i]);
+        if (sid >= k->c->names.shapes.len || k->c->names.shapes.items[sid].is_anon) {
+            return false;
+        }
     }
     return true;
 }
@@ -451,8 +457,7 @@ type_id_t ck_unify_shape_types(checker_t *k, type_id_t a, type_id_t b) {
     if (a == b) {
         return a;
     }
-    const type_table_t *types = &k->c->types;
-    if (!is_shape_or_shape_union(types, a) || !is_shape_or_shape_union(types, b)) {
+    if (!is_shape_or_shape_union(k, a) || !is_shape_or_shape_union(k, b)) {
         return TYPE_NONE;
     }
     type_id_t pair[2] = {a, b};

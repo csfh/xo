@@ -125,6 +125,7 @@ for name in \
     shape_empty \
     shapes_eq_const \
     assign_paths \
+    objects \
     strings \
     str_match \
     str_shapes \
@@ -273,6 +274,7 @@ for name in \
     closures_rc \
     shapes_eq_const \
     assign_paths \
+    objects \
     closure_result \
     option \
     map \

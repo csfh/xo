@@ -55,9 +55,9 @@ void hash_salt(xo_blake3_t *h, const ir_hash_salt_t *salt) {
 static void hash_type(xo_blake3_t *h, const ir_module_t *mod, type_id_t tid, uint32_t depth);
 
 static void hash_shape(xo_blake3_t *h, const ir_module_t *mod, shape_id_t sid, uint32_t depth) {
-    xo_blake3_u8(h, 'S');
     if (mod->shapes != nullptr && sid < mod->shapes->len) {
         const shape_info_t *sh = &mod->shapes->items[sid];
+        xo_blake3_u8(h, sh->is_anon ? 'A' : 'S');
         /* Shape and field names affect print() / interpolation formatting output. */
         xo_blake3_bytes(h, sh->name.ptr, sh->name.len);
         xo_blake3_u32(h, sh->nfields);
@@ -67,6 +67,7 @@ static void hash_shape(xo_blake3_t *h, const ir_module_t *mod, shape_id_t sid, u
             hash_type(h, mod, ir_field_type(mod, sid, f), depth + 1);
         }
     } else {
+        xo_blake3_u8(h, 'S');
         xo_blake3_u32(h, sid);
     }
 }

@@ -1,0 +1,10 @@
+; Anonymous object errors: duplicate field, immutable $ root write, type mismatch on different fields.
+
+$ dup = { x: 1, x: 2 }
+
+$ imm = { x: 1 }
+~ imm.x = 2
+
+$ a = { x: 1 }
+$ b = { y: 1 }
+$ cmp = a == b

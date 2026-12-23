@@ -6,6 +6,7 @@
 #include "types/check/internal.h"
 
 #include <inttypes.h>
+#include <stdio.h>
 #include <string.h>
 
 type_id_t ck_check_field_value(checker_t *k, shape_id_t sid, const shape_member_t *mem,
@@ -164,6 +165,266 @@ type_id_t ck_check_named_struct(checker_t *k, node_id_t id, const ast_node_t *no
             }
             (void)ck_check_field_value(k, sid, mem, f->b, false);
         }
+    }
+    type_id_t sty = type_shape(&k->c->types, sid);
+    if (sty == TYPE_NONE) {
+        ck_set_oom(k);
+        return TYPE_ERROR;
+    }
+    return sty;
+}
+
+typedef struct anon_field_t {
+    str_t name;
+    node_id_t val_node;
+    type_id_t ty;
+} anon_field_t;
+
+static int cmp_str_bytes(str_t a, str_t b) {
+    size_t min_len = a.len < b.len ? a.len : b.len;
+    int cmp = min_len > 0 ? memcmp(a.ptr, b.ptr, min_len) : 0;
+    if (cmp != 0) {
+        return cmp;
+    }
+    return a.len < b.len ? -1 : (a.len > b.len ? 1 : 0);
+}
+
+/*
+ * Checks a bare anonymous object literal `{ k: v, ... }`.
+ *
+ * Anonymous objects are structural stack value types represented as synthesized
+ * `shape_info_t` entries with `is_anon = true`, empty `name`, fields sorted
+ * byte-wise by name, and every field mutable (`BIND_TILDE`). Two literals with
+ * the same sorted field names and types share one canonical `shape_id_t`.
+ */
+type_id_t ck_check_object(checker_t *k, node_id_t id, const ast_node_t *node, type_id_t hint) {
+    (void)node;
+    node_list_t raw = ast_kids(k->c->ast, id);
+    shape_id_t hint_sid = SHAPE_NONE;
+    if (type_is_shape(&k->c->types, hint)) {
+        shape_id_t hs = type_shape_id(&k->c->types, hint);
+        if (hs < k->c->names.shapes.len && k->c->names.shapes.items[hs].is_anon) {
+            hint_sid = hs;
+        }
+    }
+
+    anon_field_t *fields = raw.len > 0 ? arena_alloc(k->c->arena, raw.len * sizeof *fields)
+                                       : nullptr;
+    if (raw.len > 0 && fields == nullptr) {
+        ck_set_oom(k);
+        return TYPE_ERROR;
+    }
+    uint32_t nfields = 0;
+    bool saw_err = false;
+    bool saw_unk = false;
+
+    for (uint32_t i = 0; i < raw.len; i++) {
+        const ast_node_t *f = ast_get(k->c->ast, raw.items[i]);
+        if (f == nullptr || f->kind != AST_OBJ_FIELD) {
+            continue;
+        }
+        str_t key = ast_node_text(k->c->ast, f->a);
+        type_id_t fhint = TYPE_NONE;
+        if (hint_sid != SHAPE_NONE) {
+            const shape_member_t *hmem = resolve_find_member(&k->c->names, hint_sid, key);
+            if (hmem != nullptr && hmem->kind == MEMBER_FIELD) {
+                fhint = k->c->shape_field_types[hint_sid][hmem->field_index];
+            }
+        }
+        type_id_t vty = (fhint != TYPE_NONE && type_is_int(fhint) &&
+                         ck_int_literal(k, f->b) != NODE_NONE)
+                            ? ck_check_literal_as(k, f->b, fhint)
+                            : ck_check_expr_hint(k, f->b, fhint);
+        if (vty == TYPE_UNIT) {
+            REPORT(k, f->b, "cannot initialize field '%.*s' with a value of type unit",
+                   STR_ARG(key));
+            saw_err = true;
+            continue;
+        }
+        if (vty == TYPE_ERROR) {
+            saw_err = true;
+            continue;
+        }
+        if (vty == TYPE_UNKNOWN) {
+            saw_unk = true;
+            ck_saw_unknown(k);
+            continue;
+        }
+        if (type_fn_node(&k->c->types, vty) != NODE_NONE) {
+            vty = ck_wrap_escaping_closure(k, f->b, vty, fhint);
+            if (vty == TYPE_ERROR) {
+                saw_err = true;
+                continue;
+            }
+            if (vty == TYPE_UNKNOWN) {
+                saw_unk = true;
+                ck_saw_unknown(k);
+                continue;
+            }
+        }
+        /* Skip duplicate field names (already diagnosed by resolve). */
+        bool dup = false;
+        for (uint32_t j = 0; j < nfields; j++) {
+            if (str_eq(fields[j].name, key)) {
+                dup = true;
+                break;
+            }
+        }
+        if (!dup) {
+            fields[nfields++] = (anon_field_t){.name = key, .val_node = f->b, .ty = vty};
+        }
+    }
+
+    if (saw_err) {
+        return TYPE_ERROR;
+    }
+    if (saw_unk) {
+        return TYPE_UNKNOWN;
+    }
+
+    /* Sort fields byte-wise by name for structural canonicalization and layout. */
+    for (uint32_t i = 1; i < nfields; i++) {
+        anon_field_t tmp = fields[i];
+        uint32_t j = i;
+        while (j > 0 && cmp_str_bytes(fields[j - 1].name, tmp.name) > 0) {
+            fields[j] = fields[j - 1];
+            j--;
+        }
+        fields[j] = tmp;
+    }
+
+    /* Build canonical structural key: `<nfields>|<name0>:<ty0>|...` */
+    size_t key_cap = 24;
+    for (uint32_t i = 0; i < nfields; i++) {
+        key_cap += fields[i].name.len + 16;
+    }
+    char *key_buf = arena_alloc(k->c->arena, key_cap);
+    if (key_buf == nullptr) {
+        ck_set_oom(k);
+        return TYPE_ERROR;
+    }
+    size_t klen = (size_t)snprintf(key_buf, key_cap, "%" PRIu32, nfields);
+    for (uint32_t i = 0; i < nfields; i++) {
+        klen += (size_t)snprintf(key_buf + klen, key_cap - klen, "|%.*s:%" PRIu32,
+                                 STR_ARG(fields[i].name), fields[i].ty);
+    }
+    str_t skey = {.ptr = key_buf, .len = klen};
+
+    void *existing = nullptr;
+    shape_id_t sid = SHAPE_NONE;
+    if (map_lookup(&k->anon_shapes, skey, &existing)) {
+        sid = (shape_id_t)(uintptr_t)existing;
+    } else {
+        sid = (shape_id_t)k->c->names.shapes.len;
+        shape_info_t sh = {
+            .name = {.ptr = "", .len = 0},
+            .decl = NODE_NONE,
+            .nfields = nfields,
+            .is_anon = true,
+        };
+        map_init(&sh.member_map, k->c->arena);
+        if (nfields > 0 && !array_reserve(k->c->arena, &sh.members, nfields)) {
+            ck_set_oom(k);
+            return TYPE_ERROR;
+        }
+        for (uint32_t i = 0; i < nfields; i++) {
+            shape_member_t mem = {
+                .name = fields[i].name,
+                .kind = MEMBER_FIELD,
+                .bind_kind = BIND_TILDE,
+                .field_index = i,
+                .decl = NODE_NONE,
+                .default_expr = NODE_NONE,
+                .fn_node = NODE_NONE,
+                .has_default = false,
+            };
+            (void)array_push(k->c->arena, &sh.members, mem);
+            if (!map_put(&sh.member_map, fields[i].name, (void *)(uintptr_t)i)) {
+                ck_set_oom(k);
+                return TYPE_ERROR;
+            }
+        }
+        if (!array_push(k->c->arena, &k->c->names.shapes, sh)) {
+            ck_set_oom(k);
+            return TYPE_ERROR;
+        }
+
+        /* Grow parallel shape tables if needed. */
+        size_t need = k->c->names.shapes.len;
+        if (need > k->shape_cap) {
+            size_t ncap = k->shape_cap == 0 ? 8 : k->shape_cap * 2;
+            while (ncap < need) {
+                ncap *= 2;
+            }
+            type_id_t **new_sft = arena_alloc_zeroed(k->c->arena, ncap * sizeof *new_sft);
+            bool **new_fsl = arena_alloc_zeroed(k->c->arena, ncap * sizeof *new_fsl);
+            str_t *new_names = arena_alloc_zeroed(k->c->arena, ncap * sizeof *new_names);
+            if (new_sft == nullptr || new_fsl == nullptr || new_names == nullptr) {
+                ck_set_oom(k);
+                return TYPE_ERROR;
+            }
+            if (k->shape_cap > 0) {
+                memcpy(new_sft, k->c->shape_field_types, k->shape_cap * sizeof *new_sft);
+                memcpy(new_fsl, k->field_saw_literal, k->shape_cap * sizeof *new_fsl);
+            }
+            if (k->c->names.shape_names != nullptr && sid > 0) {
+                memcpy(new_names, k->c->names.shape_names, sid * sizeof *new_names);
+            }
+            k->c->shape_field_types = new_sft;
+            k->field_saw_literal = new_fsl;
+            k->c->names.shape_names = new_names;
+            k->shape_cap = ncap;
+        }
+
+        if (nfields > 0) {
+            type_id_t *ft = ck_alloc_u32(k->c->arena, nfields);
+            bool *fl = arena_alloc_zeroed(k->c->arena, nfields * sizeof *fl);
+            if (ft == nullptr || fl == nullptr) {
+                ck_set_oom(k);
+                return TYPE_ERROR;
+            }
+            for (uint32_t i = 0; i < nfields; i++) {
+                ft[i] = fields[i].ty;
+            }
+            k->c->shape_field_types[sid] = ft;
+            k->field_saw_literal[sid] = fl;
+        }
+
+        /* Build human-readable structural type name `{ f0: T0, f1: T1 }` or `{}`. */
+        size_t dcap = 8;
+        for (uint32_t i = 0; i < nfields; i++) {
+            dcap += fields[i].name.len + 40;
+        }
+        char *dbuf = arena_alloc(k->c->arena, dcap);
+        if (dbuf == nullptr) {
+            ck_set_oom(k);
+            return TYPE_ERROR;
+        }
+        size_t dlen = 0;
+        if (nfields == 0) {
+            memcpy(dbuf, "{}", 2);
+            dlen = 2;
+        } else {
+            dlen = (size_t)snprintf(dbuf, dcap, "{ ");
+            for (uint32_t i = 0; i < nfields; i++) {
+                char tbuf[64];
+                type_name(&k->c->types, fields[i].ty, tbuf, sizeof tbuf);
+                dlen += (size_t)snprintf(dbuf + dlen, dcap - dlen, "%s%.*s: %s",
+                                         i > 0 ? ", " : "", STR_ARG(fields[i].name), tbuf);
+            }
+            dlen += (size_t)snprintf(dbuf + dlen, dcap - dlen, " }");
+        }
+        k->c->names.shape_names[sid] = (str_t){.ptr = dbuf, .len = dlen};
+        type_table_set_shape_names(&k->c->types, k->c->names.shape_names, (uint32_t)need);
+
+        if (!map_put(&k->anon_shapes, skey, (void *)(uintptr_t)sid)) {
+            ck_set_oom(k);
+            return TYPE_ERROR;
+        }
+    }
+
+    if (!k->in_hole && id < k->c->ast->nodes.len) {
+        k->c->names.shape_of[id] = sid;
     }
     type_id_t sty = type_shape(&k->c->types, sid);
     if (sty == TYPE_NONE) {

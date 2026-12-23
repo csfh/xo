@@ -288,6 +288,8 @@ static type_id_t expr_type(checker_t *k, node_id_t id, const ast_node_t *node, t
         return ck_check_field_or_receiver(k, id, node);
     case AST_NAMED_STRUCT:
         return ck_check_named_struct(k, id, node);
+    case AST_OBJECT:
+        return ck_check_object(k, id, node, hint);
     case AST_FUNCTION: {
         type_id_t type = type_fn(&k->c->types, id);
         if (type == TYPE_NONE) {
