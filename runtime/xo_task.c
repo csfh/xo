@@ -19,15 +19,15 @@
  *
  * 2. Bounded FIFO queue & helping (deadlock avoidance):
  *    - Worker pool starts lazily on the first `xo_task_spawn` with
- *      `min(online CPUs, 12)` threads (at least 1).
+ *      `min(online CPUs, 16)` threads (at least 1).
  *    - Queue capacity is `XO_TASK_QUEUE_CAP` (1024), stored as an intrusive
  *      doubly-linked list under `g_pool_mu` for O(1) push, pop, and steal.
  *    - If the queue is full (or no worker could start), the spawner runs the
  *      new task inline.
  *    - Joining or frame-waiting on a queued task steals it in O(1) and runs it
  *      inline instead of blocking.
- *    - While waiting on a running task, a waiting thread helps run queued tasks
- *      before sleeping on `t->cv`.
+ *    - While waiting on a running task, a worker helps run queued tasks before
+ *      sleeping on `t->cv`. Other threads only sleep.
  *
  * 3. Per-thread join frames (`tls_top_frame`):
  *    - Tracked dynamically in thread-local storage so helper functions called
@@ -43,7 +43,7 @@
  *      state so subsequent in-process JIT runs start cleanly.
  */
 
-#define _POSIX_C_SOURCE 200809L
+#define _GNU_SOURCE
 
 #include "xo_internal.h"
 
@@ -57,7 +57,11 @@
 #include <string.h>
 #include <unistd.h>
 
-static constexpr uint32_t XO_TASK_MAX_WORKERS = 12;
+#ifndef CLOSE_RANGE_UNSHARE
+#include <linux/close_range.h>
+#endif
+
+static constexpr uint32_t XO_TASK_MAX_WORKERS = 16;
 static constexpr size_t XO_TASK_QUEUE_CAP = 1024;
 static constexpr size_t XO_TASK_INLINE_VAL_CAP = 64;
 
@@ -129,6 +133,7 @@ static pthread_cond_t g_pool_done_cv = PTHREAD_COND_INITIALIZER;
 static bool g_pool_started = false;
 static bool g_pool_stopping = false;
 static uint32_t g_nworkers = 0;
+static uint32_t g_max_workers = XO_TASK_MAX_WORKERS;
 static pthread_t g_workers[XO_TASK_MAX_WORKERS];
 static xo_task_t *g_q_head = nullptr;
 static xo_task_t *g_q_tail = nullptr;
@@ -300,6 +305,11 @@ static void execute_task(xo_task_t *t) {
 static void *worker_main(void *arg) {
     (void)arg;
     tls_is_worker = true;
+    /* Threads that open many files wait for each other in the kernel when they
+     * share a table of file descriptors. No runtime call gives one to another
+     * thread, so a worker takes a table of its own, with only the standard
+     * streams in it. Kernels without this call leave the shared one. */
+    (void)close_range(3, ~0U, CLOSE_RANGE_UNSHARE);
     void *alt_stack = xo_rt_worker_stack_guard_init();
 
     pthread_mutex_lock(&g_pool_mu);
@@ -322,6 +332,7 @@ static void *worker_main(void *arg) {
 
     xo_rt_worker_stack_guard_destroy(alt_stack);
     xo_rt_mem_share(false);
+    xo_heap_leave();
     return nullptr;
 }
 
@@ -332,7 +343,7 @@ static void ensure_pool_started_locked(void) {
     long ncpu = sysconf(_SC_NPROCESSORS_ONLN);
     uint32_t want = 1;
     if (ncpu > 1) {
-        want = ncpu > (long)XO_TASK_MAX_WORKERS ? XO_TASK_MAX_WORKERS : (uint32_t)ncpu;
+        want = ncpu > (long)g_max_workers ? g_max_workers : (uint32_t)ncpu;
     }
     g_pool_started = true;
     g_nworkers = 0;
@@ -359,8 +370,10 @@ static void wait_for_task_locked(xo_task_t *t) {
             pthread_mutex_lock(&g_pool_mu);
             break;
         }
-        if (g_q_head != nullptr) {
-            /* Help drain queued tasks while waiting to avoid pool starvation. */
+        if (g_q_head != nullptr && (tls_is_worker || g_nworkers == 0)) {
+            /* A worker runs other tasks while it waits, or all of them could wait
+             * for tasks that nobody runs. Other threads leave them to the workers
+             * and go on as soon as theirs is done. */
             xo_task_t *help = queue_pop_head_locked();
             help->state = TASK_STATE_RUNNING;
             pthread_mutex_unlock(&g_pool_mu);
@@ -555,6 +568,13 @@ uint8_t xo_task_join(void *handle_payload, void *out_buf, size_t out_cap,
 
     task_unref(t);
     return outcome;
+}
+
+/* Runs tasks on at most `n` threads. Without effect once a task was started. */
+void xo_os_limit_threads(int64_t n) {
+    pthread_mutex_lock(&g_pool_mu);
+    g_max_workers = n < 1 ? 1 : n > XO_TASK_MAX_WORKERS ? XO_TASK_MAX_WORKERS : (uint32_t)n;
+    pthread_mutex_unlock(&g_pool_mu);
 }
 
 void xo_task_frame_enter(xo_join_frame_t *frame) {

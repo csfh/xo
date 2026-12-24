@@ -1,31 +1,31 @@
 instance 0 <main>() -> unit
-  #7 bind_item: <error> $ sym 25 bad_rg_bind slot 13:15
+  #7 bind_item: <error> $ sym 23 bad_rg_bind slot 11:15
   #11 binary: <error>
-  #13 bind_item: fn#15 $ sym 20 bad_rg_mix slot 13:10
+  #13 bind_item: fn#15 $ sym 18 bad_rg_mix slot 11:10
   #15 function: fn#15
-  #24 ident: fn#15 sym 20 bad_rg_mix
+  #24 ident: fn#15 sym 18 bad_rg_mix
   #25 call: unit -> instance 1
-  #27 bind_item: fn#29 $ sym 21 bad_rg_arg slot 13:11
+  #27 bind_item: fn#29 $ sym 19 bad_rg_arg slot 11:11
   #29 function: fn#29
-  #35 bind_item: <error> $ sym 28 r slot 13:16
-  #37 ident: fn#29 sym 21 bad_rg_arg
+  #35 bind_item: <error> $ sym 26 r slot 11:16
+  #37 ident: fn#29 sym 19 bad_rg_arg
   #38 call: <error>
   #41 binary: <error>
-  #43 bind_item: fn#45 $ sym 22 bad_rg_print slot 13:12
+  #43 bind_item: fn#45 $ sym 20 bad_rg_print slot 11:12
   #45 function: fn#45
-  #56 ident: fn#45 sym 22 bad_rg_print
+  #56 ident: fn#45 sym 20 bad_rg_print
   #57 call: unit -> instance 2
-  #59 bind_item: fn#61 $ sym 23 bad_iter slot 13:13
+  #59 bind_item: fn#61 $ sym 21 bad_iter slot 11:13
   #61 function: fn#61
-  #68 ident: fn#61 sym 23 bad_iter
+  #68 ident: fn#61 sym 21 bad_iter
   #69 call: unit -> instance 3
-  #71 bind_item: fn#73 $ sym 24 bad_str_iter slot 13:14
+  #71 bind_item: fn#73 $ sym 22 bad_str_iter slot 11:14
   #73 function: fn#73
-  #80 ident: fn#73 sym 24 bad_str_iter
+  #80 ident: fn#73 sym 22 bad_str_iter
   #81 call: unit -> instance 4
-  #83 bind_item: i64 $ sym 31 outer slot 13:17
+  #83 bind_item: i64 $ sym 29 outer slot 11:17
   #85 number: i64
-  #87 ident: i64 param sym 32 outer slot 22:18
+  #87 ident: i64 param sym 30 outer slot 20:18
   #88 number: i64
   #89 number: i64
   #90 binary: i64
@@ -39,18 +39,18 @@ instance 0 <main>() -> unit
   #145 function: fn#145
   #153 bind_item: fn#155 $ sym 5 held slot 0:4
   #155 function: fn#155
-  #173 bind_item: fn#175 $ sym 6 eprint slot 0:5
-  #175 function: fn#175
-  #194 bind_item: fn#196 $ sym 7 read slot 0:6
+  #163 bind_item: fn#165 $ sym 6 eprint slot 0:5
+  #165 function: fn#165
+  #184 bind_item: fn#186 $ sym 7 read slot 0:6
+  #186 function: fn#186
+  #194 bind_item: fn#196 $ sym 8 read_lines slot 0:7
   #196 function: fn#196
-  #204 bind_item: fn#206 $ sym 8 read_lines slot 0:7
+  #204 bind_item: fn#206 $ sym 9 is_stdin_tty slot 0:8
   #206 function: fn#206
-  #214 bind_item: fn#216 $ sym 9 is_stdin_tty slot 0:8
-  #216 function: fn#216
-  #227 bind_item: fn#229 $ sym 10 is_stdout_tty slot 0:9
-  #229 function: fn#229
+  #217 bind_item: fn#219 $ sym 10 is_stdout_tty slot 0:9
+  #219 function: fn#219
 instance 1 bad_rg_mix() -> unit
-  #18 ident: <error> param sym 26 i slot 15:0
+  #18 ident: <error> param sym 24 i slot 13:0
   #19 number: i64
   #20 string: str
   #21 binary: <error>
@@ -59,8 +59,8 @@ instance 2 bad_rg_print() -> unit
   #51 call: <error>
   #54 binary: <error>
 instance 3 bad_iter() -> unit
-  #64 ident: <error> param sym 29 x slot 19:0
+  #64 ident: <error> param sym 27 x slot 17:0
   #65 number: i64
 instance 4 bad_str_iter() -> unit
-  #76 ident: ui8 param sym 30 c slot 21:0
+  #76 ident: ui8 param sym 28 c slot 19:0
   #77 string: str

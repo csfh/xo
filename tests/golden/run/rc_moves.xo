@@ -1,0 +1,109 @@
+; Values that are read, kept, and replaced while something still uses them. A
+; count that is one too low shows as a wrong text or a memory error.
+/ std/io
+/ std/str
+
+% pair {
+  ~ a
+  ~ b
+}
+
+@ pair {
+  $ swap = () {
+    $ old = .a
+    ~ .a = .b
+    ~ .b = old
+  }
+}
+
+$ text = (n) {
+  ^ "text {n}"
+}
+
+; Replaces the element that the caller passes along with its list.
+$ replace_first = (first, list) {
+  ~ list[0] = text(100)
+  ^ "{first} was, {list[0]} is"
+}
+
+$ keep = (list, item) {
+  ~ list[] = item
+  ~ list[] = item
+}
+
+$ last_use = (n) {
+  $ made = text(n)
+  $ held = made
+  ? n > 1 {
+    ^ (held, made)
+  }
+  ^ (made, text(0))
+}
+
+$ unwrap = (n) {
+  & found = {
+    ? n == 0 {
+      ! 'none'
+    }
+    ^ text(n)
+  }
+  | found {
+    $ value {
+      ^ value
+    }
+    ! e {
+      ^ e
+    }
+  }
+}
+
+~ list = [text(1), text(2)]
+$ first = list[0]
+~ list[0] = text(3)
+io.print("{first} {list[0]}")
+io.print(replace_first(list[1], list))
+io.print(replace_first(list[0], list))
+keep(list, list[1])
+~ list[1] = ''
+io.print(str.join(list, ', '))
+
+~ p = pair{ a: text(4), b: text(5) }
+$ before = p
+~ p = p.swap()
+~ p.a = p.a + '!'
+~ p.b = p.a
+io.print("{before.a} {before.b} {p.a} {p.b}")
+
+~ s = text(6)
+$ both_of = (given) {
+  ^ "{given} {s}"
+}
+$ kept = s
+~ s = text(7)
+io.print("{both_of(s)} {kept}")
+~ both = [p, p]
+$ inner = both[1].a
+~ both[1] = before
+io.print("{inner} {both[1].a}")
+
+$ (x, y) = last_use(2)
+$ (z, other) = last_use(1)
+io.print("{x} {y} {z} {other} {unwrap(8)} {unwrap(0)}")
+
+; In a loop the last read in the text is not the last one that runs.
+~ again = text(9)
+~ got = ['']
+* i: 1..3 {
+  keep(got, again)
+  ? i == 2 {
+    ~ again = text(10)
+  }
+}
+io.print(str.join(got, ' '))
+
+* i: 1..3 {
+  + task = replace_first(got[i], [text(i)])
+  ~ got[i] = text(20 + i)
+  - done = task
+  io.print("{done} {got[i]}")
+}

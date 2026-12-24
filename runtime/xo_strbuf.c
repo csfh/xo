@@ -27,7 +27,7 @@ static void xo_strbuf_reserve(xo_strbuf_t *sb, size_t extra) {
     }
     size_t old_cap = sb->cap;
     xo_rt_mem_resize(old_cap, new_cap);
-    char *grown = realloc(sb->data, new_cap);
+    char *grown = xo_heap_resize(sb->data, old_cap, new_cap);
     if (grown == nullptr) {
         xo_rt_mem_resize(new_cap, old_cap);
         xo_rt_fatal("out of memory growing string buffer");
@@ -38,7 +38,7 @@ static void xo_strbuf_reserve(xo_strbuf_t *sb, size_t extra) {
 
 static void strbuf_release_buf(xo_strbuf_t *sb) {
     size_t old_cap = sb->cap;
-    free(sb->data);
+    xo_heap_free(sb->data, old_cap);
     sb->data = nullptr;
     sb->len = 0;
     sb->cap = 0;
@@ -166,19 +166,20 @@ void xo_strbuf_duration(xo_strbuf_t *sb, int64_t ns) {
 }
 
 void xo_strbuf_i64(xo_strbuf_t *sb, int64_t val) {
-    char buf[32];
-    int n = snprintf(buf, sizeof buf, "%" PRId64, val);
-    if (n > 0) {
-        xo_strbuf_bytes(sb, buf, n);
+    if (val < 0) {
+        xo_strbuf_bytes(sb, "-", 1);
     }
+    xo_strbuf_ui64(sb, val < 0 ? -(uint64_t)val : (uint64_t)val);
 }
 
 void xo_strbuf_ui64(xo_strbuf_t *sb, uint64_t val) {
-    char buf[32];
-    int n = snprintf(buf, sizeof buf, "%" PRIu64, val);
-    if (n > 0) {
-        xo_strbuf_bytes(sb, buf, n);
-    }
+    char buf[20];
+    char *at = buf + sizeof buf;
+    do {
+        *--at = (char)('0' + val % 10);
+        val /= 10;
+    } while (val > 0);
+    xo_strbuf_bytes(sb, at, buf + sizeof buf - at);
 }
 
 void xo_strbuf_f32(xo_strbuf_t *sb, float val) {

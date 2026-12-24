@@ -17,6 +17,8 @@
  *   RTCALL_RES_LIST  uint8_t f(args..., drop_fn, xo_list_t **out, xo_str_t *err)
  *
  * The `RES` forms return 1 with the `ok` value or 0 with an `str` error.
+ * A function that returns nothing also gets `void *owner` after each `len`:
+ * what it has to retain to keep the string, or null when it has to copy it.
  * Arguments are borrowed. Returned strings and lists are RC-owned by the
  * caller, or have a null owner when static.
  */

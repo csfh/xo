@@ -37,7 +37,9 @@ static const rtcall_t rtcalls[] = {
     {"fs_map", "xo_fs_map", RTCALL_RES_STR, 1, {TYPE_STR}},
     {"io_read_lines", "xo_io_read_lines", RTCALL_RES_STR, 0, {}},
     {"io_hold", "xo_io_hold", RTCALL_UNIT, 0, {}},
-    {"io_held", "xo_io_held", RTCALL_RES_STR, 0, {}},
+    {"io_held", "xo_io_held", RTCALL_LIST, 0, {}},
+    {"str_find_last_byte", "xo_str_find_last_byte", RTCALL_I64, 3, {TYPE_STR, TYPE_I64, TYPE_I64}},
+    {"os_limit_threads", "xo_os_limit_threads", RTCALL_UNIT, 1, {TYPE_I64}},
 };
 
 static constexpr uint32_t NRTCALLS = sizeof rtcalls / sizeof rtcalls[0];

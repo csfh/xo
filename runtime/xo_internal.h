@@ -19,6 +19,13 @@ size_t xo_mul_size(size_t a, size_t b);
 void xo_rt_mem_reserve(size_t bytes);
 void xo_rt_mem_release(size_t bytes);
 void xo_rt_mem_resize(size_t old_bytes, size_t new_bytes);
+/* Memory of which the caller keeps the size; null when there is none. */
+void *xo_heap_alloc(size_t size);
+void xo_heap_free(void *at, size_t size);
+void *xo_heap_resize(void *at, size_t old_size, size_t size);
+/* A thread that ends leaves its free memory to the others. */
+void xo_heap_leave(void);
+
 void *xo_rc_resize(void *payload, size_t size);
 
 /* Lets threads count memory in slabs of their own, or no longer. A thread that

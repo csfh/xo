@@ -292,7 +292,7 @@ void *xo_region_alloc(xo_region_t *r, uint64_t size, uint64_t align) {
         }
         size_t total = hdr_size + (a - 1) + sz;
         xo_rt_mem_reserve(total);
-        xo_region_chunk_t *chunk = malloc(total);
+        xo_region_chunk_t *chunk = xo_heap_alloc(total);
         if (chunk == nullptr) {
             xo_rt_mem_release(total);
             xo_rt_fatal("out of memory in region allocation");
@@ -318,7 +318,7 @@ void *xo_region_alloc(xo_region_t *r, uint64_t size, uint64_t align) {
     }
 
     xo_rt_mem_reserve(next_sz);
-    xo_region_chunk_t *chunk = malloc(next_sz);
+    xo_region_chunk_t *chunk = xo_heap_alloc(next_sz);
     if (chunk == nullptr) {
         xo_rt_mem_release(next_sz);
         xo_rt_fatal("out of memory in region allocation");
@@ -347,7 +347,7 @@ void xo_region_destroy(xo_region_t *r) {
     while (chunk != nullptr) {
         xo_region_chunk_t *next = chunk->next;
         size_t alloc_size = chunk->alloc_size;
-        free(chunk);
+        xo_heap_free(chunk, alloc_size);
         xo_rt_mem_release(alloc_size);
         chunk = next;
     }
@@ -371,7 +371,7 @@ void *xo_rc_alloc(uint64_t size, uint64_t align, void (*drop_fn)(void *payload))
     }
     size_t total = hdr_size + (eff_align - 1) + sz;
     xo_rt_mem_reserve(total);
-    void *raw = malloc(total);
+    void *raw = xo_heap_alloc(total);
     if (raw == nullptr) {
         xo_rt_mem_release(total);
         xo_rt_fatal("out of memory in refcount allocation");
@@ -399,7 +399,7 @@ void *xo_rc_resize(void *payload, size_t size) {
         xo_rt_fatal("refcount allocation size overflow");
     }
     xo_rt_mem_resize(old, before + size);
-    uint8_t *raw = realloc(hdr->raw_alloc, before + size);
+    uint8_t *raw = xo_heap_resize(hdr->raw_alloc, old, before + size);
     if (raw == nullptr) {
         xo_rt_fatal("out of memory in refcount allocation");
     }
@@ -432,7 +432,7 @@ void xo_rc_release_zero(void *payload) {
     if (drop_fn != nullptr) {
         drop_fn(payload);
     }
-    free(raw);
+    xo_heap_free(raw, alloc_size);
     xo_rt_mem_release(alloc_size);
 }
 

@@ -1,9 +1,9 @@
 instance 0 <main>() -> unit
-  #7 bind_item: fn#9 $ sym 20 fib slot 13:10
+  #7 bind_item: fn#9 $ sym 18 fib slot 11:10
   #9 function: fn#9
   #35 field: fn#48
   #37 call: unit -> instance 2
-  #38 ident: fn#9 sym 20 fib
+  #38 ident: fn#9 sym 18 fib
   #39 call: i64 -> instance 1
   #40 number: i64
   #46 bind_item: fn#48 $ sym 1 print slot 0:0
@@ -16,30 +16,30 @@ instance 0 <main>() -> unit
   #94 function: fn#94
   #102 bind_item: fn#104 $ sym 5 held slot 0:4
   #104 function: fn#104
-  #122 bind_item: fn#124 $ sym 6 eprint slot 0:5
-  #124 function: fn#124
-  #143 bind_item: fn#145 $ sym 7 read slot 0:6
+  #112 bind_item: fn#114 $ sym 6 eprint slot 0:5
+  #114 function: fn#114
+  #133 bind_item: fn#135 $ sym 7 read slot 0:6
+  #135 function: fn#135
+  #143 bind_item: fn#145 $ sym 8 read_lines slot 0:7
   #145 function: fn#145
-  #153 bind_item: fn#155 $ sym 8 read_lines slot 0:7
+  #153 bind_item: fn#155 $ sym 9 is_stdin_tty slot 0:8
   #155 function: fn#155
-  #163 bind_item: fn#165 $ sym 9 is_stdin_tty slot 0:8
-  #165 function: fn#165
-  #176 bind_item: fn#178 $ sym 10 is_stdout_tty slot 0:9
-  #178 function: fn#178
+  #166 bind_item: fn#168 $ sym 10 is_stdout_tty slot 0:9
+  #168 function: fn#168
 instance 1 fib(i64) -> i64
-  #10 ident: i64 param sym 21 n slot 14:0
-  #13 ident: i64 sym 21 n
+  #10 ident: i64 param sym 19 n slot 12:0
+  #13 ident: i64 sym 19 n
   #14 number: i64
   #15 binary: bool
-  #18 ident: i64 sym 21 n
-  #22 ident: fn#9 sym 20 fib
+  #18 ident: i64 sym 19 n
+  #22 ident: fn#9 sym 18 fib
   #23 call: i64 -> instance 1
-  #24 ident: i64 sym 21 n
+  #24 ident: i64 sym 19 n
   #25 number: i64
   #26 binary: i64
-  #27 ident: fn#9 sym 20 fib
+  #27 ident: fn#9 sym 18 fib
   #28 call: i64 -> instance 1
-  #29 ident: i64 sym 21 n
+  #29 ident: i64 sym 19 n
   #30 number: i64
   #31 binary: i64
   #32 binary: i64

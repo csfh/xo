@@ -3,7 +3,7 @@
 ; Public API:
 ;   \ from, len, is_empty, cat, contains, starts_with, ends_with, get, slice,
 ;     trim, to_lower, to_upper, split, replace, join, repeat, parse_int,
-;     parse_float, find, find_byte, count_byte, cut, of_byte, decode
+;     parse_float, find, find_byte, find_last_byte, count_byte, cut, of_byte, decode
 
 / runtime
 
@@ -180,6 +180,15 @@ $ find_byte = (s, b, start) {
   ^ i
 }
 
+; Offset of the last byte equal to `b` (an i64) before `end`, or none.
+$ find_last_byte = (s, b, end) {
+  $ i = runtime.str_find_last_byte(s, b, end)
+  ? i < 0 {
+    ^
+  }
+  ^ i
+}
+
 ; How many bytes in s[start..end) equal `b` (an i64).
 $ count_byte = (s, b, start, end) {
   ^ runtime.str_count_byte(s, b, start, end)
@@ -215,4 +224,4 @@ $ decode = (s, encoding) {
   ^ runtime.str_decode(s, encoding)
 }
 
-\ from, len, is_empty, cat, contains, starts_with, ends_with, get, slice, trim, to_lower, to_upper, split, replace, join, repeat, parse_int, parse_float, find, find_byte, count_byte, cut, of_byte, decode
+\ from, len, is_empty, cat, contains, starts_with, ends_with, get, slice, trim, to_lower, to_upper, split, replace, join, repeat, parse_int, parse_float, find, find_byte, find_last_byte, count_byte, cut, of_byte, decode

@@ -302,6 +302,18 @@ bool rx_finder_init(rx_finder_t *f, rx_seqs_t seqs) {
             }
         }
     }
+    f->single = seqs.len == 1;
+    for (uint32_t k = 0; k < f->width; k++) {
+        const rx_bytes_t *set = &seqs.items[0].items[f->at + k];
+        uint32_t count = 0;
+        for (uint32_t b = 0; b < 256; b++) {
+            if (rx_bytes_has(set, (uint8_t)b)) {
+                f->want[k] = (uint8_t)b;
+                count++;
+            }
+        }
+        f->single = f->single && count == 1;
+    }
     for (uint32_t b = 0, i = 0; b < 8; b++) {
         f->first[b] = (uint8_t)i;
         while (i < seqs.len && bucket[i] == b) {
@@ -343,6 +355,36 @@ static bool check(const rx_finder_t *f, const uint8_t *text, size_t len, uint32_
     return false;
 }
 
+/*
+ * Skips blocks of text without the byte that a single sequence has at each
+ * place. The loops are plain so that they are compiled to the widest registers
+ * of the processor that runs them.
+ */
+static constexpr size_t BLOCK = 256;
+
+#if defined(__x86_64__)
+__attribute__((target_clones("arch=x86-64-v4", "arch=x86-64-v3", "default")))
+#endif
+static size_t skip_blocks(const uint8_t *text, size_t from, size_t end, const uint8_t *want,
+                          uint32_t width) {
+    const uint8_t a = want[0];
+    const uint8_t b = want[width > 1];
+    const uint8_t c = want[width - 1];
+    const size_t to_b = width > 1;
+    const size_t to_c = width - 1;
+    for (; from + BLOCK + width <= end; from += BLOCK) {
+        const uint8_t *at = text + from;
+        uint8_t any = 0;
+        for (size_t i = 0; i < BLOCK; i++) {
+            any |= (uint8_t)((at[i] == a) & (at[i + to_b] == b) & (at[i + to_c] == c));
+        }
+        if (any != 0) {
+            break;
+        }
+    }
+    return from;
+}
+
 #if defined(__x86_64__)
 /* Looks while there are 32 places left; `*pos` moves to where it stopped, which
  * is a sequence when it returns true. */
@@ -356,7 +398,15 @@ __attribute__((target("avx2"))) static bool scan_wide(const rx_finder_t *f, cons
         high[k] = _mm256_broadcastsi128_si256(_mm_loadu_si128((const __m128i *)f->high[k]));
     }
     size_t at = *pos;
+    size_t next = at + BLOCK; /* where to try to skip blocks */
     for (; at + f->at + f->width + 31 <= end; at += 32) {
+        if (f->single && at >= next) {
+            at = skip_blocks(text + f->at, at, end - f->at, f->want, f->width);
+            next = at + BLOCK;
+            if (at + f->at + f->width + 31 > end) {
+                break;
+            }
+        }
         __m256i buckets = _mm256_set1_epi8(-1);
         for (uint32_t k = 0; k < f->width; k++) {
             __m256i bytes = _mm256_loadu_si256((const __m256i *)(text + at + f->at + k));

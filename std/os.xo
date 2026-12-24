@@ -25,4 +25,9 @@ $ run = (command, input) {
   ^ runtime.os_run(runtime.str_join(command, "\x00"), input)
 }
 
-\ args, env, run
+; Runs tasks on at most `n` threads. This has to come before the first task.
+$ limit_threads = (n) {
+  runtime.os_limit_threads(n)
+}
+
+\ args, env, run, limit_threads

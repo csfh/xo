@@ -53,7 +53,6 @@ fn 1 make_list(i64) -> [i64]
     %8 = binop + i64 %6, %7
     list.push i64 %5, %8
     %9 = load [i64] slot 1
-    retain [i64] %9
-    release.slot [i64] slot 1
+    clear.slot [i64] slot 1
     scope.exit 1
     ret %9

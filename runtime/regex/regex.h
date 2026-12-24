@@ -266,6 +266,8 @@ typedef struct rx_finder_t {
     uint64_t cost;  /* how common they seem to be */
     uint32_t at;    /* where in each of them the bytes to look for are, */
     uint32_t width; /* and how many: up to 3 */
+    bool single;      /* there is one, of just these bytes at these places */
+    uint8_t want[3];
     uint8_t first[9]; /* the first sequence of each bucket: they hold neighbours */
     /* The buckets with a sequence that has a byte at each place: by the byte
      * itself, and by its low and high four bits. */

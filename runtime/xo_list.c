@@ -23,7 +23,7 @@ static void *list_buf_alloc(size_t bytes, size_t align) {
         }
         size_t total = LIST_HDR_SPAN + bytes;
         xo_rt_mem_reserve(total);
-        void *raw = malloc(total);
+        void *raw = xo_heap_alloc(total);
         if (raw == nullptr) {
             xo_rt_mem_release(total);
             xo_rt_fatal("out of memory allocating list buffer");
@@ -41,7 +41,7 @@ static void *list_buf_alloc(size_t bytes, size_t align) {
     }
     size_t total = hdr_size + (align - 1) + bytes;
     xo_rt_mem_reserve(total);
-    void *raw = malloc(total);
+    void *raw = xo_heap_alloc(total);
     if (raw == nullptr) {
         xo_rt_mem_release(total);
         xo_rt_fatal("out of memory allocating list buffer");
@@ -60,7 +60,7 @@ static void list_buf_free(void *data) {
     xo_list_buf_hdr_t *hdr = ((xo_list_buf_hdr_t *)data) - 1;
     size_t alloc_size = hdr->alloc_size;
     void *raw = hdr->raw_alloc;
-    free(raw);
+    xo_heap_free(raw, alloc_size);
     xo_rt_mem_release(alloc_size);
 }
 
@@ -85,7 +85,7 @@ static void *list_buf_realloc(void *old_data, size_t old_copy_bytes, size_t new_
     size_t old_total = old_hdr->alloc_size;
     void *old_raw = old_hdr->raw_alloc;
     xo_rt_mem_resize(old_total, new_total);
-    void *new_raw = realloc(old_raw, new_total);
+    void *new_raw = xo_heap_resize(old_raw, old_total, new_total);
     if (new_raw == nullptr) {
         xo_rt_mem_resize(new_total, old_total);
         xo_rt_fatal("out of memory growing list buffer");

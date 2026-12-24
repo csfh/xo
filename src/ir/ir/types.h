@@ -186,6 +186,7 @@ enum : uint8_t {
     IR_F_UNCHECKED = 1u << 0,    /* IR_LIST_{GET,SET}: index proven in bounds */
     IR_F_STDERR = 1u << 1,       /* IR_PRINT: report unhandled error payload to stderr */
     IR_F_JOIN_DISCARD = 1u << 2, /* IR_JOIN_FRAME_EXIT: wait for children, discard child errors */
+    IR_F_MOVED = 1u << 3,        /* IR_RELEASE_SLOT: a value took the count; only clear the slot */
 };
 
 #endif

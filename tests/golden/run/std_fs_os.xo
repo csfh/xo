@@ -61,6 +61,7 @@ $ at = (o) {
 $ t = 'abcabc'
 io.print([at(str.find(t, 'ca', 0)), at(str.find(t, 'abc', 1)), at(str.find(t, 'x', 0)), at(str.find(t, '', 6)), at(str.find(t, 'a', 9))])
 io.print([at(str.find_byte(t, 99, 0)), at(str.find_byte(t, 99, 3)), at(str.find_byte(t, 1, 0)), at(str.find_byte(t, 97, -5))])
+io.print([at(str.find_last_byte(t, 99, 100)), at(str.find_last_byte(t, 99, 0)), at(str.find_last_byte(t, 97, -5))])
 io.print([str.count_byte(t, 98, 0, 6), str.count_byte(t, 98, 2, 99), str.count_byte(t, 98, 4, 1)])
 
 io.write('no newline')

@@ -936,6 +936,11 @@ LLVMValueRef lg_get_closure_thunk(gen_t *g, uint32_t target_id, type_id_t closur
                               g->ir->shape_field_types, g->ir->cap_fn_nodes,
                               g->ir->n_cap_fn_nodes, pty, av, true);
         }
+        if (lg_passes_address(g, pty)) {
+            LLVMValueRef at = LLVMBuildAlloca(b, lg_llvm_type_of(g, pty), "arg");
+            LLVMBuildStore(b, av, at);
+            av = at;
+        }
         cargs[base + p] = av;
     }
 

@@ -2,27 +2,27 @@ shape person
   $ field name: str (default)
   ~ field age: i64 (default)
 instance 0 <main>() -> unit
-  #7 bind_item: str # sym 21 GREETING slot 13:11
+  #7 bind_item: str # sym 19 GREETING slot 11:11
   #9 string: str
-  #22 bind_item: fn#24 $ sym 20 greet slot 13:10
+  #22 bind_item: fn#24 $ sym 18 greet slot 11:10
   #24 function: fn#24
-  #39 bind_item: person $ sym 23 p slot 13:12
+  #39 bind_item: person $ sym 21 p slot 11:12
   #44 named_struct: person
-  #46 bind_item: str $ sym 24 msg slot 13:13
-  #48 ident: fn#24 sym 20 greet
+  #46 bind_item: str $ sym 22 msg slot 11:13
+  #48 ident: fn#24 sym 18 greet
   #49 call: str -> instance 1
-  #50 ident: str sym 21 GREETING
-  #52 bind_item: bool $ sym 25 same slot 13:14
-  #54 ident: person sym 23 p
+  #50 ident: str sym 19 GREETING
+  #52 bind_item: bool $ sym 23 same slot 11:14
+  #54 ident: person sym 21 p
   #55 field: str
   #57 string: str
   #58 binary: bool
   #61 field: fn#78
   #63 call: unit -> instance 2
-  #64 ident: str sym 24 msg
+  #64 ident: str sym 22 msg
   #67 field: fn#78
   #69 call: unit -> instance 3
-  #70 ident: person sym 23 p
+  #70 ident: person sym 21 p
   #76 bind_item: fn#78 $ sym 1 print slot 0:0
   #78 function: fn#78
   #88 bind_item: fn#90 $ sym 2 write slot 0:1
@@ -33,22 +33,22 @@ instance 0 <main>() -> unit
   #124 function: fn#124
   #132 bind_item: fn#134 $ sym 5 held slot 0:4
   #134 function: fn#134
-  #152 bind_item: fn#154 $ sym 6 eprint slot 0:5
-  #154 function: fn#154
-  #173 bind_item: fn#175 $ sym 7 read slot 0:6
+  #142 bind_item: fn#144 $ sym 6 eprint slot 0:5
+  #144 function: fn#144
+  #163 bind_item: fn#165 $ sym 7 read slot 0:6
+  #165 function: fn#165
+  #173 bind_item: fn#175 $ sym 8 read_lines slot 0:7
   #175 function: fn#175
-  #183 bind_item: fn#185 $ sym 8 read_lines slot 0:7
+  #183 bind_item: fn#185 $ sym 9 is_stdin_tty slot 0:8
   #185 function: fn#185
-  #193 bind_item: fn#195 $ sym 9 is_stdin_tty slot 0:8
-  #195 function: fn#195
-  #206 bind_item: fn#208 $ sym 10 is_stdout_tty slot 0:9
-  #208 function: fn#208
+  #196 bind_item: fn#198 $ sym 10 is_stdout_tty slot 0:9
+  #198 function: fn#198
 instance 1 greet(str) -> str
-  #25 ident: str param sym 22 s slot 14:0
-  #28 ident: str sym 22 s
-  #30 ident: str sym 21 GREETING
+  #25 ident: str param sym 20 s slot 12:0
+  #28 ident: str sym 20 s
+  #30 ident: str sym 19 GREETING
   #33 string: str
-  #37 ident: str sym 22 s
+  #37 ident: str sym 20 s
 instance 2 print(str) -> unit
   #79 ident: str param sym 11 x slot 1:0
   #85 call: unit

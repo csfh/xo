@@ -400,7 +400,8 @@ bool ir_print(const ir_module_t *mod, FILE *out) {
                             type_name(mod->types, in->aux_type, a, sizeof a), in->unop.operand);
                     break;
                 case IR_RELEASE_SLOT:
-                    fprintf(out, "release.slot %s slot %" PRIu32,
+                    fprintf(out, "%s %s slot %" PRIu32,
+                            (in->flags & IR_F_MOVED) != 0 ? "clear.slot" : "release.slot",
                             type_name(mod->types, in->aux_type, a, sizeof a), in->slot_op.slot);
                     break;
                 case IR_PTR_LOAD:

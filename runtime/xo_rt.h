@@ -425,12 +425,14 @@ uint8_t xo_fs_real(const char *path, int64_t path_len, xo_str_t *out);
 uint8_t xo_io_read(xo_str_t *out);
 uint8_t xo_io_read_lines(xo_str_t *out);
 void xo_io_hold(void);
-uint8_t xo_io_held(xo_str_t *out);
-void xo_io_write(int64_t fd, const char *ptr, int64_t len, int64_t start, int64_t end);
+void xo_os_limit_threads(int64_t n);
+xo_list_t *xo_io_held(void (*drop_fn)(void *payload));
+void xo_io_write(int64_t fd, const char *ptr, int64_t len, void *owner, int64_t start, int64_t end);
 int64_t xo_io_is_tty(int64_t fd);
 int64_t xo_str_find(const char *ptr, int64_t len, const char *needle, int64_t needle_len,
                     int64_t from);
 int64_t xo_str_find_byte(const char *ptr, int64_t len, int64_t byte, int64_t from);
+int64_t xo_str_find_last_byte(const char *ptr, int64_t len, int64_t byte, int64_t end);
 int64_t xo_str_count_byte(const char *ptr, int64_t len, int64_t byte, int64_t start,
                           int64_t end);
 

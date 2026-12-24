@@ -6,20 +6,20 @@ fn 0 <main>() -> i64
   slot 2 scope 0 fn#90 $ write_range
   slot 3 scope 0 fn#107 $ hold
   slot 4 scope 0 fn#117 $ held
-  slot 5 scope 0 fn#137 $ eprint
-  slot 6 scope 0 fn#158 $ read
-  slot 7 scope 0 fn#168 $ read_lines
-  slot 8 scope 0 fn#178 $ is_stdin_tty
-  slot 9 scope 0 fn#191 $ is_stdout_tty
-  slot 10 scope 13 fn#9 $ greet
-  slot 11 scope 13 i64 ~ acc
-  slot 12 scope 15 i64 $ i
-  slot 13 scope 15 str $ msg region 15
-  slot 14 scope 13 str $ out
-  slot 15 scope 13 i64 ~
-  slot 16 scope 13 i64 ~
+  slot 5 scope 0 fn#127 $ eprint
+  slot 6 scope 0 fn#148 $ read
+  slot 7 scope 0 fn#158 $ read_lines
+  slot 8 scope 0 fn#168 $ is_stdin_tty
+  slot 9 scope 0 fn#181 $ is_stdout_tty
+  slot 10 scope 11 fn#9 $ greet
+  slot 11 scope 11 i64 ~ acc
+  slot 12 scope 13 i64 $ i
+  slot 13 scope 13 str $ msg region 13
+  slot 14 scope 11 str $ out
+  slot 15 scope 11 i64 ~
+  slot 16 scope 11 i64 ~
   block 0 (entry):
-    scope.enter 13
+    scope.enter 11
     %0 = const.int i64 0
     store slot 11, %0
     %1 = const.int i64 0
@@ -31,12 +31,12 @@ fn 0 <main>() -> i64
     %5 = binop <= i64 %3, %4
     cond_br %5, block 1, block 4
   block 1 (for.body):
-    scope.enter 15
-    region.enter 15
+    scope.enter 13
+    region.enter 13
     %6 = load i64 slot 15
     store slot 12, %6
     %7 = load i64 slot 12
-    %8 = str.build(str 0, i64 %7) region 15
+    %8 = str.build(str 0, i64 %7) region 13
     store slot 13, %8
     %9 = load str slot 13
     %10 = call fn 1(%9)
@@ -44,8 +44,8 @@ fn 0 <main>() -> i64
     %12 = load i64 slot 12
     %13 = binop + i64 %11, %12
     store slot 11, %13
-    region.exit 15
-    scope.exit 15
+    region.exit 13
+    scope.exit 13
     br block 2
   block 2 (for.latch):
     %14 = load i64 slot 15
@@ -67,7 +67,7 @@ fn 0 <main>() -> i64
     %23 = call fn 1(%22)
     %24 = load i64 slot 11
     release.slot str slot 14
-    scope.exit 13
+    scope.exit 11
     ret %24
 fn 1 print(str) -> unit
   slot 0 scope 1 str param x
@@ -78,10 +78,10 @@ fn 1 print(str) -> unit
     scope.exit 1
     ret
 fn 2 greet(i64) -> str
-  slot 0 scope 14 i64 param n
+  slot 0 scope 12 i64 param n
   block 0 (entry):
-    scope.enter 14
+    scope.enter 12
     %0 = load i64 slot 0
     %1 = str.build(str 1, i64 %0) rc
-    scope.exit 14
+    scope.exit 12
     ret %1

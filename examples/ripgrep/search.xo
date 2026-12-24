@@ -9,7 +9,6 @@
 
 ; A NUL in this much of a file makes it a binary one.
 # PROBE = 65536
-# TASKS = 256 ; at a time, unless -j says otherwise
 
 % job {
   $ mode        ; what to print: lines for '', or as the flags are named
@@ -18,8 +17,8 @@
   $ enough      ; one match is
   $ zero        ; print counts of 0 too
   $ measured    ; someone wants to know how much was found
+  $ exact       ; files without a match count too
   $ alone       ; there is one file
-  $ tasks       ; at a time
   $ in_parts    ; what a line gives does not depend on others
   ~ source      ; how to read files
   $ re
@@ -41,6 +40,7 @@
   ~ offset = 0      ; of the text in the file
   ~ start = 0       ; of the part of it to search
   ~ line = 0        ; how many lines come before that
+  ~ is_part = _     ; of a file without a NUL
   ~ hits            ; start and end of the lines that match, without a newline
   ~ matches         ; start and end of each match and its groups in them
   ~ count = 0       ; hits, without those that are only context past the limit
@@ -130,7 +130,9 @@ $ in_text = (job, file) {
   ~ f = file
   ~ f.searched = f.end - f.start
   ~ nul = f.end
-  ? !job.as_text {
+  ; A NUL can only take away matches in a file where it ends the search.
+  $ matters = !f.quits || job.exact || regex.lines(job.re, f.text, f.start, f.end, 1).len > 0
+  ? !job.as_text && !f.is_part && matters {
     ~ nul = util.index_of(f.text, 0, f.start, f.end)
   }
   ? nul < f.end {
@@ -204,7 +206,9 @@ $ open = (job, path, named) {
   & read = {
     ? f.quits && input.is_plain(job.source, path) {
       $ head = fs.read_upto(path, PROBE)
-      ? util.index_of(head, 0, 0, head.len) < head.len && !input.starts_with_mark(head) {
+      ; The rest of a small file is looked at when something is found in it.
+      $ probed = util.pick(head.len == PROBE, PROBE, util.min(head.len, 1024))
+      ? util.index_of(head, 0, 0, probed) < probed && !input.starts_with_mark(head) {
         ~ f.quit = |
         ^ ''
       }
@@ -251,7 +255,6 @@ $ make = (o, paths, re, p) {
     ? (quiet && mode != 'json' || mode == 'with' || mode == 'without') && !stats && max_count != 0 {
       ~ max_count = 1
     }
-    $ threads = o.number('threads', 0)
     $ needs_all = o.is_on('multiline') || o.is_on('stop-on-nonmatch') || end_byte == 0 || source.max_bytes >= 0
     ^ job{
       mode: mode,
@@ -260,9 +263,9 @@ $ make = (o, paths, re, p) {
       enough: quiet && !stats && mode != 'json',
       zero: o.is_on('include-zero'),
       measured: stats || mode == 'json',
+      exact: stats || p.passthru || o.is_on('invert-match') || mode != '' && mode != 'with',
       alone: paths.len == 1 && fs.kind(paths[0]) == 'file',
-      tasks: util.pick(threads == 0, TASKS, threads),
-      in_parts: mode == '' && p.before + p.after == 0 && !(p.names && p.heading) && !needs_all && !stats,
+      in_parts: (mode == '' || mode == 'count') && p.before + p.after == 0 && !(p.names && p.heading) && !needs_all && !stats,
       source: source,
       re: re,
       groups: p.groups,

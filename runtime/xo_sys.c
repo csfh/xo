@@ -96,8 +96,9 @@ uint8_t xo_os_env(const char *name, int64_t name_len, xo_str_t *out) {
     return 1;
 }
 
-/* Reads up to `max` bytes. `hint` is the expected size, which may be wrong. */
-static uint8_t read_fd(int fd, size_t hint, size_t max, xo_str_t *out) {
+/* Reads up to `max` bytes. `hint` is the expected size, which may be wrong. Only
+ * if it is the size of a file does reading stop there. */
+static uint8_t read_fd(int fd, size_t hint, bool is_size, size_t max, xo_str_t *out) {
     size_t cap = hint < max ? hint : max;
     if (cap < 4096) {
         cap = max < 4096 ? max : 4096;
@@ -150,6 +151,9 @@ static uint8_t read_fd(int fd, size_t hint, size_t max, xo_str_t *out) {
             break;
         }
         len += (size_t)n;
+        if (is_size && len == hint) {
+            break; /* most likely all of it, and else as if read before it grew */
+        }
     }
     if (len == 0) {
         xo_rc_release(buf);
@@ -174,7 +178,7 @@ uint8_t xo_fs_read(const char *path, int64_t path_len, int64_t max, xo_str_t *ou
     }
     struct stat st;
     size_t hint = fstat(fd, &st) == 0 && st.st_size > 0 ? (size_t)st.st_size : 0;
-    uint8_t ok = read_fd(fd, hint, max < 0 ? (size_t)INT64_MAX : (size_t)max, out);
+    uint8_t ok = read_fd(fd, hint, true, max < 0 ? (size_t)INT64_MAX : (size_t)max, out);
     (void)close(fd);
     return ok;
 }
@@ -216,7 +220,7 @@ uint8_t xo_fs_map(const char *path, int64_t path_len, xo_str_t *out) {
 }
 
 uint8_t xo_io_read(xo_str_t *out) {
-    return read_fd(STDIN_FILENO, 65536, (size_t)INT64_MAX, out);
+    return read_fd(STDIN_FILENO, 65536, false, (size_t)INT64_MAX, out);
 }
 
 /*
@@ -296,7 +300,7 @@ uint8_t xo_os_run(const char *args, int64_t args_len, const char *input, int64_t
         posix_spawn_file_actions_destroy(&actions);
         (void)close(fds[1]);
     }
-    uint8_t ok = err == 0 ? read_fd(fds[0], 65536, (size_t)INT64_MAX, out) : fail_errno(err, out);
+    uint8_t ok = err == 0 ? read_fd(fds[0], 65536, false, (size_t)INT64_MAX, out) : fail_errno(err, out);
     if (err == 0) {
         int status = 0;
         while (waitpid(pid, &status, 0) < 0 && errno == EINTR) {
@@ -304,7 +308,7 @@ uint8_t xo_os_run(const char *args, int64_t args_len, const char *input, int64_t
         if (ok && status != 0) {
             xo_rc_release(out->owner);
             (void)lseek(errs, 0, SEEK_SET);
-            (void)read_fd(errs, 0, (size_t)INT64_MAX, out);
+            (void)read_fd(errs, 0, false, (size_t)INT64_MAX, out);
             ok = 0;
         }
     }
@@ -464,23 +468,55 @@ static bool clamp_range(int64_t len, int64_t *start, int64_t *end) {
 
 /* What a task writes to stdout goes to the last of these it opened, if any. */
 struct xo_held_t {
-    char *text; /* a counted block, which becomes the string */
-    size_t len;
-    size_t cap;
-    FILE *file; /* adds to the text; made when first needed */
+    xo_str_t *texts; /* one after the other; the last may have room for more */
+    size_t count;
+    size_t texts_cap;
+    size_t cap;      /* of the last text, or 0 if it is not for adding to */
+    FILE *file;      /* adds to them; made when first needed */
     struct xo_held_t *outer;
 };
 
 static _Thread_local xo_held_t *tls_held = nullptr;
 
+/* Texts grow up to this and a string of this size is kept rather than copied. */
+static constexpr size_t LARGE_TEXT = 65536;
+
+static xo_str_t *add_text(xo_held_t *h, xo_str_t text, size_t cap) {
+    if (h->count == h->texts_cap) {
+        h->texts_cap = h->texts_cap * 2 + 8;
+        h->texts = realloc(h->texts, h->texts_cap * sizeof *h->texts);
+        if (h->texts == nullptr) {
+            xo_rt_fatal("out of memory");
+        }
+    }
+    h->texts[h->count] = text;
+    h->cap = cap;
+    return &h->texts[h->count++];
+}
+
+static xo_str_t *last_text(xo_held_t *h) {
+    return &h->texts[h->count - 1];
+}
+
 static ssize_t keep(void *held, const char *ptr, size_t len) {
     xo_held_t *h = held;
-    if (len > h->cap - h->len) {
-        h->cap = (h->cap + len) * 2 + 1024;
-        h->text = h->text == nullptr ? xo_rc_alloc(h->cap, 1, nullptr) : xo_rc_resize(h->text, h->cap);
+    size_t left = len;
+    while (left > 0) {
+        xo_str_t *last = h->cap > 0 ? last_text(h) : nullptr;
+        if (last == nullptr || (size_t)last->len == h->cap) {
+            size_t cap = h->cap == 0 ? 1024 : h->cap * 4;
+            cap = cap < left ? left : cap;
+            cap = cap < LARGE_TEXT ? cap : LARGE_TEXT;
+            char *text = xo_rc_alloc(cap, 1, nullptr);
+            last = add_text(h, (xo_str_t){.ptr = text, .owner = text}, cap);
+        }
+        size_t room = h->cap - (size_t)last->len;
+        size_t n = left < room ? left : room;
+        memcpy((char *)last->owner + last->len, ptr, n);
+        last->len += (int64_t)n;
+        ptr += n;
+        left -= n;
     }
-    memcpy(h->text + h->len, ptr, len);
-    h->len += len;
     return (ssize_t)len;
 }
 
@@ -515,7 +551,8 @@ void xo_io_hold(void) {
     tls_held = h;
 }
 
-uint8_t xo_io_held(xo_str_t *out) {
+/* The texts kept since the last xo_io_hold(), which this ends. */
+xo_list_t *xo_io_held(void (*drop_fn)(void *payload)) {
     xo_held_t *h = tls_held;
     if (h == nullptr) {
         xo_rt_fatal("held() without hold()");
@@ -523,23 +560,36 @@ uint8_t xo_io_held(xo_str_t *out) {
     if (h->file != nullptr) {
         (void)fclose(h->file);
     }
-    *out = (xo_str_t){0};
-    if (h->text != nullptr) {
-        h->text = xo_rc_resize(h->text, h->len);
-        *out = (xo_str_t){.ptr = h->text, .len = (int64_t)h->len, .owner = h->text};
+    xo_list_t *list =
+        xo_list_new_rc((int64_t)h->count, sizeof(xo_str_t), alignof(xo_str_t), drop_fn);
+    if (h->count > 0) {
+        memcpy(list->data, h->texts, h->count * sizeof *h->texts);
+        list->len = (int64_t)h->count;
     }
     tls_held = h->outer;
+    free(h->texts);
     free(h);
-    return 1;
+    return list;
 }
 
 /* Writes `ptr[start..end)`, clamped to the string, to stdout (1) or stderr (2). */
-void xo_io_write(int64_t fd, const char *ptr, int64_t len, int64_t start, int64_t end) {
+void xo_io_write(int64_t fd, const char *ptr, int64_t len, void *owner, int64_t start,
+                 int64_t end) {
     if (!clamp_range(len, &start, &end)) {
         return;
     }
     if (fd != STDERR_FILENO && tls_held != nullptr) {
-        (void)keep(tls_held, ptr + start, (size_t)(end - start));
+        size_t size = (size_t)(end - start);
+        if (owner != nullptr && size >= LARGE_TEXT / 4) {
+            xo_rc_retain(owner);
+            (void)add_text(tls_held, (xo_str_t){.ptr = ptr + start, .len = end - start, .owner = owner}, 0);
+        } else if (tls_held->cap > 0 && size <= tls_held->cap - (size_t)last_text(tls_held)->len) {
+            xo_str_t *last = last_text(tls_held);
+            memcpy((char *)last->owner + last->len, ptr + start, size);
+            last->len += (int64_t)size;
+        } else {
+            (void)keep(tls_held, ptr + start, size);
+        }
         return;
     }
     xo_print_lock();
@@ -575,21 +625,36 @@ int64_t xo_str_find_byte(const char *ptr, int64_t len, int64_t byte, int64_t fro
     return hit != nullptr ? hit - ptr : -1;
 }
 
+/* Offset of the last byte equal to `byte` before `end`, or -1. */
+int64_t xo_str_find_last_byte(const char *ptr, int64_t len, int64_t byte, int64_t end) {
+    end = end > len ? len : end;
+    if (end <= 0 || byte < 0 || byte > 255) {
+        return -1;
+    }
+    const char *hit = memrchr(ptr, (int)byte, (size_t)end);
+    return hit != nullptr ? hit - ptr : -1;
+}
+
 /* How many bytes of `ptr[start..end)`, clamped to the string, equal `byte`. */
+#if defined(__x86_64__)
+__attribute__((target_clones("arch=x86-64-v4", "arch=x86-64-v3", "default")))
+#endif
 int64_t xo_str_count_byte(const char *ptr, int64_t len, int64_t byte, int64_t start,
                           int64_t end) {
     int64_t n = 0;
     if (byte < 0 || byte > 255 || !clamp_range(len, &start, &end)) {
         return 0;
     }
-    while (start < end) {
-        /* A count in one byte is what the compiler can make fast. */
-        int64_t stop = end - start > 255 ? start + 255 : end;
+    /* A count in one byte, of a fixed number, is what the compiler can make fast. */
+    for (; end - start >= 128; start += 128) {
         uint8_t some = 0;
-        for (; start < stop; start++) {
-            some += (unsigned char)ptr[start] == (unsigned char)byte;
+        for (int64_t i = start; i < start + 128; i++) {
+            some += (unsigned char)ptr[i] == (unsigned char)byte;
         }
         n += some;
+    }
+    for (; start < end; start++) {
+        n += (unsigned char)ptr[start] == (unsigned char)byte;
     }
     return n;
 }

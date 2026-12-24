@@ -6,16 +6,16 @@ fn 0 <main>() -> unit
   slot 2 scope 0 fn#74 $ write_range
   slot 3 scope 0 fn#91 $ hold
   slot 4 scope 0 fn#101 $ held
-  slot 5 scope 0 fn#121 $ eprint
-  slot 6 scope 0 fn#142 $ read
-  slot 7 scope 0 fn#152 $ read_lines
-  slot 8 scope 0 fn#162 $ is_stdin_tty
-  slot 9 scope 0 fn#175 $ is_stdout_tty
-  slot 10 scope 13 str $ a
-  slot 11 scope 13 str $ b
-  slot 12 scope 13 str $ c
+  slot 5 scope 0 fn#111 $ eprint
+  slot 6 scope 0 fn#132 $ read
+  slot 7 scope 0 fn#142 $ read_lines
+  slot 8 scope 0 fn#152 $ is_stdin_tty
+  slot 9 scope 0 fn#165 $ is_stdout_tty
+  slot 10 scope 11 str $ a
+  slot 11 scope 11 str $ b
+  slot 12 scope 11 str $ c
   block 0 (entry):
-    scope.enter 13
+    scope.enter 11
     %0 = const.str 0
     store slot 10, %0
     %1 = const.str 0
@@ -30,7 +30,7 @@ fn 0 <main>() -> unit
     %8 = call fn 2(%7)
     %9 = load str slot 12
     %10 = call fn 1(%9)
-    scope.exit 13
+    scope.exit 11
     ret
 fn 1 print(str) -> unit
   slot 0 scope 1 str param x

@@ -92,6 +92,27 @@ static void test_kinds(void) {
     rmdir(dir);
 }
 
+/* What comes from stdin or a program has no size to go by. */
+static void test_long_input(void) {
+    static constexpr int64_t SIZE = 200000;
+    static char bytes[SIZE];
+    FILE *f = tmpfile();
+    REQUIRE(f != nullptr && fwrite(bytes, 1, sizeof bytes, f) == sizeof bytes && fflush(f) == 0);
+    int old = dup(STDIN_FILENO);
+    REQUIRE(lseek(fileno(f), 0, SEEK_SET) == 0 && dup2(fileno(f), STDIN_FILENO) >= 0);
+    xo_str_t text = {0};
+    CHECK(xo_io_read(&text) == 1 && text.len == SIZE);
+    xo_rc_release(text.owner);
+    if (old >= 0) {
+        (void)dup2(old, STDIN_FILENO);
+        (void)close(old);
+    }
+    (void)fclose(f);
+    static const char command[] = "head\0-c\000200000\0/dev/zero";
+    CHECK(xo_os_run(command, sizeof command - 1, "", 0, &text) == 1 && text.len == SIZE);
+    xo_rc_release(text.owner);
+}
+
 static void test_find_and_count(void) {
     const char *t = "abcabc";
     CHECK(xo_str_find(t, 6, "ca", 2, 0) == 2);
@@ -102,6 +123,10 @@ static void test_find_and_count(void) {
     CHECK(xo_str_find_byte(t, 6, 'c', 3) == 5);
     CHECK(xo_str_find_byte(t, 6, 'c', 6) == -1);
     CHECK(xo_str_find_byte(t, 6, 'a', -4) == 0);
+    CHECK(xo_str_find_last_byte(t, 6, 'a', 3) == 0);
+    CHECK(xo_str_find_last_byte(t, 6, 'a', 100) == 3);
+    CHECK(xo_str_find_last_byte(t, 6, 'c', 2) == -1);
+    CHECK(xo_str_find_last_byte(t, 6, 'a', -1) == -1);
     CHECK(xo_str_count_byte(t, 6, 'b', 0, 6) == 2);
     CHECK(xo_str_count_byte(t, 6, 'b', 2, 100) == 1);
     CHECK(xo_str_count_byte(t, 6, 'b', 5, 2) == 0);
@@ -111,6 +136,7 @@ int main(void) {
     RUN(test_args);
     RUN(test_read_limits_and_errors);
     RUN(test_kinds);
+    RUN(test_long_input);
     RUN(test_find_and_count);
     return test_failures != 0;
 }

@@ -1,6 +1,6 @@
 /*
- * ir/rc/analyze.c - `may_be_rc` dataflow and borrow-safety queries for RC
- * insertion.
+ * ir/rc/analyze.c - `may_be_rc` dataflow, and what instructions do with the
+ * values, slots and lists they are given.
  */
 
 #include "ir/rc/internal.h"
@@ -44,70 +44,144 @@ bool rc_param_is_borrowed(const ir_fn_t *fn, const bool *const *param_borrowed,
     return param_borrowed[fn->id] != nullptr && param_borrowed[fn->id][p];
 }
 
-bool rc_inst_borrows_only_val(const ir_module_t *mod, const ir_fn_t *fn,
-                                  const ir_inst_t *in, ir_val_t v,
-                                  const bool *const *param_borrowed) {
+bool rc_inst_uses(arena_t *arena, const ir_module_t *mod, const ir_fn_t *fn, const ir_inst_t *in,
+                  const bool *const *param_borrowed, rc_use_array_t *uses) {
+    uses->len = 0;
+    bool ok = true;
+#define USE(v, t) (ok = ok && ((v) >= fn->nvalues || \
+                               array_push(arena, uses, ((rc_use_t){.val = (v), .takes = (t)}))))
+#define USE_ARGS(op, t)                                         \
+    for (uint32_t k = 0; k < in->op.arg_count; k++) {           \
+        USE(fn->args.items[in->op.arg_start + k], (t));         \
+    }
     switch (in->op) {
     case IR_STORE_SLOT:
-        return in->slot_op.val != v;
+        USE(in->slot_op.val, true);
+        break;
+    case IR_FIELD_SET:
+        USE(in->field_set.val, true);
+        break;
     case IR_STRUCT_INIT:
     case IR_TUPLE_INIT:
-        for (uint32_t k = 0; k < in->struct_init.arg_count; k++) {
-            if (fn->args.items[in->struct_init.arg_start + k] == v) return false;
-        }
-        return true;
+        USE_ARGS(struct_init, true)
+        break;
     case IR_LIST_NEW:
-        for (uint32_t k = 0; k < in->list_new.arg_count; k++) {
-            if (fn->args.items[in->list_new.arg_start + k] == v) return false;
-        }
-        return true;
+        USE_ARGS(list_new, true)
+        break;
     case IR_CLOSURE_NEW:
-        for (uint32_t k = 0; k < in->closure_new.arg_count; k++) {
-            if (fn->args.items[in->closure_new.arg_start + k] == v) return false;
-        }
-        return true;
+        USE_ARGS(closure_new, true)
+        break;
     case IR_SPAWN:
-        /* `IR_SPAWN` transfers ownership of every captured/argument value into the task env. */
-        for (uint32_t k = 0; k < in->spawn.arg_count; k++) {
-            if (fn->args.items[in->spawn.arg_start + k] == v) return false;
-        }
-        return true;
-    case IR_JOIN:
-        /* `IR_JOIN` borrows the handle without consuming it. */
-        return true;
-    case IR_UNION_WRAP:
-        return in->union_op.operand != v;
-    case IR_UNION_TAG:
-    case IR_UNION_UNWRAP:
-        return true;
-    case IR_CALL_INDIRECT:
-        /* Indirect calls borrow both callee and all args (thunk retains owned args). */
-        return true;
-    case IR_FIELD_SET:
-        return in->field_set.val != v;
-    case IR_LIST_SET:
-        /* Borrowing the list target is fine; storing `v` as the element transfers it. */
-        return in->list_set.val != v;
-    case IR_LIST_PUSH:
-        return in->binop.rhs != v;
-    case IR_MAP_PUT:
-        return in->map_op.key != v && in->map_op.val != v;
+        USE_ARGS(spawn, true)
+        break;
     case IR_CALL: {
+        USE(in->call.env, false);
         instance_id_t g = in->call.target;
-        for (uint32_t k = 0; k < in->call.arg_count; k++) {
-            if (fn->args.items[in->call.arg_start + k] == v) {
-                bool cb = (param_borrowed != nullptr && g < mod->fns.len &&
-                           k < mod->fns.items[g].nparams && param_borrowed[g][k]);
-                if (!cb) {
-                    return false;
-                }
+        bool known = param_borrowed != nullptr && g < mod->fns.len;
+        USE_ARGS(call, !(known && k < mod->fns.items[g].nparams && param_borrowed[g][k]))
+        break;
+    }
+    case IR_CALL_INDIRECT:
+        /* The thunk retains the arguments that its function has to own. */
+        USE(in->call_indirect.callee, false);
+        USE_ARGS(call_indirect, false)
+        break;
+    case IR_UNION_WRAP:
+        USE(in->union_op.operand, true);
+        break;
+    case IR_UNION_UNWRAP:
+        USE(in->union_op.operand, false);
+        break;
+    case IR_JOIN:
+    case IR_UNION_TAG:
+    case IR_LIST_LEN:
+    case IR_STR_LEN:
+    case IR_STR_PARSE_INT:
+    case IR_STR_PARSE_FLOAT:
+    case IR_PRINT:
+    case IR_SLEEP_MS:
+        USE(in->unop.operand, false);
+        break;
+    case IR_LIST_PUSH:
+        USE(in->binop.lhs, false);
+        USE(in->binop.rhs, true);
+        break;
+    case IR_LIST_GET:
+    case IR_STR_GET:
+    case IR_BINOP:
+        USE(in->binop.lhs, false);
+        USE(in->binop.rhs, false);
+        break;
+    case IR_LIST_SET:
+        USE(in->list_set.list, false);
+        USE(in->list_set.val, true);
+        break;
+    case IR_STR_SLICE:
+        USE(in->str_slice.str, false);
+        break;
+    case IR_STR_CASE:
+    case IR_STR_REPEAT:
+    case IR_STR_JOIN:
+        USE(in->str_alloc.a, false);
+        USE(in->str_alloc.b, false);
+        break;
+    case IR_MAP_PUT:
+        USE(in->map_op.map, false);
+        USE(in->map_op.key, true);
+        USE(in->map_op.val, true);
+        break;
+    case IR_MAP_GET:
+    case IR_MAP_REMOVE:
+    case IR_MAP_HAS:
+    case IR_MAP_LEN:
+    case IR_MAP_SEED:
+    case IR_MAP_HASH_KEY:
+    case IR_MAP_BUCKET_INDEX:
+    case IR_MAP_KEYS:
+    case IR_MAP_VALUES:
+    case IR_MAP_ENTRIES:
+        USE(in->map_op.map, false);
+        USE(in->map_op.key, false);
+        break;
+    case IR_RTCALL:
+        for (uint32_t k = 0; k < in->rtcall.nargs; k++) {
+            USE(in->rtcall.args[k], false);
+        }
+        break;
+    case IR_FIELD_GET:
+    case IR_TUPLE_GET:
+        USE(in->field_get.base, false);
+        break;
+    case IR_STR_BUILD:
+        for (uint32_t k = 0; k < in->str_build.part_count; k++) {
+            ir_str_part_t part = fn->str_parts.items[in->str_build.part_start + k];
+            if (part.is_hole) {
+                USE(part.val, false);
             }
         }
-        return true;
-    }
+        break;
     default:
-        /* IR_LIST_LEN, IR_LIST_GET, IR_FIELD_GET, IR_PRINT, IR_BINOP, IR_STR_BUILD */
+        break;
+    }
+#undef USE_ARGS
+#undef USE
+    return ok;
+}
+
+/* True if `in` can replace an element of a list, or let other code do so. */
+bool rc_inst_may_change_list(const ir_inst_t *in) {
+    switch (in->op) {
+    case IR_LIST_SET:
+    case IR_CALL:
+    case IR_CALL_INDIRECT:
+    case IR_SPAWN:
+    case IR_JOIN:
+    case IR_JOIN_FRAME_ENTER:
+    case IR_JOIN_FRAME_EXIT:
+    case IR_SLEEP_MS:
         return true;
+    default:
+        return false;
     }
 }
 
@@ -128,107 +202,6 @@ bool rc_inst_may_clobber_slot(const ir_inst_t *in, ir_slot_id_t s) {
     case IR_REGION_EXIT:
     case IR_SCOPE_EXIT:
         return true;
-    default:
-        return false;
-    }
-}
-
-bool rc_inst_uses_val(const ir_fn_t *fn, const ir_inst_t *in, ir_val_t v) {
-    switch (in->op) {
-    case IR_STORE_SLOT:
-        return in->slot_op.val == v;
-    case IR_STRUCT_INIT:
-    case IR_TUPLE_INIT:
-        for (uint32_t k = 0; k < in->struct_init.arg_count; k++) {
-            if (fn->args.items[in->struct_init.arg_start + k] == v) return true;
-        }
-        return false;
-    case IR_LIST_NEW:
-        for (uint32_t k = 0; k < in->list_new.arg_count; k++) {
-            if (fn->args.items[in->list_new.arg_start + k] == v) return true;
-        }
-        return false;
-    case IR_CLOSURE_NEW:
-        for (uint32_t k = 0; k < in->closure_new.arg_count; k++) {
-            if (fn->args.items[in->closure_new.arg_start + k] == v) return true;
-        }
-        return false;
-    case IR_SPAWN:
-        for (uint32_t k = 0; k < in->spawn.arg_count; k++) {
-            if (fn->args.items[in->spawn.arg_start + k] == v) return true;
-        }
-        return false;
-    case IR_JOIN:
-        return in->unop.operand == v;
-    case IR_CALL_INDIRECT:
-        if (in->call_indirect.callee == v) return true;
-        for (uint32_t k = 0; k < in->call_indirect.arg_count; k++) {
-            if (fn->args.items[in->call_indirect.arg_start + k] == v) return true;
-        }
-        return false;
-    case IR_UNION_WRAP:
-    case IR_UNION_UNWRAP:
-        return in->union_op.operand == v;
-    case IR_UNION_TAG:
-    case IR_LIST_LEN:
-    case IR_STR_LEN:
-    case IR_STR_PARSE_INT:
-    case IR_STR_PARSE_FLOAT:
-    case IR_PRINT:
-    case IR_SLEEP_MS:
-        return in->unop.operand == v;
-    case IR_LIST_GET:
-    case IR_STR_GET:
-    case IR_LIST_PUSH:
-    case IR_BINOP:
-        return in->binop.lhs == v || in->binop.rhs == v;
-    case IR_STR_SLICE:
-        return in->str_slice.str == v || in->str_slice.start == v || in->str_slice.end == v;
-    case IR_STR_CASE:
-    case IR_STR_REPEAT:
-    case IR_STR_JOIN:
-        return in->str_alloc.a == v ||
-               (in->str_alloc.b != IR_VAL_NONE && in->str_alloc.b == v);
-    case IR_LIST_SET:
-        return in->list_set.list == v || in->list_set.index == v || in->list_set.val == v;
-    case IR_MAP_PUT:
-    case IR_MAP_GET:
-    case IR_MAP_REMOVE:
-    case IR_MAP_HAS:
-    case IR_MAP_LEN:
-    case IR_MAP_SEED:
-    case IR_MAP_HASH_KEY:
-    case IR_MAP_BUCKET_INDEX:
-    case IR_MAP_KEYS:
-    case IR_MAP_VALUES:
-    case IR_MAP_ENTRIES:
-        return in->map_op.map == v ||
-               (in->map_op.key != IR_VAL_NONE && in->map_op.key == v) ||
-               (in->map_op.val != IR_VAL_NONE && in->map_op.val == v);
-    case IR_RTCALL:
-        for (uint32_t k = 0; k < in->rtcall.nargs; k++) {
-            if (in->rtcall.args[k] == v) return true;
-        }
-        return false;
-    case IR_FIELD_GET:
-    case IR_TUPLE_GET:
-        return in->field_get.base == v;
-    case IR_CHECK:
-        return in->check.operand == v;
-    case IR_FIELD_SET:
-        return in->field_set.val == v;
-    case IR_STR_BUILD:
-        for (uint32_t k = 0; k < in->str_build.part_count; k++) {
-            ir_str_part_t p = fn->str_parts.items[in->str_build.part_start + k];
-            if (p.is_hole && p.val == v) return true;
-        }
-        return false;
-    case IR_CALL:
-        if (in->call.env == v) return true;
-        for (uint32_t k = 0; k < in->call.arg_count; k++) {
-            if (fn->args.items[in->call.arg_start + k] == v) return true;
-        }
-        return false;
     default:
         return false;
     }

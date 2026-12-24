@@ -63,31 +63,35 @@ $ search_all = (o, table, paths, patterns) {
       o.values.put('mode', 'count-matches')
     }
     o.values.put('threads', o.get('threads', util.env('RIPGREP_THREADS')))
+    $ threads = o.number('threads', 0)
+    ? threads > 0 {
+      os.limit_threads(threads)
+    }
     $ re = pattern.compile(o, patterns)
     $ p = print.make(o, paths, re)
     $ job = search.make(o, paths, re, p)
     $ w = walk.make(o, table)
-    ~ c = crew.make(job, p)
+    ~ c = crew.make(job, p, _)
     ? paths.len == 1 && paths[0] == '-' && job.in_parts {
-      ~ c.sum = crew.follow(job, p)
+      ~ c.out.sum = crew.follow(job, p)
     }
     : {
       ~ c = walk.visit_all(w, paths, c)
     }
     ~ c = c.wait(0)
     ? p.json {
-      io.write(json.summary(time.now_ns() - began, c.sum))
+      io.write(json.summary(time.now_ns() - began, c.out.sum))
     }
     : o.is_on('stats') && !files_only {
-      c.sum.print(time.now_ns() - began)
+      c.out.sum.print(time.now_ns() - began)
     }
-    ? c.sum.files == 0 && paths[0] == '' && job.loud && !c.failed && !files_only {
+    ? c.out.sum.files == 0 && paths[0] == '' && job.loud && !c.failed && !files_only {
       io.eprint(NOTHING_SEARCHED)
     }
-    ? c.failed && !(job.quiet && c.sum.matched) {
+    ? c.failed && !(job.quiet && c.out.sum.matched) {
       ^ 2
     }
-    ^ util.pick(c.sum.matched, 0, 1)
+    ^ util.pick(c.out.sum.matched, 0, 1)
   }
   ^ status
 }

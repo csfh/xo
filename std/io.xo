@@ -22,16 +22,10 @@ $ hold = () {
   runtime.io_hold()
 }
 
-; What was written since the last hold(), which it ends.
+; What was written since the last hold(), which it ends, as a list of texts to
+; write one after the other. Large strings are in it as they are, not copied.
 $ held = () {
-  | runtime.io_held() {
-    $ text {
-      ^ text
-    }
-    ! e {
-      ^ e
-    }
-  }
+  ^ runtime.io_held()
 }
 
 ; Writes a string and a newline to stderr.

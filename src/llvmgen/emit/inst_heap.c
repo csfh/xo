@@ -20,7 +20,7 @@
 #include "llvmgen/inline_list.h"
 
 /* A stack slot of type `ty` in the current function's entry block. */
-static LLVMValueRef entry_alloca(gen_t *g, LLVMTypeRef ty, const char *name) {
+LLVMValueRef lg_entry_alloca(gen_t *g, LLVMTypeRef ty, const char *name) {
     LLVMBasicBlockRef entry = LLVMGetEntryBasicBlock(g->cur_fn);
     LLVMValueRef first = LLVMGetFirstInstruction(entry);
     LLVMBuilderRef eb = LLVMCreateBuilderInContext(g->ctx);
@@ -42,15 +42,21 @@ static LLVMValueRef emit_rtcall(gen_t *g, const ir_inst_t *in) {
     LLVMTypeRef i64_ty = LLVMInt64TypeInContext(g->ctx);
     LLVMTypeRef str_ty = lg_llvm_str_type(g->ctx);
 
-    LLVMTypeRef params[2 * RTCALL_MAX_ARGS + 3];
-    LLVMValueRef args[2 * RTCALL_MAX_ARGS + 3];
+    LLVMTypeRef params[3 * RTCALL_MAX_ARGS + 3];
+    LLVMValueRef args[3 * RTCALL_MAX_ARGS + 3];
     unsigned n = 0;
     for (uint32_t i = 0; i < call->nargs; i++) {
         LLVMValueRef v = g->vals[in->rtcall.args[i]];
         if (call->args[i] == TYPE_STR) {
             params[n] = ptr_ty;
             args[n++] = LLVMBuildExtractValue(g->builder, v, 0, "rtp");
-            v = LLVMBuildExtractValue(g->builder, v, 1, "rtl");
+            params[n] = i64_ty;
+            args[n++] = LLVMBuildExtractValue(g->builder, v, 1, "rtl");
+            if (call->ret == RTCALL_UNIT) {
+                params[n] = ptr_ty;
+                args[n++] = LLVMBuildExtractValue(g->builder, v, 2, "rto");
+            }
+            continue;
         }
         params[n] = i64_ty;
         args[n++] = v;
@@ -69,13 +75,13 @@ static LLVMValueRef emit_rtcall(gen_t *g, const ir_inst_t *in) {
         args[n++] = lg_get_list_drop_fn(g, in->type);
     } else {
         if (call->ret == RTCALL_RES_LIST) {
-            list_slot = entry_alloca(g, ptr_ty, "rtlist");
+            list_slot = lg_entry_alloca(g, ptr_ty, "rtlist");
             params[n] = ptr_ty;
             args[n++] = lg_get_list_drop_fn(g, type_result_sig(g->ir->types, in->type)->ok);
             params[n] = ptr_ty;
             args[n++] = list_slot;
         }
-        str_slot = entry_alloca(g, str_ty, "rtstr");
+        str_slot = lg_entry_alloca(g, str_ty, "rtstr");
         params[n] = ptr_ty;
         args[n++] = str_slot;
     }
@@ -92,7 +98,7 @@ static LLVMValueRef emit_rtcall(gen_t *g, const ir_inst_t *in) {
     if (res_ty == nullptr) {
         return nullptr;
     }
-    LLVMValueRef res = entry_alloca(g, res_ty, "rtres");
+    LLVMValueRef res = lg_entry_alloca(g, res_ty, "rtres");
     LLVMBuildStore(g->builder, LLVMConstNull(res_ty), res);
     LLVMValueRef failed =
         LLVMBuildICmp(g->builder, LLVMIntEQ, ret, LLVMConstInt(i8_ty, 0, 0), "rterr");

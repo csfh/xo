@@ -22,6 +22,13 @@
 #include "llvmgen/llvmgen.h"
 
 /* Per-module lowering state. */
+/* Memory that holds a value for as long as its slot is not written again. */
+typedef struct lg_place_t {
+    LLVMValueRef addr; /* or NULL */
+    ir_slot_id_t slot;
+    uint32_t writes; /* to the slot before the value was read */
+} lg_place_t;
+
 typedef struct gen_t {
     arena_t *arena;
     const ir_module_t *ir;
@@ -62,6 +69,8 @@ typedef struct gen_t {
     LLVMValueRef *slots;         /* alloca per frame slot (or NULL if unused) */
     bool *slot_is_ptr;           /* true ONLY for synthetic IR_ALLOC i64/shape ptr slots */
     LLVMValueRef *vals;          /* LLVMValueRef per ir_val_t in current function */
+    lg_place_t *places;          /* where each value was read from */
+    uint32_t *slot_writes;       /* how often each slot was written so far */
     LLVMBasicBlockRef *blocks;   /* one LLVM basic block per ir_block_t */
     array_t(uint32_t) region_ids;
     array_t(LLVMValueRef) region_allocas;
@@ -199,6 +208,10 @@ LLVMValueRef lg_find_region_alloca(const gen_t *g, uint32_t scope_id);
 LLVMValueRef lg_find_join_frame_alloca(const gen_t *g, uint32_t frame_id);
 LLVMTargetDataRef lg_get_alloc_datalayout(gen_t *g);
 LLVMValueRef lg_idx_to_i64(gen_t *g, LLVMValueRef idx, type_id_t idx_ty);
+/* Whether a function gets the address of an argument, as copying it at each call
+ * takes time. The function must not write there, and the caller only later. */
+bool lg_passes_address(gen_t *g, type_id_t type);
+LLVMValueRef lg_entry_alloca(gen_t *g, LLVMTypeRef ty, const char *name);
 LLVMTypeRef lg_build_fn_type(gen_t *g, const ir_fn_t *fn);
 bool lg_declare_fn(gen_t *g, const ir_fn_t *fn);
 bool lg_emit_heap_inst(gen_t *g, const ir_fn_t *fn, const ir_inst_t *in, LLVMValueRef *out_val);

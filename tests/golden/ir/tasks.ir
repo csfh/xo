@@ -38,7 +38,7 @@ fn 0 <main>() -> unit
     join.frame.enter 0
     scope.enter 3
     %15 = load [i64] slot 1
-    retain [i64] %15
+    clear.slot [i64] slot 1
     %16 = spawn fn 3(%15) task(i64, never)
     release task(i64, never) %16
     %17 = load i64 slot 5

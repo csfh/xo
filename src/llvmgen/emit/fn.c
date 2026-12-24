@@ -21,6 +21,42 @@
 #include "llvmgen/inline_rc.h"
 #include "xo_rt.h"
 
+/* Lets the slots of large parameters and captures be the memory they come in, if
+ * the function does not write to them. */
+static bool use_given_places(gen_t *g, const ir_fn_t *fn) {
+    bool *written = arena_alloc_zeroed(g->arena, fn->slots.len + 1);
+    if (written == nullptr) {
+        g->oom = true;
+        return false;
+    }
+    for (size_t i = 0; i < fn->insts.len; i++) {
+        const ir_inst_t *in = &fn->insts.items[i];
+        if (in->op == IR_STORE_SLOT || in->op == IR_RELEASE_SLOT) {
+            written[in->slot_op.slot] = true;
+        } else if (in->op == IR_FIELD_SET) {
+            written[in->field_set.slot] = true;
+        }
+    }
+    LLVMTypeRef env_ty = fn->ncaptures > 0 ? lg_build_env_type(g, fn) : nullptr;
+    if (fn->ncaptures > 0 && env_ty == nullptr) {
+        return false;
+    }
+    for (uint32_t c = 0; c < fn->ncaptures; c++) {
+        ir_slot_id_t s = fn->captures[c];
+        if (!written[s] && !g->slot_is_ptr[s] && lg_passes_address(g, fn->slots.items[s].type)) {
+            g->slots[s] =
+                LLVMBuildStructGEP2(g->builder, env_ty, LLVMGetParam(g->cur_fn, 0), c, "capp");
+        }
+    }
+    for (uint32_t p = 0; p < fn->nparams; p++) {
+        ir_slot_id_t s = fn->params[p];
+        if (!written[s] && !g->slot_is_ptr[s] && lg_passes_address(g, fn->slots.items[s].type)) {
+            g->slots[s] = LLVMGetParam(g->cur_fn, p + (fn->ncaptures > 0 ? 1 : 0));
+        }
+    }
+    return true;
+}
+
 void lg_emit_fn(gen_t *g, const ir_fn_t *fn) {
     g->fn = fn;
     g->cur_fn = g->fn_vals[fn->id];
@@ -39,13 +75,16 @@ void lg_emit_fn(gen_t *g, const ir_fn_t *fn) {
     g->vals = fn->nvalues > 0
                   ? arena_alloc_zeroed(g->arena, (size_t)fn->nvalues * sizeof *g->vals)
                   : nullptr;
+    g->places = arena_alloc_zeroed(g->arena, ((size_t)fn->nvalues + 1) * sizeof *g->places);
+    g->slot_writes = arena_alloc_zeroed(g->arena, (fn->slots.len + 1) * sizeof *g->slot_writes);
     g->blocks = arena_alloc_zeroed(g->arena, fn->blocks.len * sizeof *g->blocks);
     g->region_ids.len = 0;
     g->region_allocas.len = 0;
     g->join_frame_ids.len = 0;
     g->join_frame_allocas.len = 0;
     if ((fn->slots.len > 0 && (g->slots == nullptr || g->slot_is_ptr == nullptr)) ||
-        (fn->nvalues > 0 && g->vals == nullptr) || g->blocks == nullptr) {
+        (fn->nvalues > 0 && g->vals == nullptr) || g->places == nullptr ||
+        g->slot_writes == nullptr || g->blocks == nullptr) {
         g->oom = true;
         return;
     }
@@ -101,8 +140,14 @@ void lg_emit_fn(gen_t *g, const ir_fn_t *fn) {
     }
     LLVMPositionBuilderAtEnd(g->builder, g->blocks[0]);
 
+    if (!use_given_places(g, fn)) {
+        return;
+    }
     for (size_t s = 0; s < fn->slots.len; s++) {
         type_id_t st = fn->slots.items[s].type;
+        if (g->slots[s] != nullptr) {
+            continue;
+        }
         if (st == TYPE_NONE || st == TYPE_UNIT || type_is_sentinel(st)) {
             continue;
         }
@@ -191,7 +236,7 @@ void lg_emit_fn(gen_t *g, const ir_fn_t *fn) {
         }
         for (uint32_t c = 0; c < fn->ncaptures; c++) {
             ir_slot_id_t sl = fn->captures[c];
-            if (g->slots[sl] == nullptr) {
+            if (g->slots[sl] == nullptr || LLVMIsAAllocaInst(g->slots[sl]) == nullptr) {
                 continue;
             }
             LLVMTypeRef cty = lg_llvm_type_of(g, fn->slots.items[sl].type);
@@ -203,8 +248,13 @@ void lg_emit_fn(gen_t *g, const ir_fn_t *fn) {
     }
     for (uint32_t p = 0; p < fn->nparams; p++) {
         ir_slot_id_t sl = fn->params[p];
-        if (g->slots[sl] != nullptr) {
-            LLVMBuildStore(g->builder, LLVMGetParam(g->cur_fn, param_base + p), g->slots[sl]);
+        if (g->slots[sl] != nullptr && LLVMIsAAllocaInst(g->slots[sl]) != nullptr) {
+            LLVMValueRef given = LLVMGetParam(g->cur_fn, param_base + p);
+            type_id_t type = fn->slots.items[sl].type;
+            if (lg_passes_address(g, type)) {
+                given = LLVMBuildLoad2(g->builder, lg_llvm_type_of(g, type), given, "given");
+            }
+            LLVMBuildStore(g->builder, given, g->slots[sl]);
         }
     }
 

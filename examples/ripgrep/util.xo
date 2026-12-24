@@ -14,11 +14,17 @@ $ empty = (sample) {
 }
 
 $ ints = () {
-  ^ empty([0])
+  ? _ {
+    ^ [0]
+  }
+  ^ []
 }
 
 $ strs = () {
-  ^ empty([''])
+  ? _ {
+    ^ ['']
+  }
+  ^ []
 }
 
 $ has = (xs, x) {
@@ -71,11 +77,7 @@ $ index_of = (s, byte, from, end) {
 
 ; Where the line that holds t[at], or ends there, starts.
 $ line_start = (t, end_byte, at, start) {
-  ~ i = at
-  * i > start && <i64> (t[i - 1]) != end_byte {
-    ~ i = i - 1
-  }
-  ^ i
+  ^ max(or(str.find_last_byte(t, end_byte, at), -1) + 1, start)
 }
 
 ; The end of the line `n` lines on from the one that starts at `from`.

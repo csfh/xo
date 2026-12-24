@@ -1,0 +1,112 @@
+; Shapes too large to copy at each call: what a function does to its parameter
+; does not show in the caller, and what the caller does later not in the callee.
+/ std/io
+/ std/os
+
+% point {
+  ~ x
+  ~ y
+}
+
+% big {
+  ~ a
+  ~ b
+  ~ c
+  ~ name
+  ~ d
+  ~ at
+  ~ list
+  ~ e
+  ~ f
+}
+
+@ big {
+  $ show = () {
+    ^ "{.a} {.b} {.c} {.name} {.d} ({.at.x},{.at.y}) {.list.len} {.e} {.f}"
+  }
+
+  $ renamed = (name) {
+    ~ .name = name
+    ~ .at.x = .at.x + 100
+  }
+
+  $ both = (other) {
+    ^ .show() + ' | ' + other.show()
+  }
+}
+
+$ make = (n) {
+  ^ big{ a: n, b: n + 1, c: n + 2, name: "n{n}", d: 1.5, at: point{ x: n, y: -n }, list: [n, n], e: |, f: n * 2 }
+}
+
+$ changes = (s) {
+  ~ s.a = 1000
+  ~ s.name = s.name + '!'
+  ^ s
+}
+
+$ replaces = (s, other) {
+  ~ s = other
+  ^ s.show()
+}
+
+$ deep = (s, n) {
+  ? n == 0 {
+    ^ s.show()
+  }
+  ~ next = s
+  ~ next.a = s.a + 1
+  ^ deep(next, n - 1)
+}
+
+; Calls `f` with a shape and changes its own before using what came back.
+$ through = (f, s) {
+  ~ mine = s
+  $ got = f(mine)
+  ~ mine.b = 77
+  ^ got + ' | ' + mine.show()
+}
+
+os.limit_threads(2)
+~ one = make(1)
+$ two = make(20)
+io.print(one.show())
+io.print(changes(one).show())
+io.print(one.show())
+io.print(one.renamed('new').show())
+io.print(one.both(one))
+io.print(one.both(two))
+io.print(replaces(one, two))
+io.print(deep(one, 5))
+
+; The first argument is read before the second changes the variable.
+$ old = one
+~ one = changes(one)
+io.print(old.both(one))
+~ one.at.y = 5
+~ one.list[] = 3
+io.print(old.both(one))
+
+; Through closures that take one and that hold one.
+$ holding = (s) {
+  ^ s.show() + two.name
+}
+io.print(through(holding, one))
+~ all = [one, two, make(3)]
+* s: all {
+  io.print(s.renamed('item').show())
+}
+~ all[1] = all[0].renamed('moved')
+io.print(all[1].both(all[0]))
+
+; In a task.
++ h = deep(two, 3)
+- told = h
+io.print(told)
+
+; Tuples are passed in the same way.
+$ sum = (t) {
+  $ (a, b, c, d, e, f, g, h, i, j) = t
+  ^ a + b + c + d + e + f + g + h + i + j
+}
+io.print(sum((1, 2, 3, 4, 5, 6, 7, 8, 9, 10)))

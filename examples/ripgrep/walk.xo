@@ -327,14 +327,22 @@ $ read = (w, dir) {
   ^ out
 }
 
+; A list for tasks, without starting one.
+$ no_tasks = () {
+  ? _ {
+    + none = no_listing()
+    ^ [none]
+  }
+  ^ []
+}
+
 ; Gives the files in a listing and under its places to `sink`, with
 ; sink.add(files) and sink.complain(errors, notes), which return the sink to go
 ; on with. Stops once sink.is_done().
 $ visit = (w, roots, start) {
   ~ sink = start
   ~ found = roots
-  + none = read(w, place{ path: '', real: '', scopes: no_scopes(), depth: 0, trail: util.strs() })
-  ~ tasks = util.empty([none])
+  ~ tasks = no_tasks()
   ~ joined = 0
   * {
     * p: found.places {

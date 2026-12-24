@@ -8,9 +8,9 @@ $ shout = (n) {
     io.print("task {n}")
     io.hold()
     io.write('in')
-    $ inner = io.held()
+    $ inner = str.join(io.held(), '')
     io.write_range("[{inner}ner]\n", 0, 99)
-    ^ io.held()
+    ^ str.join(io.held(), '')
   }
   ^ h
 }
@@ -24,8 +24,16 @@ io.hold()
   - text = h
   io.write(str.to_upper(text))
 }
-$ all = io.held()
+$ all = str.join(io.held(), '')
 io.print(all.len)
 io.write(all)
 io.hold()
-io.print('' == io.held())
+io.print(io.held().len)
+; A large string is one of the texts.
+$ large = str.repeat('0123456789', 10000)
+io.hold()
+io.write('<')
+io.write_range(large, 10, large.len)
+io.write('>')
+$ texts = io.held()
+io.print("{texts.len} {texts[1].len} {str.join(texts, '') == '<' + str.cut(large, 10, large.len) + '>'}")

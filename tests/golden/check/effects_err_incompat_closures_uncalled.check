@@ -1,19 +1,19 @@
 instance 0 <main>() -> unit
-  #7 bind_item: fn#9 $ sym 20 div slot 13:10
+  #7 bind_item: fn#9 $ sym 18 div slot 11:10
   #9 function: fn#9
-  #25 bind_item: fn#27 $ sym 21 mk slot 13:11
+  #25 bind_item: fn#27 $ sym 19 mk slot 11:11
   #27 function: fn#27
-  #62 ident: fn#27 sym 21 mk
+  #62 ident: fn#27 sym 19 mk
   #63 call: <error> -> instance 1
   #64 number: i64
-  #66 ident: <error> param sym 29 f slot 21:12
+  #66 ident: <error> param sym 27 f slot 19:12
   #70 field: fn#90
   #72 call: unit -> instance 3
   #73 string: str
-  #75 ident: str param sym 30 e slot 22:13
+  #75 ident: str param sym 28 e slot 20:13
   #79 field: fn#90
   #81 call: unit -> instance 3
-  #82 ident: str sym 30 e
+  #82 ident: str sym 28 e
   #88 bind_item: fn#90 $ sym 1 print slot 0:0
   #90 function: fn#90
   #100 bind_item: fn#102 $ sym 2 write slot 0:1
@@ -24,39 +24,39 @@ instance 0 <main>() -> unit
   #136 function: fn#136
   #144 bind_item: fn#146 $ sym 5 held slot 0:4
   #146 function: fn#146
-  #164 bind_item: fn#166 $ sym 6 eprint slot 0:5
-  #166 function: fn#166
-  #185 bind_item: fn#187 $ sym 7 read slot 0:6
+  #154 bind_item: fn#156 $ sym 6 eprint slot 0:5
+  #156 function: fn#156
+  #175 bind_item: fn#177 $ sym 7 read slot 0:6
+  #177 function: fn#177
+  #185 bind_item: fn#187 $ sym 8 read_lines slot 0:7
   #187 function: fn#187
-  #195 bind_item: fn#197 $ sym 8 read_lines slot 0:7
+  #195 bind_item: fn#197 $ sym 9 is_stdin_tty slot 0:8
   #197 function: fn#197
-  #205 bind_item: fn#207 $ sym 9 is_stdin_tty slot 0:8
-  #207 function: fn#207
-  #218 bind_item: fn#220 $ sym 10 is_stdout_tty slot 0:9
-  #220 function: fn#220
+  #208 bind_item: fn#210 $ sym 10 is_stdout_tty slot 0:9
+  #210 function: fn#210
 instance 1 mk(i64) -> <error>
-  #28 ident: i64 param sym 24 n slot 16:0
-  #30 effect: <error> $ sym 28 out slot 16:2
-  #34 bind_item: i64 $ sym 25 q slot 17:1
-  #36 ident: fn#9 sym 20 div
+  #28 ident: i64 param sym 22 n slot 14:0
+  #30 effect: <error> $ sym 26 out slot 14:2
+  #34 bind_item: i64 $ sym 23 q slot 15:1
+  #36 ident: fn#9 sym 18 div
   #37 call: result(i64, str) -> instance 2
   #38 number: i64
-  #39 ident: i64 sym 24 n
-  #41 ident: i64 sym 25 q
+  #39 ident: i64 sym 22 n
+  #41 ident: i64 sym 23 q
   #42 number: i64
   #43 binary: bool
   #46 function: fn#46
   #54 function: fn#54
-  #60 ident: <error> sym 28 out
+  #60 ident: <error> sym 26 out
 instance 2 div(i64, i64) -> result(i64, str)
-  #10 ident: i64 param sym 22 a slot 14:0
-  #11 ident: i64 param sym 23 b slot 14:1
-  #14 ident: i64 sym 23 b
+  #10 ident: i64 param sym 20 a slot 12:0
+  #11 ident: i64 param sym 21 b slot 12:1
+  #14 ident: i64 sym 21 b
   #15 number: i64
   #16 binary: bool
   #19 string: str
-  #21 ident: i64 sym 22 a
-  #22 ident: i64 sym 23 b
+  #21 ident: i64 sym 20 a
+  #22 ident: i64 sym 21 b
   #23 binary: i64
 instance 3 print(str) -> unit
   #91 ident: str param sym 11 x slot 1:0

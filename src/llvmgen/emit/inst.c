@@ -28,6 +28,51 @@ void llvmgen_fn_symbol(const uint8_t hash[XO_BLAKE3_OUT_LEN], char buf[70]) {
     xo_blake3_hex(hash, buf + 5);
 }
 
+static uint32_t count_parts(LLVMTypeRef ty) {
+    if (LLVMGetTypeKind(ty) != LLVMStructTypeKind) {
+        return 1;
+    }
+    uint32_t n = 0;
+    for (unsigned i = 0; i < LLVMCountStructElementTypes(ty); i++) {
+        n += count_parts(LLVMStructGetTypeAtIndex(ty, i));
+    }
+    return n;
+}
+
+bool lg_passes_address(gen_t *g, type_id_t type) {
+    static constexpr uint32_t MAX_PARTS = 8;
+    if (!type_is_shape(g->ir->types, type) && !type_is_tuple(g->ir->types, type)) {
+        return false;
+    }
+    LLVMTypeRef ty = lg_llvm_type_of(g, type);
+    return ty != nullptr && count_parts(ty) > MAX_PARTS;
+}
+
+/* Where a value still is in memory, or NULL. */
+static LLVMValueRef place_of(const gen_t *g, ir_val_t v) {
+    const lg_place_t *p = &g->places[v];
+    return p->addr != nullptr && g->slot_writes[p->slot] == p->writes ? p->addr : nullptr;
+}
+
+/* A part of a large value, read alone if the value is still in memory. */
+static LLVMValueRef emit_part(gen_t *g, const ir_inst_t *in, LLVMTypeRef base_ty,
+                              const char *name) {
+    LLVMValueRef at = place_of(g, in->field_get.base);
+    uint32_t index = in->field_get.field_index;
+    if (at == nullptr) {
+        return LLVMBuildExtractValue(g->builder, g->vals[in->field_get.base], index, name);
+    }
+    LLVMValueRef part = LLVMBuildStructGEP2(g->builder, base_ty, at, index, "partp");
+    g->places[in->result] = g->places[in->field_get.base];
+    g->places[in->result].addr = part;
+    return LLVMBuildLoad2(g->builder, lg_llvm_type_of(g, in->type), part, name);
+}
+
+static void add_param_attr(gen_t *g, LLVMValueRef fn, unsigned param, const char *name) {
+    unsigned kind = LLVMGetEnumAttributeKindForName(name, strlen(name));
+    LLVMAddAttributeAtIndex(fn, param + 1, LLVMCreateEnumAttribute(g->ctx, kind, 0));
+}
+
 LLVMTypeRef lg_build_fn_type(gen_t *g, const ir_fn_t *fn) {
     LLVMTypeRef ret_ty = lg_llvm_type_of(g, fn->return_type);
     if (ret_ty == nullptr) {
@@ -47,7 +92,8 @@ LLVMTypeRef lg_build_fn_type(gen_t *g, const ir_fn_t *fn) {
         }
         for (uint32_t i = 0; i < fn->nparams; i++) {
             type_id_t pt = fn->slots.items[fn->params[i]].type;
-            param_tys[base + i] = lg_llvm_type_of(g, pt);
+            param_tys[base + i] = lg_passes_address(g, pt) ? LLVMPointerTypeInContext(g->ctx, 0)
+                                                           : lg_llvm_type_of(g, pt);
             if (param_tys[base + i] == nullptr) {
                 return nullptr;
             }
@@ -75,6 +121,14 @@ bool lg_declare_fn(gen_t *g, const ir_fn_t *fn) {
     if (llvm_fn == nullptr) {
         llvm_fn = LLVMAddFunction(g->mod, name, fn_ty);
         LLVMSetLinkage(llvm_fn, LLVMExternalLinkage);
+        for (uint32_t i = 0; i < fn->nparams; i++) {
+            if (lg_passes_address(g, fn->slots.items[fn->params[i]].type)) {
+                unsigned param = i + (fn->ncaptures > 0 ? 1 : 0);
+                add_param_attr(g, llvm_fn, param, "noalias");
+                add_param_attr(g, llvm_fn, param, "readonly");
+                add_param_attr(g, llvm_fn, param, "captures"); /* 0: none of it */
+            }
+        }
     }
     g->fn_types[fn->id] = fn_ty;
     g->fn_vals[fn->id] = llvm_fn;
@@ -254,12 +308,15 @@ void lg_emit_ir_inst(gen_t *g, const ir_inst_t *in) {
         return;
     case IR_RELEASE_SLOT: {
         LLVMValueRef slot_ptr = g->slots[in->slot_op.slot];
+        g->slot_writes[in->slot_op.slot]++;
         if (slot_ptr != nullptr) {
             LLVMTypeRef sty = lg_llvm_type_of(g, in->aux_type);
-            LLVMValueRef old = LLVMBuildLoad2(g->builder, sty, slot_ptr, "old");
-            lg_emit_rc_op_raw(g->ctx, g->mod, g->builder, g->ir->types, g->ir->shapes,
-                              g->ir->shape_field_types, g->ir->cap_fn_nodes, g->ir->n_cap_fn_nodes,
-                              in->aux_type, old, false);
+            if ((in->flags & IR_F_MOVED) == 0) {
+                LLVMValueRef old = LLVMBuildLoad2(g->builder, sty, slot_ptr, "old");
+                lg_emit_rc_op_raw(g->ctx, g->mod, g->builder, g->ir->types, g->ir->shapes,
+                                  g->ir->shape_field_types, g->ir->cap_fn_nodes, g->ir->n_cap_fn_nodes,
+                                  in->aux_type, old, false);
+            }
             LLVMBuildStore(g->builder, LLVMConstNull(sty), slot_ptr);
         }
         return;
@@ -285,10 +342,18 @@ void lg_emit_ir_inst(gen_t *g, const ir_inst_t *in) {
         bool is_recv = fn->slots.items[in->slot_op.slot].is_receiver;
         out = LLVMBuildLoad2(g->builder, load_ty, g->slots[in->slot_op.slot],
                              is_recv ? "self" : "load");
+        if (lg_passes_address(g, in->type) && !g->slot_is_ptr[in->slot_op.slot]) {
+            g->places[in->result] = (lg_place_t){
+                .addr = g->slots[in->slot_op.slot],
+                .slot = in->slot_op.slot,
+                .writes = g->slot_writes[in->slot_op.slot],
+            };
+        }
         break;
     }
     case IR_STORE_SLOT: {
         LLVMValueRef ptr = g->slots[in->slot_op.slot];
+        g->slot_writes[in->slot_op.slot]++;
         if (ptr != nullptr) {
             LLVMBuildStore(g->builder, g->vals[in->slot_op.val], ptr);
         }
@@ -305,8 +370,7 @@ void lg_emit_ir_inst(gen_t *g, const ir_inst_t *in) {
         break;
     }
     case IR_TUPLE_GET:
-        out = LLVMBuildExtractValue(g->builder, g->vals[in->field_get.base],
-                                    in->field_get.field_index, "tfld");
+        out = emit_part(g, in, lg_llvm_type_of(g, in->aux_type), "tfld");
         break;
     case IR_STRUCT_INIT: {
         LLVMTypeRef st_ty = g->shape_types[in->struct_init.shape];
@@ -320,12 +384,12 @@ void lg_emit_ir_inst(gen_t *g, const ir_inst_t *in) {
     }
     case IR_FIELD_GET: {
         bool is_recv = fn->is_method && in->field_get.shape == fn->shape;
-        out = LLVMBuildExtractValue(g->builder, g->vals[in->field_get.base],
-                                    in->field_get.field_index, is_recv ? "rfld" : "fld");
+        out = emit_part(g, in, g->shape_types[in->field_get.shape], is_recv ? "rfld" : "fld");
         break;
     }
     case IR_FIELD_SET: {
         LLVMValueRef ptr = g->slots[in->field_set.slot];
+        g->slot_writes[in->field_set.slot]++;
         type_id_t cur_ty = fn->slots.items[in->field_set.slot].type;
         for (uint32_t p = 0; p < in->field_set.path_len; p++) {
             shape_id_t sid = type_shape_id(g->ir->types, cur_ty);
@@ -372,7 +436,17 @@ void lg_emit_ir_inst(gen_t *g, const ir_inst_t *in) {
                 args[0] = LLVMBuildExtractValue(g->builder, g->vals[in->call.env], 1, "calle");
             }
             for (uint32_t i = 0; i < in->call.arg_count; i++) {
-                args[env_argc + i] = g->vals[fn->args.items[in->call.arg_start + i]];
+                ir_val_t v = fn->args.items[in->call.arg_start + i];
+                type_id_t type = callee->slots.items[callee->params[i]].type;
+                LLVMValueRef arg = g->vals[v];
+                if (lg_passes_address(g, type)) {
+                    arg = place_of(g, v);
+                    if (arg == nullptr) {
+                        arg = lg_entry_alloca(g, lg_llvm_type_of(g, type), "arg");
+                        LLVMBuildStore(g->builder, g->vals[v], arg);
+                    }
+                }
+                args[env_argc + i] = arg;
             }
         }
         const char *name = in->type == TYPE_UNIT ? "" : "call";

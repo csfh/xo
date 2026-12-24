@@ -311,11 +311,14 @@ The rules it enforces:
   an outer scope or across a loop, passed to an escaping parameter, or
   containers receiving RC-capable elements) promote to `xo_rc_alloc`. For
   values that may be RC-owned, the compiler inserts explicit `retain`,
-  `release`, and `release.slot` IR instructions: producers yield 1 owned ref,
-  loads/field gets/list gets retain, calls transfer argument ownership to the
-  callee (which releases parameters on exit), returns transfer ownership to
+  `release`, `release.slot`, and `clear.slot` IR instructions
+  (`src/ir/rc/rc.c`): producers yield 1 owned ref, and what is read from a
+  slot, field, or list is only borrowed until something keeps it. The last read
+  of a slot moves its ref out and clears the slot, returns transfer ownership to
   the caller, overwrites release the old value, and scope exits release owned
-  RC slots (zeroed on entry and on release to prevent double-frees).
+  RC slots (zeroed on entry and on release to prevent double-frees). Memory for
+  these values comes from `runtime/xo_heap.c`, where each thread keeps what it
+  frees, since tasks often free what another thread allocated.
 - Modules (`/` import, `\` export): each import binds its last path segment
   (`/ std/io` binds `io`, `/ ./math` binds `math`). Relative imports resolve to
   `<path>.xo` or a directory module (sorted `*.xo` files with unioned exports).
@@ -325,12 +328,12 @@ The rules it enforces:
   and embedded via C23 `#embed` (override with `XO_STD_DIR`). `std/str` exports
   `from`, `len`, `is_empty`, `cat`, `contains`, `starts_with`, `ends_with`,
   `get`, `slice`, `trim`, `to_lower`, `to_upper`, `split`, `replace`, `join`,
-  `repeat`, `parse_int`, `parse_float`, `find`, `find_byte`, `count_byte`, `cut`,
+  `repeat`, `parse_int`, `parse_float`, `find`, `find_byte`, `find_last_byte`, `count_byte`, `cut`,
   `of_byte`, and `decode`.
   `std/io` also writes without a newline (`write`, `write_range`), writes to
   stderr (`eprint`), reads stdin (`read`, `read_lines`), and collects what a task
   writes (`hold`, `held`); `std/os` has `args`,
-  `env`, and `run`; `std/fs` has `read`, `read_upto`, `map`, `list`, `kind`,
+  `env`, `run`, and `limit_threads`; `std/fs` has `read`, `read_upto`, `map`, `list`, `kind`,
   `stat`, and `real`, whose failures are `result` errors. `std/regex` has
   `compile`, `has`, `find`, `find_all`, `lines`, `replace`, and more on top of
   the engine in `runtime/regex/`, in the syntax of Perl. These are rows of one
@@ -353,7 +356,7 @@ The rules it enforces:
   to the nearest enclosing effect block, as a `!` (or bare `^` for `option`) of
   the enclosing function, or to stderr with exit status 1 at the top level.
 - `+` spawn and `-` join tasks run concurrently on a lazy pthread worker pool
-  (`min(online CPUs, 12)`, bounded queue with inline helping to avoid deadlock):
+  (`min(online CPUs, 16)`, bounded queue with inline helping to avoid deadlock):
   - Spawn forms: `+ name = { ... }`, `+ name = () { ... }`,
     `+ name = () [caps] { ... }`, `+ name = f(args)` / `+ name = obj.m(args)`,
     and their unbound forms (`+ { ... }`, `+ f(args)`, etc.). Call-body
@@ -568,7 +571,7 @@ src/syntax/    `lexer/{lexer,scan}`, `parser/{parser,nodes,expr,stmt}`, and `ast
 src/types/     `types/{types,literal,string}`, `rtcall`, `scope/{table,expr,const,stmt,scope,interp,reach,shapes}`, `check/{sym,expr,expr_list,stmt,specialize,diag,interp,print,shapes,methods,check}` (umbrella headers stay at `src/types/{types,scope,check}.h`)
 src/ir/        `ir/{types,inst,module}.h` (re-exported by `ir.h`), `lower/`, `region/`, `rc/`, `borrow`, `presize`, `inline/`, `bounds/`, `hash/`, `verify/`, and `print`
 src/llvmgen/   `emit/{types,inst,inst_heap,inst_map,fn,object}`, `ops`, `print/{fmt,compound}`, `inline_list`, `inline_rc`, `jit/{jit,exec}`, `hotswap/{slots,reload,hotswap}`, and `aot`
-runtime/       standalone C23 runtime (`xo_print`, `xo_alloc`, `xo_list`, `xo_map`, `xo_strbuf`, `xo_mem`, `xo_rt_hotswap`, `xo_task`, `xo_sys`, public `xo_rt.h`), and `regex/`: `parse`, `compile`, `finder` (prefilters), `dfa`, `vm`, `unicode` with `tables.h` (written by `tables.pl`), and `regex` (the calls of `std/regex`)
+runtime/       standalone C23 runtime (`xo_print`, `xo_alloc`, `xo_heap`, `xo_list`, `xo_map`, `xo_strbuf`, `xo_mem`, `xo_rt_hotswap`, `xo_task`, `xo_sys`, public `xo_rt.h`), and `regex/`: `parse`, `compile`, `finder` (prefilters), `dfa`, `vm`, `unicode` with `tables.h` (written by `tables.pl`), and `regex` (the calls of `std/regex`)
 tests/unit/    unit tests mirroring every `.c` file under `src/` and `runtime/` (`tests/unit/<dir>/<name>.c`)
 tests/golden/  golden test suites and fixtures (`lex`, `parse`, `check`, `ir`, `emit`, `run`, `verify`, `*.sh`)
 tests/         shared harness (`test.h`, `run_suites.sh`) and CLI/cache/watch/mem_limit/verify integration tests (`{cli,cache,watch,mem_limit,verify,ripgrep}.sh`); the verify ones that need a solver are skipped without `z3`
