@@ -1,0 +1,108 @@
+; pattern.xo - Turns the patterns and the flags about them into one regex.
+
+/ std/fs
+/ std/io
+/ std/regex
+/ std/str
+/ ./util
+
+$ read_file = (path) {
+  ? path == '-' {
+    ^ io.read()
+  }
+  ^ fs.read(path)
+}
+
+; The lines of a file that a flag names; stdin is -.
+$ read_lines = (path, end_byte) {
+  | read_file(path) {
+    $ text {
+      ^ util.lines(text, end_byte)
+    }
+    ! e {
+      ! "{path}: {e}"
+    }
+  }
+}
+
+$ name_of = (path, stdin) {
+  ? path == '-' {
+    ^ stdin
+  }
+  ^ path
+}
+
+; The patterns of -e and -f.
+$ given = (o) {
+  ~ out = o.all('regexp')
+  * file: o.all('file') {
+    & {
+      $ lines = read_lines(file, 10)
+      * i: 0..lines.len - 1 {
+        ? !util.is_utf8(lines[i]) {
+          ! "{name_of(file, '<stdin>')}:{i + 1}: found invalid UTF-8 in pattern (disable Unicode mode and use hex escape sequences to match arbitrary bytes in a pattern, e.g., '(?-u)\\xFF')"
+        }
+        ~ out[] = lines[i]
+      }
+    }
+  }
+  ^ out
+}
+
+; Whether a pattern has a capital, other than in escapes and group names.
+$ has_capital = (patterns, fixed) {
+  & found = {
+    $ other = regex.compile('\\[pP]\{.*?\}|\\.|\(\?P?<\w+>', 's')
+    $ capital = regex.compile('\p{Lu}', '')
+    * p: patterns {
+      ~ text = p
+      ? !fixed {
+        ~ text = regex.replace(other, p, '')
+      }
+      ? regex.has(capital, text, 0) {
+        ^ |
+      }
+    }
+    ^ _
+  }
+  ^ util.or(found, _)
+}
+
+; `patterns` as one.
+$ combine = (o, patterns) {
+  ~ parts = util.strs()
+  * p: patterns {
+    ~ parts[] = "(?:{util.pick(o.is_on('fixed-strings'), regex.escape(p), p)})"
+  }
+  $ any = str.join(parts, '|')
+  | o.get('whole', '') {
+    'line' {
+      ^ "^(?:{any})$"
+    }
+    'word' {
+      ^ "(?<!\\w)(?:{any})(?!\\w)"
+    }
+    : {
+      ^ any
+    }
+  }
+}
+
+; The letters for regex.compile().
+$ flags_of = (o, patterns) {
+  $ case = o.get('case', 'keep')
+  $ fold = case == 'ignore' || case == 'smart' && !has_capital(patterns, o.is_on('fixed-strings'))
+  $ many = util.pick(o.is_on('multiline-dotall'), 's', '')
+  $ end = o.get('line-end', '')
+  ^ 'm' + util.pick(fold, 'i', '') + util.pick(o.is_on('multiline'), many, 'l') + util.pick(o.keeps('unicode'), '', 'u') + util.pick(end == 'crlf', 'R', '') + util.pick(end == 'nul', '0', '')
+}
+
+; The regex to search for: result(regex, str).
+$ compile = (o, patterns) {
+  ? patterns.len == 0 {
+    ^ regex.compile('[^\d\D]', '') ; matches nothing
+  }
+  ^ regex.compile(combine(o, patterns), flags_of(o, patterns))
+}
+
+\ given, compile, name_of, read_file, read_lines

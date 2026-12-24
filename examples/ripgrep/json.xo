@@ -1,0 +1,98 @@
+; json.xo - The messages of --json, one a line.
+
+/ std/regex
+/ std/str
+/ ./util
+
+# BASE64 = 'ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/'
+
+$ base64 = (text) {
+  ~ out = ''
+  ~ i = 0
+  * i < text.len {
+    ~ n = 0
+    * k: 0..2 {
+      ~ n = n << 8
+      ? i + k < text.len {
+        ~ n = n | <i64> (text[i + k])
+      }
+    }
+    * k: 0..3 {
+      ? i + k > text.len {
+        ~ out = out + '='
+      }
+      : {
+        $ digit = n >> (18 - k * 6) & 63
+        ~ out = out + str.cut(BASE64, digit, digit + 1)
+      }
+    }
+    ~ i = i + 3
+  }
+  ^ out
+}
+
+; A string literal.
+$ quote = (text) {
+  ~ out = '"'
+  ~ from = 0
+  * i: 0..text.len - 1 {
+    $ b = <i64> (text[i])
+    ? b >= 32 && b != 34 && b != 92 {
+      >
+    }
+    ~ out = out + str.cut(text, from, i)
+    ~ from = i + 1
+    $ k = util.index_of("\"\\\x08\t\n\x0c\r", b, 0, 7)
+    ~ out = out + util.pick(k < 7, "\\" + str.cut('"\btnfr', k, k + 1), '\u00' + util.hex(b))
+  }
+  ^ out + str.cut(text, from, text.len) + '"'
+}
+
+; Text, or bytes in base64 when it is not UTF-8.
+$ data = (text) {
+  ? util.is_utf8(text) {
+    ^ "\{\"text\":{quote(text)}\}"
+  }
+  ^ "\{\"bytes\":\"{base64(text)}\"\}"
+}
+
+$ begin = (path) {
+  ^ "\{\"type\":\"begin\",\"data\":\{\"path\":{data(path)}\}\}\n"
+}
+
+; A hit or line of context: the lines at start..end of the text of `f` with
+; matches[first..last).
+$ lines = (kind, path, f, start, end, first, last, step, template, replace, number) {
+  ~ found = util.strs()
+  * i: 0..(last - first) / step - 1 {
+    $ at = first + i * step
+    $ from = f.matches[at]
+    $ to = f.matches[at + 1]
+    ~ by = ''
+    ? replace {
+      ~ by = "\"replacement\":{data(regex.fill(template, f.text, f.matches, at))},"
+    }
+    ~ found[] = "\{\"match\":{data(str.cut(f.text, from, to))},{by}\"start\":{from - start},\"end\":{to - start}\}"
+  }
+  $ text = data(str.cut(f.text, start, end + 1))
+  ^ "\{\"type\":\"{kind}\",\"data\":\{\"path\":{data(path)},\"lines\":{text},\"line_number\":{number},\"absolute_offset\":{start},\"submatches\":[{str.join(found, ',')}]\}\}\n"
+}
+
+$ seconds = (ns) {
+  $ us = (ns + 500) / 1000
+  ^ "{us / 1000000}.{util.padded(us % 1000000, 6)}"
+}
+
+$ end = (path, nul, stats) {
+  ~ offset = 'null'
+  ? nul >= 0 {
+    ~ offset = "{nul}"
+  }
+  ^ "\{\"type\":\"end\",\"data\":\{\"path\":{data(path)},\"binary_offset\":{offset},\"stats\":\{\"elapsed\":\{\"secs\":{stats.spent / 1000000000},\"nanos\":{stats.spent % 1000000000},\"human\":\"{seconds(stats.spent)}s\"\},\"searches\":1,\"searches_with_match\":1,\"bytes_searched\":{stats.searched},\"bytes_printed\":{stats.printed},\"matched_lines\":{stats.lines},\"matches\":{stats.matches}\}\}\}\n"
+}
+
+$ summary = (total, stats) {
+  ^ "\{\"data\":\{\"elapsed_total\":\{\"human\":\"{seconds(total)}s\",\"nanos\":{total % 1000000000},\"secs\":{total / 1000000000}\},\"stats\":\{\"bytes_printed\":{stats.printed},\"bytes_searched\":{stats.searched},\"elapsed\":\{\"human\":\"{seconds(stats.spent)}s\",\"nanos\":{stats.spent % 1000000000},\"secs\":{stats.spent / 1000000000}\},\"matched_lines\":{stats.lines},\"matches\":{stats.matches},\"searches\":{stats.files},\"searches_with_match\":{stats.with_match}\}\},\"type\":\"summary\"\}\n"
+}
+
+\ begin, lines, end, summary, seconds

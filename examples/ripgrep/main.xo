@@ -8,623 +8,142 @@
 / std/io
 / std/os
 / std/str
-/ ./glob
+/ std/time
+/ ./crew
+/ ./json
 / ./options
+/ ./pattern
 / ./print
-/ ./regex
 / ./search
 / ./types
-/ ./usage
 / ./util
 / ./walk
 
 # VERSION = 'ripgrep 16.0.0 (xo)'
+# NOTHING_SEARCHED = "rg: No files were searched, which means ripgrep probably applied a filter you didn't expect.\nRunning with --debug will show why files are being skipped."
 
-; Files a task searches, and tasks at a time unless -j says otherwise.
-# BATCH = 24
-# TASKS = 8
-
-$ complain = (message) {
-  io.eprint('rg: ' + message)
-}
-
-; The patterns from -e and -f, and whether there were any such flags.
-$ given_patterns = (o) {
-  ~ out = options.all(o, 'regexp')
-  * file: options.all(o, 'file') {
-    ~ text = ''
-    | search.read_all(file) {
-      $ t {
-        ~ text = t
-      }
-      ! e {
-        ! "{file}: {e}"
-      }
-    }
-    ~ from = 0
-    * from < text.len {
-      $ end = util.index_of(text, 10, from, text.len)
-      ~ stop = end
-      ? stop > from && text[stop - 1] == 13 {
-        ~ stop = stop - 1
-      }
-      ~ out[] = util.sub(text, from, stop)
-      ~ from = end + 1
-    }
-  }
-  ^ out
-}
-
-; Whether smart case tells upper from lower: a pattern has a capital that is
-; not part of an escape like \W.
-$ has_capital = (patterns, fixed) {
-  * p: patterns {
-    ~ i = 0
-    * i < p.len {
-      ? p[i] == 92 && !fixed {
-        ~ i = i + 2
-        >
-      }
-      ? p[i] >= 65 && p[i] <= 90 {
-        ^ |
-      }
-      ~ i = i + 1
-    }
-  }
-  ^ _
-}
-
-$ compile = (o, patterns) {
-  $ fixed = options.is_on(o, 'fixed')
-  $ letter_case = options.get(o, 'case', 'sensitive')
-  ~ whole = 0
-  ? options.get(o, 'whole', '') == 'word' {
-    ~ whole = 1
-  }
-  : options.get(o, 'whole', '') == 'line' {
-    ~ whole = 2
-  }
-  ~ fold = 0
-  ? letter_case == 'insensitive' || letter_case == 'smart' && !has_capital(patterns, fixed) {
-    ~ fold = 1
-  }
-  ^ regex.compile(patterns, fixed, fold, whole)
-}
-
-; The globs of each type: (name, globs).
-$ type_table = (o) {
-  ~ out = [('', [''])]
-  * entry: str.split(types.table(), '|') {
-    $ colon = util.index_of(entry, 58, 0, entry.len)
-    ? colon < entry.len {
-      ~ out[] = (util.sub(entry, 0, colon), str.split(util.sub(entry, colon + 2, entry.len), ', '))
-    }
-  }
-  * entry: options.all(o, 'type-add') {
-    $ colon = util.index_of(entry, 58, 0, entry.len)
-    ? colon == entry.len {
-      ! 'invalid definition (format is type:glob, e.g., html:*.html)'
-    }
-    $ name = util.sub(entry, 0, colon)
-    ~ globs = [util.sub(entry, colon + 1, entry.len)]
-    ? str.starts_with(globs[0], 'include:') {
-      $ wanted = str.split(util.sub(globs[0], 8, globs[0].len), ',')
-      ~ globs = util.strs()
-      * (other, theirs): out {
-        ? util.has(wanted, other) {
-          * g: theirs {
-            ~ globs[] = g
-          }
+; The paths to search: those given, or stdin, or the current directory, which
+; is ''.
+$ find_paths = (o, rest) {
+  ~ paths = rest
+  & {
+    * (flag, end_byte): [('in', 10), ('in0', 0)] {
+      * file: o.all(flag) {
+        $ lines = pattern.read_lines(file, end_byte)
+        ? end_byte == 10 && str.contains(str.join(lines, ''), "\x00") {
+          ! "{pattern.name_of(file, 'stdin')}: file contains a NUL byte, did you intend to use --in0 instead of --in?"
         }
-      }
-    }
-    ~ is_new = |
-    * (other, theirs): out {
-      ? other == name {
-        ~ is_new = _
-        ~ mine = theirs
-        * g: globs {
-          ~ mine[] = g
-        }
-      }
-    }
-    ? is_new {
-      ~ out[] = (name, globs)
-    }
-  }
-  ^ out
-}
-
-; Rules that keep the files of the types to search and ignore the others.
-$ type_rules = (o, table) {
-  ~ rules = glob.no_rules()
-  * (key, name): o.lists {
-    ? key != 'type' && key != 'type-not' {
-      >
-    }
-    ~ known = name == 'all'
-    * (other, globs): table {
-      ? other != '' && (other == name || name == 'all') {
-        ~ known = |
-        * g: globs {
-          glob.add_glob(rules, '**/' + g, key == 'type', _, _)
-        }
-      }
-    }
-    ? !known {
-      ! "unrecognized file type: {name}"
-    }
-  }
-  ^ rules
-}
-
-$ glob_rules = (o) {
-  ~ rules = glob.no_rules()
-  * (key, g): o.lists {
-    ? key == 'glob' || key == 'iglob' {
-      ; The other way round than in .gitignore: ! is what to leave out.
-      ? str.starts_with(g, '!') {
-        glob.add_line(rules, util.sub(g, 1, g.len), key == 'iglob')
-      }
-      : {
-        glob.add_line(rules, '!' + g, key == 'iglob')
-      }
-    }
-  }
-  ^ rules
-}
-
-$ parse_size = (text) {
-  ~ unit = 1
-  ~ digits = text
-  ? text.len > 1 {
-    $ last = str.to_upper(util.sub(text, text.len - 1, text.len))
-    ? last == 'K' {
-      ~ unit = 1 << 10
-    }
-    : last == 'M' {
-      ~ unit = 1 << 20
-    }
-    : last == 'G' {
-      ~ unit = 1 << 30
-    }
-    ? unit > 1 {
-      ~ digits = util.sub(text, 0, text.len - 1)
-    }
-  }
-  ? !options.is_number(digits) {
-    ! "error parsing flag --max-filesize: invalid size '{text}'"
-  }
-  | str.parse_int(digits) {
-    $ n {
-      ^ n * unit
-    }
-    ! e {
-      ! e
-    }
-  }
-}
-
-$ make_walker = (o, table) {
-  $ level = options.number(o, 'unrestricted', 0)
-  $ ignore = options.get(o, 'no-ignore', 'no') != 'yes' && level < 1
-  $ use_git = ignore && !options.is_on(o, 'no-ignore-vcs')
-  ~ cwd = '/'
-  | fs.real('.') {
-    $ dir {
-      ~ cwd = dir
-    }
-    ! e {
-      ! e
-    }
-  }
-  ~ global = glob.no_rules()
-  ? use_git && !options.is_on(o, 'no-ignore-global') {
-    ~ global = walk.global_rules()
-  }
-  ~ files = glob.no_rules()
-  ~ failed = [0]
-  ? ignore && !options.is_on(o, 'no-ignore-files') {
-    * file: options.all(o, 'ignore-file') {
-      | fs.read(file) {
-        $ text {
-          glob.add_text(files, text)
-        }
-        ! e {
-          complain("{file}: {e}")
+        * line: lines {
+          ~ paths[] = line
         }
       }
     }
   }
-  ~ rules = glob.no_rules()
-  | type_rules(o, table) {
-    $ r {
-      ~ rules = r
-    }
-    ! e {
-      ! e
-    }
-  }
-  ^ walk.walker{
-    hidden: options.is_on(o, 'hidden') || level > 1,
-    use_ignore: ignore && !options.is_on(o, 'no-ignore-dot'),
-    use_git: use_git,
-    use_exclude: !options.is_on(o, 'no-ignore-exclude'),
-    use_parents: ignore && !options.is_on(o, 'no-ignore-parent'),
-    need_repo: !options.is_on(o, 'no-require-git'),
-    follow: options.is_on(o, 'follow'),
-    quiet: options.is_on(o, 'no-messages'),
-    max_depth: options.number(o, 'max-depth', -1),
-    cwd: cwd,
-    globs: glob_rules(o),
-    types: rules,
-    global: global,
-    files: files,
-    scopes: walk.no_scopes(),
-    failed: failed
-  }
-}
-
-; Lists what to search: (path, named by the user), and fills `failed`.
-$ collect = (w, paths, visit, state) {
-  * path: paths {
-    ? path == '-' {
-      visit(state, path)
-      >
-    }
-    $ kind = fs.kind(path)
-    ? kind == 'dir' || path == '' {
-      walk.visit_root(w, path, visit, state)
-    }
-    : kind == 'none' {
-      walk.warn(w, path, "IO error for operation on {path}: No such file or directory (os error 2)")
-    }
-    : {
-      visit(state, path)
-    }
-  }
-}
-
-$ add_path = (list, path) {
-  ~ list[] = path
-  ^ |
-}
-
-; Searches files[from..end).
-$ search_batch = (job, worker, files, named, from, end) {
-  ~ out = [search.nothing('', _, -1, _, '')]
-  ~ out = []
-  * i: from..end - 1 {
-    $ path = files[i]
-    $ f = search.search_file(worker, path, util.has(named, path))
-    ; Most files have nothing to report.
-    ? f.count > 0 || f.skipped || f.err != '' || f.lines.len > 0 || job.report_all {
-      ~ out[] = f
-    }
-    ? job.quit && f.count > 0 {
-      <
-    }
-  }
-  ^ out
-}
-
-; Prints what a file gave, and returns whether it counts as a match.
-$ report = (w, s, mode, quiet, zero, f) {
-  ? f.err != '' {
-    walk.warn(w, f.path, f.err)
-    ^ _
-  }
-  ? mode == 'without' {
-    ? f.count == 0 && !f.skipped && !quiet && (f.explicit || f.nul < 0) {
-      print.write_name(s, f.path)
-    }
-    ^ f.count == 0
-  }
-  ? f.skipped || f.count == 0 && f.lines.len == 0 && !zero {
-    ^ _
-  }
-  ? quiet {
-    ^ f.count > 0
-  }
-  ? mode == 'with' {
-    ? f.count > 0 {
-      print.write_name(s, f.path)
-    }
-  }
-  : mode == 'count' || mode == 'count-matches' {
-    ? f.explicit || f.nul < 0 {
-      ~ n = f.count
-      ? mode == 'count-matches' && s.slots > 0 {
-        ~ n = f.spans.len / s.slots
-      }
-      ? n > 0 || zero {
-        print.write_count(s, f, n)
-      }
-    }
-  }
-  : {
-    print.write_lines(s, f)
-  }
-  ^ f.count > 0
-}
-
-$ run = (args) {
-  ~ o = options.none()
-  | options.parse(args) {
-    $ parsed {
-      ~ o = parsed
-    }
-    ! e {
-      ! e
-    }
-  }
-  ~ mode = options.get(o, 'mode', 'search')
-  ? mode == 'count' && options.is_on(o, 'only') {
-    ~ mode = 'count-matches'
-  }
-  ? mode == 'help' {
-    io.print(usage.text())
-    ^ 0
-  }
-  ? mode == 'version' {
-    io.print(VERSION)
-    ^ 0
-  }
-  ~ table = [('', [''])]
-  | type_table(o) {
-    $ t {
-      ~ table = t
-    }
-    ! e {
-      ! e
-    }
-  }
-  ? mode == 'types' {
-    * (name, globs): table {
-      ? name != '' {
-        io.print("{name}: {str.join(globs, ', ')}")
-      }
-    }
-    ^ 0
-  }
-
-  ; Without -e or -f the first argument is the pattern.
-  ~ patterns = util.strs()
-  | given_patterns(o) {
-    $ p {
-      ~ patterns = p
-    }
-    ! e {
-      ! e
-    }
-  }
-  ~ paths = o.rest
-  ? mode != 'files' && options.all(o, 'regexp').len + options.all(o, 'file').len == 0 {
-    ? o.rest.len == 0 {
-      ! 'ripgrep requires at least one pattern to execute a search'
-    }
-    ~ patterns[] = o.rest[0]
-    ~ paths = util.strs()
-    * i: 1..o.rest.len - 1 {
-      ~ paths[] = o.rest[i]
-    }
+  ? paths.len == 0 && o.all('in').len + o.all('in0').len > 0 {
+    ! 'when --in or --in0 are used, ripgrep requires at least one path'
   }
   ? paths.len == 0 {
     $ stdin = fs.kind('/dev/stdin')
-    ? mode != 'files' && (stdin == 'file' || stdin == 'pipe') {
+    ? o.get('mode', '') != 'files' && (stdin == 'file' || stdin == 'pipe') {
       ~ paths[] = '-'
     }
     : {
       ~ paths[] = ''
     }
   }
-
-  ; How to print.
-  $ to_tty = io.is_stdout_tty()
-  $ pretty = options.is_on(o, 'pretty')
-  $ vimgrep = options.is_on(o, 'vimgrep')
-  $ quiet = options.is_on(o, 'quiet')
-  $ color_flag = options.get(o, 'color', 'auto')
-  $ color = color_flag == 'always' || color_flag == 'ansi' || pretty || color_flag == 'auto' && to_tty
-  $ around = options.get(o, 'context', '0')
-  $ passthru = around == 'all'
-  $ context = options.number(o, 'context', 0)
-  $ before = options.number(o, 'before', context)
-  $ after = options.number(o, 'after', context)
-  $ only = options.is_on(o, 'only')
-  $ replace = options.get(o, 'replace', "\x00") != "\x00"
-  $ column = vimgrep && options.get(o, 'column', 'yes') == 'yes' || options.is_on(o, 'column')
-  $ single = paths.len == 1 && paths[0] != '' && fs.kind(paths[0]) != 'dir'
-  ~ names = 'yes'
-  ? single && !vimgrep {
-    ~ names = 'no'
-  }
-  ~ numbers = 'no'
-  ? to_tty && !(single && paths[0] == '-') || column || pretty {
-    ~ numbers = 'yes'
-  }
-  ~ heading = 'no'
-  ? (to_tty || pretty) && !vimgrep {
-    ~ heading = 'yes'
-  }
-  $ with_numbers = options.get(o, 'numbers', numbers) == 'yes'
-  $ zero = options.is_on(o, 'include-zero')
-  $ max_columns = options.number(o, 'max-columns', 0)
-  $ prints_lines = mode == 'search' && !quiet
-
-  ~ re = regex.nothing()
-  ? mode != 'files' {
-    | compile(o, patterns) {
-      $ r {
-        ~ re = r
-      }
-      ! e {
-        ! e
-      }
-    }
-  }
-  ~ slots = 0
-  ? replace {
-    ~ slots = re.groups * 2
-  }
-  : mode == 'count-matches' || color || column || only || vimgrep {
-    ~ slots = 2
-  }
-  ? options.is_on(o, 'invert') {
-    ~ slots = 0
-  }
-  ~ separator = options.get(o, 'separator', '--') + "\n"
-  ? options.get(o, 'separator', '') == 'none' {
-    ~ separator = ''
-  }
-  $ s = print.style{
-    color: color,
-    heading: options.get(o, 'heading', heading) == 'yes',
-    names: options.get(o, 'names', names) == 'yes',
-    numbers: with_numbers,
-    column: column,
-    offset: options.is_on(o, 'offset'),
-    only: only,
-    per_match: vimgrep,
-    context: before + after > 0 && !passthru,
-    separator: separator,
-    nul: options.is_on(o, 'null'),
-    trim: options.is_on(o, 'trim'),
-    max_columns: max_columns,
-    slots: slots,
-    replace: replace && slots > 0,
-    template: print.parse_template(options.get(o, 'replace', ''), re.names, re.groups),
-    state: [0]
-  }
-
-  ~ max_size = -1
-  | parse_size(options.get(o, 'max-filesize', '0')) {
-    $ n {
-      ? options.get(o, 'max-filesize', '') != '' {
-        ~ max_size = n
-      }
-    }
-    ! e {
-      ! e
-    }
-  }
-  ~ w = walk.idle()
-  | make_walker(o, table) {
-    $ made {
-      ~ w = made
-    }
-    ! e {
-      ! e
-    }
-  }
-
-  ? mode == 'files' {
-    ~ count = [0]
-    $ show = (seen, path) {
-      ? max_size >= 0 && is_larger(path, max_size) {
-        ^ |
-      }
-      ~ seen[0] = 1
-      ? !quiet {
-        print.write_name(s, path)
-      }
-      ^ !quiet
-    }
-    collect(w, paths, show, count)
-    ^ exit_code(w, count[0] == 1, quiet)
-  }
-
-  ~ files = util.strs()
-  collect(w, paths, add_path, files)
-  $ job = search.job{
-    re: re,
-    invert: options.is_on(o, 'invert'),
-    lines: prints_lines || mode == 'count-matches' && slots > 0 && !quiet,
-    numbers: with_numbers && prints_lines,
-    slots: slots,
-    before: before,
-    after: after,
-    passthru: passthru,
-    max_count: options.number(o, 'max-count', -1),
-    first_only: quiet || mode == 'with' || mode == 'without',
-    report_all: mode == 'without' || zero,
-    quit: quiet && mode != 'without',
-    as_text: options.is_on(o, 'text') || options.number(o, 'unrestricted', 0) > 2,
-    max_size: max_size
-  }
-
-  ; Tasks search batches of files; their results are printed in order. Each has
-  ; a worker to itself, which keeps what its DFA has learned.
-  ~ matched = _
-  ~ tasks = options.number(o, 'threads', TASKS)
-  ? tasks < 1 {
-    ~ tasks = TASKS
-  }
-  ~ workers = [search.make_worker(job)]
-  ~ next = 0
-  * next < files.len && !(quiet && matched) {
-    ~ running = [start_batch(job, workers[0], files, paths, next)]
-    ~ next = next + BATCH
-    * running.len < tasks && next < files.len {
-      ? workers.len == running.len {
-        ~ workers[] = search.make_worker(job)
-      }
-      ~ running[] = start_batch(job, workers[running.len], files, paths, next)
-      ~ next = next + BATCH
-    }
-    * h: running {
-      - results = h
-      * f: results {
-        ? report(w, s, mode, quiet, zero, f) {
-          ~ matched = |
-        }
-      }
-    }
-  }
-  ^ exit_code(w, matched, quiet)
+  ^ paths
 }
 
-$ is_larger = (path, size) {
-  | fs.read_upto(path, size + 1) {
-    $ head {
-      ^ head.len > size
+; Searches files, or lists them, and returns the exit status.
+$ search_all = (o, table, paths, patterns) {
+  & status = {
+    $ began = time.now_ns()
+    $ files_only = o.get('mode', '') == 'files'
+    ? o.get('mode', '') == 'count' && (o.is_on('only-matching') || o.is_on('multiline')) {
+      o.values.put('mode', 'count-matches')
     }
-    ! e {
-      ^ _
+    o.values.put('threads', o.get('threads', util.env('RIPGREP_THREADS')))
+    $ re = pattern.compile(o, patterns)
+    $ p = print.make(o, paths, re)
+    $ job = search.make(o, paths, re, p)
+    $ w = walk.make(o, table)
+    ~ c = crew.make(job, p)
+    ? paths.len == 1 && paths[0] == '-' && job.in_parts {
+      ~ c.sum = crew.follow(job, p)
     }
+    : {
+      ~ c = walk.visit_all(w, paths, c)
+    }
+    ~ c = c.wait(0)
+    ? p.json {
+      io.write(json.summary(time.now_ns() - began, c.sum))
+    }
+    : o.is_on('stats') && !files_only {
+      c.sum.print(time.now_ns() - began)
+    }
+    ? c.sum.files == 0 && paths[0] == '' && job.loud && !c.failed && !files_only {
+      io.eprint(NOTHING_SEARCHED)
+    }
+    ? c.failed && !(job.quiet && c.sum.matched) {
+      ^ 2
+    }
+    ^ util.pick(c.sum.matched, 0, 1)
   }
+  ^ status
 }
 
-$ start_batch = (job, worker, files, paths, from) {
-  ~ end = from + BATCH
-  ? end > files.len {
-    ~ end = files.len
+$ run = (args) {
+  & status = {
+    $ o = options.read(args)
+    $ mode = o.get('mode', '')
+    ? mode == 'help' {
+      io.print(options.help())
+      ^ 0
+    }
+    ? mode == 'version' {
+      io.print(VERSION)
+      ^ 0
+    }
+    ? mode == 'pcre2-version' {
+      io.print('PCRE2 is not used: std/regex has the syntax of Perl')
+      ^ 0
+    }
+    $ table = types.table(o)
+    $ wanted = types.choices(o, table) ; or an error
+    ? mode == 'types' {
+      * (name, globs): table.entries() {
+        io.print("{name}: {str.join(globs, ', ')}")
+      }
+      ^ 0
+    }
+    ; Without -e or -f the first argument is the pattern.
+    ~ patterns = pattern.given(o)
+    ~ rest = o.rest
+    ? mode != 'files' && o.all('regexp').len + o.all('file').len == 0 {
+      ? rest.len == 0 {
+        ! 'ripgrep requires at least one pattern to execute a search'
+      }
+      ~ patterns[] = rest[0]
+      ~ rest = util.strs()
+      * i: 1..o.rest.len - 1 {
+        ~ rest[] = o.rest[i]
+      }
+    }
+    $ paths = find_paths(o, rest)
+    ? mode != 'files' && o.number('max-count', -1) == 0 {
+      ^ 1
+    }
+    ^ search_all(o, table, paths, patterns)
   }
-  $ stop = end
-  + h = {
-    ^ search_batch(job, worker, files, paths, from, stop)
-  }
-  ^ h
+  ^ status
 }
 
-$ exit_code = (w, matched, quiet) {
-  ? w.failed[0] == 1 && !(quiet && matched) {
-    ^ 2
-  }
-  ? matched {
-    ^ 0
-  }
-  ^ 1
-}
-
-~ status = 0
 | run(os.args()) {
   $ code {
-    ~ status = code
+    ^ code
   }
   ! e {
-    complain(e)
-    ~ status = 2
+    io.eprint('rg: ' + e)
+    ^ 2
   }
 }
-^ status

@@ -1,0 +1,255 @@
+; crew.xo - Searches many files, or parts of a large one, in tasks, and writes
+; what they give in order.
+
+/ std/io
+/ std/str
+/ ./input
+/ ./json
+/ ./search
+/ ./util
+
+# PART = 4194304 ; bytes in a part of a file
+
+; Files in numbers.
+% tally {
+  ~ matched = _    ; whether that counts as a match for the exit status
+  ~ shown = _      ; whether lines of a file were written
+  ~ files = 0
+  ~ with_match = 0
+  ~ lines = 0
+  ~ matches = 0
+  ~ searched = 0   ; bytes
+  ~ printed = 0    ; bytes
+  ~ spent = 0      ; nanoseconds
+}
+
+@ tally {
+  $ plus = (other) {
+    ^ tally{
+      matched: .matched || other.matched,
+      shown: .shown || other.shown,
+      files: .files + other.files,
+      with_match: .with_match + other.with_match,
+      lines: .lines + other.lines,
+      matches: .matches + other.matches,
+      searched: .searched + other.searched,
+      printed: .printed + other.printed,
+      spent: .spent + other.spent
+    }
+  }
+
+  $ print = (total) {
+    io.write("\n{.matches} matches\n{.lines} matched lines\n{.with_match} files contained matches\n")
+    io.write("{.files} files searched\n{.printed} bytes printed\n{.searched} bytes searched\n")
+    io.write("{json.seconds(.spent)} seconds spent searching\n{json.seconds(total)} seconds total\n")
+  }
+}
+
+; Writes what a file gave, with `lead` before lines, and returns it in numbers.
+$ show = (job, p, f, lead) {
+  ~ sum = tally{ files: 1, with_match: util.min(f.count, 1), searched: f.searched, spent: f.spent }
+  ? job.measured {
+    ~ sum.matches = search.total(job, f)
+    * i: 0..f.count - 1 {
+      ~ sum.lines = sum.lines + 1 + str.count_byte(f.text, job.end_byte, f.hits[i * 2], f.hits[i * 2 + 1])
+    }
+  }
+  $ mode = job.mode
+  $ counts = mode == 'count' || mode == 'count-matches'
+  $ names = mode == 'with' || mode == 'without' || mode == 'files'
+  ? f.quit && (counts || mode == 'without') {
+    ^ sum ; it might have matched further on
+  }
+  ~ sum.matched = mode == 'files' || (f.count > 0) != (mode == 'without')
+  ? job.quiet {
+    ^ sum
+  }
+  ? names && sum.matched {
+    p.name(f.path, util.pick(mode == 'files', "\n", p.line_end))
+  }
+  : counts && (sum.matched || job.zero) {
+    ? mode == 'count' || job.invert {
+      p.count(f.path, f.count)
+    }
+    : {
+      p.count(f.path, search.total(job, f))
+    }
+  }
+  : !names && !counts && (sum.matched || p.passthru && !p.json && !f.quit) {
+    io.write(lead)
+    ~ sum.shown = |
+    ~ sum.printed = lead.len + p.file(f, job.measured)
+    ? p.json {
+      io.write(json.end(p.shown(f.path), f.nul, sum))
+    }
+  }
+  ^ sum
+}
+
+; What a task gives.
+% outcome {
+  ~ text = ''
+  ~ sum
+  ~ errors
+}
+
+$ show_part = (job, p, part) {
+  io.hold()
+  $ sum = show(job, p, search.in_text(job, part), '')
+  ^ outcome{ text: io.held(), sum: sum, errors: util.strs() }
+}
+
+; Searches a file that was read and writes what it gives, with `lead` before
+; lines. A large one is searched in parts, if that cannot change what is shown.
+$ show_file = (job, p, f, lead) {
+  $ size = f.text.len
+  ? size == 0 {
+    ^ show(job, p, f, lead)
+  }
+  ? !job.in_parts || job.max_count >= 0 || p.between != '' || size <= PART || !job.as_text && util.index_of(f.text, 0, 0, size) < size {
+    ^ show(job, p, search.in_text(job, f), lead)
+  }
+  ~ c = make(job, p)
+  ~ from = 0
+  ~ line = 0
+  * from < size {
+    $ end = util.min(util.index_of(f.text, job.end_byte, from + PART, size) + 1, size)
+    + h = show_part(job, p, search.part(f.path, f.text, from, end, line))
+    ~ c = c.run(h)
+    ? p.numbers {
+      ~ line = line + str.count_byte(f.text, job.end_byte, from, end)
+    }
+    ~ from = end
+  }
+  ^ c.wait(0).sum
+}
+
+; Searches files, each with whether the user named it.
+$ show_files = (job, p, files) {
+  ~ out = outcome{ sum: tally{}, errors: util.strs() }
+  * (path, named): files {
+    $ f = search.open(job, path, named)
+    ? f.err != '' {
+      ~ out.errors[] = "{path}: {f.err}"
+      >
+    }
+    ~ out.sum = out.sum.plus(show_file(job, p, f, util.pick(out.sum.shown, p.between, '')))
+  }
+  ^ out
+}
+
+$ hold_files = (job, p, files) {
+  io.hold()
+  ~ out = show_files(job, p, files)
+  ~ out.text = io.held()
+  ^ out
+}
+
+; Its methods return the crew to go on with.
+% crew {
+  $ job
+  $ printer
+  ~ running
+  ~ joined = 0   ; how many of them are done
+  ~ sum
+  ~ failed = _
+}
+
+@ crew {
+  ; Whether what was found is all it takes.
+  $ is_done = () {
+    ^ .job.enough && .sum.matched
+  }
+
+  ; Says what went wrong; notes do not count as failures.
+  $ complain = (errors, notes) {
+    ~ .failed = .failed || errors.len > 0
+    * list: [notes, errors] {
+      * text: list {
+        ? .job.loud {
+          io.eprint("rg: {text}")
+        }
+      }
+    }
+  }
+
+  ; Counts what a task gave and writes it.
+  $ take = (r) {
+    ? .sum.shown && r.sum.shown {
+      io.write(.printer.between)
+      ~ .sum.printed = .sum.printed + .printer.between.len
+    }
+    io.write(r.text)
+    ~ .sum = .sum.plus(r.sum)
+    ^ .complain(r.errors, util.strs())
+  }
+
+  $ run = (task) {
+    ~ .running[] = task
+    ^ .wait(.job.tasks - 1)
+  }
+
+  ; Waits for the oldest tasks until at most `left` are running.
+  $ wait = (left) {
+    ~ c = .
+    * c.running.len - c.joined > left && !c.is_done() {
+      $ h = c.running[c.joined]
+      ~ c.joined = c.joined + 1
+      - r = h
+      ~ c = c.take(r)
+    }
+    ^ c
+  }
+
+  ; Searches files, each with whether the user named it.
+  $ add = (files) {
+    ? .job.alone {
+      ^ .take(show_files(.job, .printer, files))
+    }
+    + h = hold_files(.job, .printer, files)
+    ^ .run(h)
+  }
+}
+
+; Searches stdin as lines come in: result(tally, str).
+$ follow = (given, p) {
+  & sum = {
+    ~ job = given
+    ~ sum = tally{}
+    ~ line = 0
+    ~ offset = 0
+    * job.max_count != 0 {
+      ~ text = io.read_lines()
+      ? text == '' {
+        <
+      }
+      ? util.index_of(text, 0, 0, text.len) < text.len {
+        ; Whether it is text shows only from all of it.
+        ~ more = 'more'
+        * more != '' {
+          ~ more = io.read_lines()
+          ~ text = text + more
+        }
+      }
+      $ decoded = input.decode(text, job.source.encoding)
+      ~ part = search.part('-', decoded, 0, decoded.len, line)
+      ~ part.offset = offset
+      $ f = search.in_text(job, part)
+      ~ sum = sum.plus(show(job, p, f, ''))
+      ? job.max_count > 0 {
+        ~ job.max_count = job.max_count - f.count
+      }
+      ~ line = line + str.count_byte(text, 10, 0, text.len)
+      ~ offset = offset + text.len
+    }
+    ^ sum
+  }
+  ^ sum
+}
+
+$ make = (job, p) {
+  + none = hold_files(job, p, util.empty([('', _)]))
+  ^ crew{ job: job, printer: p, running: util.empty([none]), sum: tally{} }
+}
+
+\ make, follow

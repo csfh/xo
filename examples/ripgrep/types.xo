@@ -1,7 +1,12 @@
-; types.xo - The file types `-t` and `-T` know: a name and its globs, as
-; `rg --type-list` of ripgrep prints them.
+; types.xo - The file types that -t and -T know.
 
-$ table = () {
+/ std/collections/map
+/ std/regex
+/ std/str
+/ ./util
+
+; A name and its globs, as `rg --type-list` prints them.
+$ builtin = () {
   ^ '' +
     'ada: *.adb, *.ads|' +
     'agda: *.agda, *.lagda|' +
@@ -236,4 +241,83 @@ $ table = () {
     'zstd: *.zst, *.zstd|'
 }
 
-\ table
+; The globs of each type, after --type-add and --type-clear.
+$ table = (o) {
+  ~ types = map.make()
+  * entry: str.split(builtin(), '|') {
+    $ colon = util.index_of(entry, 58, 0, entry.len)
+    ? colon < entry.len {
+      types.put(str.cut(entry, 0, colon), str.split(util.after(entry, colon + 2), ', '))
+    }
+  }
+  * (flag, value): o.given {
+    ? flag == 'type-clear' {
+      types.remove(value)
+    }
+    ? flag != 'type-add' {
+      >
+    }
+    $ colon = util.index_of(value, 58, 0, value.len)
+    $ name = str.cut(value, 0, colon)
+    $ glob = util.after(value, colon + 1)
+    $ wrong = 'invalid definition (format is type:glob, e.g., html:*.html)'
+    ? glob == '' || !is_name(name) || str.contains(glob, ':') && !str.starts_with(glob, 'include:') {
+      ! wrong
+    }
+    ~ globs = globs_of(types, name)
+    ? str.starts_with(glob, 'include:') {
+      * other: str.split(util.after(glob, 8), ',') {
+        ? !types.has(other) {
+          ! wrong
+        }
+        * g: globs_of(types, other) {
+          ~ globs[] = g
+        }
+      }
+    }
+    : {
+      ~ globs[] = glob
+    }
+    types.put(name, globs)
+  }
+  ^ types
+}
+
+$ is_name = (text) {
+  | regex.compile('^[\pL\pN]+$', '') {
+    $ word {
+      ^ regex.has(word, text, 0)
+    }
+    ! e {
+      ^ _
+    }
+  }
+}
+
+$ globs_of = (types, name) {
+  ^ util.or(types.get(name), util.strs())
+}
+
+; The globs for -t and -T, for glob.from_flags().
+$ choices = (o, types) {
+  ~ out = util.empty([('', _)])
+  * (flag, wanted): o.given {
+    ? flag != 'type' && flag != 'type-not' {
+      >
+    }
+    $ mark = util.pick(flag == 'type-not', '!', '')
+    ? wanted != 'all' && !types.has(wanted) {
+      ! "unrecognized file type: {wanted}"
+    }
+    * (name, globs): types.entries() {
+      ? wanted == name || wanted == 'all' {
+        * g: globs {
+          ~ out[] = (mark + g, _)
+        }
+      }
+    }
+  }
+  ^ out
+}
+
+\ table, choices

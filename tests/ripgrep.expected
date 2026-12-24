@@ -3,11 +3,14 @@ crlf.txt:foo
 docs/uni.txt:naïve café foo
 docs/uni.txt:fooé
 keep.log:foo
+latin1.txt:foo caf�
 src/a.py:def foo(x):
 src/a.py:foo(1)
 src/main.rs:    let foo = Foo::new();
 src/main.rs:    foo.bar(foo);
 src/main.rs:// the end of foo
+utf16.txt:fooé
+with space.txt:aa foo bb foo cc
 [0]
 $ rg --files
 bin.dat
@@ -15,8 +18,12 @@ crlf.txt
 docs/uni.txt
 empty
 keep.log
+latin1.txt
+packed.gz
 src/a.py
 src/main.rs
+utf16.txt
+with space.txt
 [0]
 $ rg --files --hidden -g !.git
 .gitignore
@@ -27,9 +34,13 @@ crlf.txt
 docs/uni.txt
 empty
 keep.log
+latin1.txt
+packed.gz
 src/.gitignore
 src/a.py
 src/main.rs
+utf16.txt
+with space.txt
 [0]
 $ rg --files --no-ignore
 bin.dat
@@ -39,12 +50,16 @@ docs/api/tmp
 docs/uni.txt
 empty
 keep.log
+latin1.txt
+packed.gz
 secret.txt
 skipped.txt
 src/a.py
 src/gen/x.rs
 src/m.o
 src/main.rs
+utf16.txt
+with space.txt
 x.log
 [0]
 $ rg --files -uu -t rust -t py
@@ -58,7 +73,11 @@ crlf.txt
 docs/uni.txt
 empty
 keep.log
+latin1.txt
+packed.gz
 src/a.py
+utf16.txt
+with space.txt
 [0]
 $ rg --files -g *.{rs,py} -g !a*
 src/main.rs
@@ -68,6 +87,10 @@ bin.dat
 crlf.txt
 empty
 keep.log
+latin1.txt
+packed.gz
+utf16.txt
+with space.txt
 [0]
 $ rg --files src
 src/a.py
@@ -83,6 +106,8 @@ docs/uni.txt:3:fooé
 --
 keep.log:1:foo
 --
+latin1.txt:1:foo caf�
+--
 src/a.py:1:def foo(x):
 src/a.py-2-	return x
 --
@@ -95,6 +120,12 @@ src/main.rs:3:    foo.bar(foo);
 src/main.rs-4-}
 src/main.rs-5-
 src/main.rs:6:// the end of foo
+--
+utf16.txt:1:fooé
+--
+with space.txt-1-x
+with space.txt:2:aa foo bb foo cc
+with space.txt-3-
 [0]
 $ rg -n -A 1 -m 1 --heading foo
 crlf.txt
@@ -108,6 +139,9 @@ docs/uni.txt
 keep.log
 1:foo
 
+latin1.txt
+1:foo caf�
+
 src/a.py
 1:def foo(x):
 2-	return x
@@ -115,6 +149,13 @@ src/a.py
 src/main.rs
 2:    let foo = Foo::new();
 3:    foo.bar(foo);
+
+utf16.txt
+1:fooé
+
+with space.txt
+2:aa foo bb foo cc
+3-
 [0]
 $ rg --color always -n --column foo src
 E[0mE[35msrc/a.pyE[0m:E[0mE[32m1E[0m:E[0m5E[0m:def E[0mE[1mE[31mfooE[0m(x):
@@ -135,30 +176,42 @@ $ rg -c foo
 crlf.txt:1
 docs/uni.txt:2
 keep.log:1
+latin1.txt:1
 src/a.py:2
 src/main.rs:3
+utf16.txt:1
+with space.txt:1
 [0]
 $ rg --count-matches foo
 crlf.txt:1
 docs/uni.txt:2
 keep.log:1
+latin1.txt:1
 src/a.py:2
 src/main.rs:4
+utf16.txt:1
+with space.txt:2
 [0]
 $ rg -c --include-zero foo
 crlf.txt:1
 docs/uni.txt:2
 empty:0
 keep.log:1
+latin1.txt:1
 src/a.py:2
 src/main.rs:3
+utf16.txt:1
+with space.txt:1
 [0]
 $ rg -l foo
 crlf.txt
 docs/uni.txt
 keep.log
+latin1.txt
 src/a.py
 src/main.rs
+utf16.txt
+with space.txt
 [0]
 $ rg --files-without-match foo
 empty
@@ -228,7 +281,7 @@ def foo(x):
 foo(1)
 [0]
 $ rg -0 -l foo
-crlf.txt0docs/uni.txt0keep.log0src/a.py0src/main.rs0[0]
+crlf.txt0docs/uni.txt0keep.log0latin1.txt0src/a.py0src/main.rs0utf16.txt0with space.txt0[0]
 $ rg -a -c foo bin.dat
 2
 [0]
@@ -268,14 +321,10 @@ src/main.rs:foo
 src/main.rs:foo
 [0]
 $ rg a{2,1}
-rg: regex parse error:
-    a{2,1}
-error: invalid repetition count range, the start must be <= the end
+rg: error compiling pattern at offset 9: numbers out of order in {} quantifier
 [2]
 $ rg a(
-rg: regex parse error:
-    a(
-error: unclosed group
+rg: error compiling pattern at offset 6: missing closing parenthesis
 [2]
 $ rg --bogus x
 rg: unrecognized flag --bogus
@@ -287,6 +336,170 @@ $ rg foo missing docs
 rg: missing: IO error for operation on missing: No such file or directory (os error 2)
 docs/uni.txt:naïve café foo
 docs/uni.txt:fooé
+[2]
+$ rg -U -n x\n\n+foo|foo\);\n\s+foo src
+src/a.py:2:	return x
+src/a.py:3:
+src/a.py:4:
+src/a.py:5:
+src/a.py:6:
+src/a.py:7:foo(1)
+[0]
+$ rg -U -o -r <$0> let.*\n src
+src/main.rs:<let foo = Foo::new();
+src/main.rs:>
+[0]
+$ rg -P -o (?<=let )\w+|(\w)\1 src
+src/a.py:oo
+src/a.py:oo
+src/main.rs:foo
+src/main.rs:oo
+src/main.rs:oo
+src/main.rs:oo
+src/main.rs:oo
+[0]
+$ rg (?=a)
+crlf.txt:bar
+docs/uni.txt:naïve café foo
+latin1.txt:foo caf�
+src/main.rs:fn main() {
+src/main.rs:    foo.bar(foo);
+with space.txt:aa foo bb foo cc
+[0]
+$ rg -n line \d*(00000|99999)  big.log
+99999:line 99999 of a large file
+100000:line 100000 of a large file
+199999:line 199999 of a large file
+200000:line 200000 of a large file
+299999:line 299999 of a large file
+300000:line 300000 of a large file
+399999:line 399999 of a large file
+400000:line 400000 of a large file
+[0]
+$ rg -c 7 of big.log
+40000
+[0]
+$ rg --json foo src docs
+{"type":"begin","data":{"path":{"text":"src/a.py"}}}
+{"type":"match","data":{"path":{"text":"src/a.py"},"lines":{"text":"def foo(x):\n"},"line_number":1,"absolute_offset":0,"submatches":[{"match":{"text":"foo"},"start":4,"end":7}]}}
+{"type":"match","data":{"path":{"text":"src/a.py"},"lines":{"text":"foo(1)\n"},"line_number":7,"absolute_offset":26,"submatches":[{"match":{"text":"foo"},"start":0,"end":3}]}}
+{"type":"end","data":{"path":{"text":"src/a.py"},"binary_offset":null,"stats":{"elapsed":{"secs":0,"nanos":0,"human":""},"searches":1,"searches_with_match":1,"bytes_searched":33,"bytes_printed":409,"matched_lines":2,"matches":2}}}
+{"type":"begin","data":{"path":{"text":"src/main.rs"}}}
+{"type":"match","data":{"path":{"text":"src/main.rs"},"lines":{"text":"    let foo = Foo::new();\n"},"line_number":2,"absolute_offset":12,"submatches":[{"match":{"text":"foo"},"start":8,"end":11}]}}
+{"type":"match","data":{"path":{"text":"src/main.rs"},"lines":{"text":"    foo.bar(foo);\n"},"line_number":3,"absolute_offset":38,"submatches":[{"match":{"text":"foo"},"start":4,"end":7},{"match":{"text":"foo"},"start":12,"end":15}]}}
+{"type":"match","data":{"path":{"text":"src/main.rs"},"lines":{"text":"// the end of foo"},"line_number":6,"absolute_offset":59,"submatches":[{"match":{"text":"foo"},"start":14,"end":17}]}}
+{"type":"end","data":{"path":{"text":"src/main.rs"},"binary_offset":null,"stats":{"elapsed":{"secs":0,"nanos":0,"human":""},"searches":1,"searches_with_match":1,"bytes_searched":76,"bytes_printed":680,"matched_lines":3,"matches":4}}}
+{"type":"begin","data":{"path":{"text":"docs/uni.txt"}}}
+{"type":"match","data":{"path":{"text":"docs/uni.txt"},"lines":{"text":"naïve café foo\n"},"line_number":1,"absolute_offset":0,"submatches":[{"match":{"text":"foo"},"start":13,"end":16}]}}
+{"type":"match","data":{"path":{"text":"docs/uni.txt"},"lines":{"text":"fooé\n"},"line_number":3,"absolute_offset":28,"submatches":[{"match":{"text":"foo"},"start":0,"end":3}]}}
+{"type":"end","data":{"path":{"text":"docs/uni.txt"},"binary_offset":null,"stats":{"elapsed":{"secs":0,"nanos":0,"human":""},"searches":1,"searches_with_match":1,"bytes_searched":34,"bytes_printed":427,"matched_lines":2,"matches":2}}}
+{"data":{"elapsed_total":{"human":"","nanos":0,"secs":0},"stats":{"bytes_printed":1516,"bytes_searched":143,"elapsed":{"human":"","nanos":0,"secs":0},"matched_lines":7,"matches":8,"searches":3,"searches_with_match":3}},"type":"summary"}
+[0]
+$ rg --json -C 1 caf latin1.txt
+{"type":"begin","data":{"path":{"text":"latin1.txt"}}}
+{"type":"match","data":{"path":{"text":"latin1.txt"},"lines":{"bytes":"Zm9vIGNhZukK"},"line_number":1,"absolute_offset":0,"submatches":[{"match":{"text":"caf"},"start":4,"end":7}]}}
+{"type":"end","data":{"path":{"text":"latin1.txt"},"binary_offset":null,"stats":{"elapsed":{"secs":0,"nanos":0,"human":""},"searches":1,"searches_with_match":1,"bytes_searched":9,"bytes_printed":237,"matched_lines":1,"matches":1}}}
+{"data":{"elapsed_total":{"human":"","nanos":0,"secs":0},"stats":{"bytes_printed":237,"bytes_searched":9,"elapsed":{"human":"","nanos":0,"secs":0},"matched_lines":1,"matches":1,"searches":1,"searches_with_match":1}},"type":"summary"}
+[0]
+$ rg --stats foo src
+src/a.py:def foo(x):
+src/a.py:foo(1)
+src/main.rs:    let foo = Foo::new();
+src/main.rs:    foo.bar(foo);
+src/main.rs:// the end of foo
+
+6 matches
+5 matched lines
+2 files contained matches
+2 files searched
+135 bytes printed
+109 bytes searched
+T seconds spent searching
+T seconds total
+[0]
+$ rg -E latin1 caf\w latin1.txt
+foo café
+[0]
+$ rg \p{Lu}\p{Ll}+ src
+src/main.rs:    let foo = Foo::new();
+[0]
+$ rg foo\w utf16.txt
+fooé
+[0]
+$ rg -z packed packed.gz
+packed foo
+[0]
+$ rg --pre cat --pre-glob *.gz foo src
+src/a.py:def foo(x):
+src/a.py:foo(1)
+src/main.rs:    let foo = Foo::new();
+src/main.rs:    foo.bar(foo);
+src/main.rs:// the end of foo
+[0]
+$ rg --sortr path -l foo
+with space.txt
+utf16.txt
+src/main.rs
+src/a.py
+latin1.txt
+keep.log
+docs/uni.txt
+crlf.txt
+[0]
+$ rg -M 12 --max-columns-preview foo src with space.txt
+src/a.py:def foo(x):
+src/a.py:foo(1)
+src/main.rs:    let foo  [... omitted end of long line]
+src/main.rs:    foo.bar( [... omitted end of long line]
+src/main.rs:// the end o [... omitted end of long line]
+with space.txt:aa foo bb fo [... omitted end of long line]
+[0]
+$ rg --color always --colors match:bg:0,128,255 --colors highlight:style:underline foo src
+E[0mE[35msrc/a.pyE[0m:E[0mE[4mdef E[0mE[1mE[31mE[48;2;0;128;255mfooE[0mE[4m(x):E[0m
+E[0mE[35msrc/a.pyE[0m:E[0mE[4mE[0mE[1mE[31mE[48;2;0;128;255mfooE[0mE[4m(1)E[0m
+E[0mE[35msrc/main.rsE[0m:E[0mE[4m    let E[0mE[1mE[31mE[48;2;0;128;255mfooE[0mE[4m = Foo::new();E[0m
+E[0mE[35msrc/main.rsE[0m:E[0mE[4m    E[0mE[1mE[31mE[48;2;0;128;255mfooE[0mE[4m.bar(E[0mE[1mE[31mE[48;2;0;128;255mfooE[0mE[4m);E[0m
+E[0mE[35msrc/main.rsE[0m:E[0mE[4m// the end of E[0mE[1mE[31mE[48;2;0;128;255mfooE[0mE[4mE[0m
+[0]
+$ rg --color always --hyperlink-format vscode -n foo with space.txt
+E[0mE[32m2E[0m:aa E[0mE[1mE[31mfooE[0m bb E[0mE[1mE[31mfooE[0m cc
+[0]
+$ rg -n -B 1 --context-separator == --field-context-separator   foo src
+src/a.py:1:def foo(x):
+==
+src/a.py 6 
+src/a.py:7:foo(1)
+==
+src/main.rs 1 fn main() {
+src/main.rs:2:    let foo = Foo::new();
+src/main.rs:3:    foo.bar(foo);
+==
+src/main.rs 5 
+src/main.rs:6:// the end of foo
+[0]
+$ rg --crlf -o foo$ crlf.txt
+foo
+[0]
+$ rg --null-data -c . bin.dat
+20[0]
+$ rg --max-count 1 --stats foo src
+src/a.py:def foo(x):
+src/main.rs:    let foo = Foo::new();
+
+2 matches
+2 matched lines
+2 files contained matches
+2 files searched
+59 bytes printed
+50 bytes searched
+T seconds spent searching
+T seconds total
+[0]
+$ rg --glob [ x
+rg: error parsing glob '[': unclosed character class; missing ']'
+[2]
+$ rg --colr x
+rg: unrecognized flag --colr
 [2]
 $ rg -q foo
 [0]

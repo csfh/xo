@@ -13,20 +13,29 @@ xo run examples/ripgrep/main.xo -- -n 'fn \w+' src
 
 | Module | Does |
 | --- | --- |
-| `main.xo` | reads the settings, collects files, and runs the search tasks |
-| `options.xo`, `usage.xo` | command line and help |
-| `regex.xo`, `unicode.xo` | parser, compiler, lazy DFA to find lines, Pike VM for match positions |
-| `glob.xo`, `types.xo`, `walk.xo` | ignore rules, file types, and the directory walk |
-| `search.xo` | finds the lines of one file |
-| `print.xo` | output formats |
+| `main.xo` | runs a search from arguments to exit status |
+| `options.xo` | the command line; the help text is the table of flags |
+| `pattern.xo` | makes one regex of the patterns and the flags about them |
+| `walk.xo`, `glob.xo`, `types.xo` | the directory walk, ignore rules, and file types |
+| `crew.xo` | searches files, and parts of large ones, in tasks, and writes what they give in order |
+| `input.xo` | reads files: compressed, through `--pre`, or in other encodings |
+| `search.xo` | finds what matches in one file, or in a part of it |
+| `print.xo`, `json.xo`, `color.xo` | output formats, colors, and links |
+| `util.xo` | small helpers |
+
+Matching is `std/regex`, a regex engine in C (`runtime/regex/`) for the syntax of
+Perl: byte-set prefilters with AVX2, a lazy DFA to find matches, and a
+backtracker for groups, look-around, and backreferences.
 
 ## Differences from ripgrep
 
-- Files are always reported in path order, as with `--sort path`.
-- Not supported: `-U`, `-P`, `-z`, `-E`, `--json`, `--stats`, UTF-16 files,
-  and the configuration file. The flags among these are errors.
-- Regexes have no `\p{..}` classes, no class set operations (`&&`, `--`, `~~`),
-  and no `(?-u)`.
-- Errors for invalid patterns do not point at the position.
+- Patterns are always in the syntax of Perl, as with `-P`, which is accepted and
+  does nothing. The engine is not PCRE2: look-behinds of any length work, and
+  verbs like `(*UTF)`, recursion, and `\G` do not.
+- The order of files without `--sort` is the same in every run.
+- `--generate` is an error. `--debug`, `--trace`, `--line-buffered`, and the
+  size limits are accepted and do nothing.
+- Unicode is version 17 rather than 16.
+- `--crlf` with colors leaves lines that end in `\n` as they are.
 
-`tests/ripgrep.sh` compares the output with what ripgrep printed.
+`tests/ripgrep.sh` compares the output with what ripgrep 16 printed.

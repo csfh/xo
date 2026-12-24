@@ -1,40 +1,24 @@
-; util.xo - Empty typed lists and byte-slice helpers shared by the modules.
+; util.xo - Small helpers for lists and bytes.
 
+/ std/os
 / std/str
 
-; Empty lists whose element type is fixed: `[]` alone takes it from context.
-$ ints = () {
-  ? _ {
-    ^ [0]
-  }
-  ^ []
-}
+# DIGITS = '0123456789abcdef'
+# HUGE = 1 << 20
 
-$ strs = () {
-  ? _ {
-    ^ ['']
-  }
-  ^ []
-}
-
-$ filled = (n, value) {
-  ~ out = ints()
-  * i: 1..n {
-    ~ out[] = value
-  }
+; An empty list of the same type as `sample`: `[]` alone takes it from context.
+$ empty = (sample) {
+  ~ out = sample
+  ~ out = []
   ^ out
 }
 
-; s[start..end), or '' when the ends split a UTF-8 character.
-$ sub = (s, start, end) {
-  | str.slice(s, start, end) {
-    $ part {
-      ^ part
-    }
-    ! e {
-      ^ ''
-    }
-  }
+$ ints = () {
+  ^ empty([0])
+}
+
+$ strs = () {
+  ^ empty([''])
 }
 
 $ has = (xs, x) {
@@ -46,18 +30,144 @@ $ has = (xs, x) {
   ^ _
 }
 
-; The offset of a byte at or after `from`, or `end` when there is none before it.
-$ index_of = (s, byte, from, end) {
-  | str.find_byte(s, byte, from) {
-    $ i {
-      ? i < end {
-        ^ i
-      }
-    }
-    : {
-    }
+$ min = (a, b) {
+  ? a < b {
+    ^ a
   }
-  ^ end
+  ^ b
 }
 
-\ ints, strs, filled, sub, has, index_of
+$ max = (a, b) {
+  ? a > b {
+    ^ a
+  }
+  ^ b
+}
+
+; One of two values.
+$ pick = (first, a, b) {
+  ? first {
+    ^ a
+  }
+  ^ b
+}
+
+; What a result or an option holds, or else `other`.
+$ or = (x, other) {
+  | x {
+    $ value {
+      ^ value
+    }
+    : {
+      ^ other
+    }
+  }
+}
+
+; The offset of a byte at or after `from`, or `end` when there is none before it.
+$ index_of = (s, byte, from, end) {
+  ^ min(or(str.find_byte(s, byte, from), end), end)
+}
+
+; Where the line that holds t[at], or ends there, starts.
+$ line_start = (t, end_byte, at, start) {
+  ~ i = at
+  * i > start && <i64> (t[i - 1]) != end_byte {
+    ~ i = i - 1
+  }
+  ^ i
+}
+
+; The end of the line `n` lines on from the one that starts at `from`.
+$ forward = (t, end_byte, from, n, end) {
+  ~ at = from
+  ~ k = 0
+  * k < n && at < end {
+    ~ at = min(index_of(t, end_byte, at, end) + 1, end)
+    ~ k = k + 1
+  }
+  ^ at
+}
+
+; A byte in two digits.
+$ hex = (b) {
+  ^ str.cut(DIGITS, b >> 4, (b >> 4) + 1) + str.cut(DIGITS, b & 15, (b & 15) + 1)
+}
+
+; The value of hex digits. It is HUGE at most, and for anything else.
+$ from_hex = (text) {
+  ~ n = pick(text == '', HUGE, 0)
+  * d: str.to_lower(text) {
+    ~ n = min(n * 16 + index_of(DIGITS, <i64> (d), 0, HUGE), HUGE)
+  }
+  ^ n
+}
+
+$ padded = (n, width) {
+  $ digits = "{n}"
+  ^ str.repeat('0', width - digits.len) + digits
+}
+
+$ after = (s, from) {
+  ^ str.cut(s, from, s.len)
+}
+
+; The lines of a text, or its parts that end with another byte, without \r\n.
+$ lines = (text, end_byte) {
+  ~ out = strs()
+  ~ from = 0
+  * from < text.len {
+    $ end = index_of(text, end_byte, from, text.len)
+    ~ stop = end
+    ? stop > from && end_byte == 10 && text[stop - 1] == 13 {
+      ~ stop = stop - 1
+    }
+    ~ out[] = str.cut(text, from, stop)
+    ~ from = end + 1
+  }
+  ^ out
+}
+
+; Tuples in the order of their first element; equal ones stay in order.
+$ sort = (xs) {
+  ? xs.len < 2 {
+    ^ xs
+  }
+  $ middle = xs.len / 2
+  ~ left = empty(xs)
+  ~ right = empty(xs)
+  * i: 0..xs.len - 1 {
+    ? i < middle {
+      ~ left[] = xs[i]
+    }
+    : {
+      ~ right[] = xs[i]
+    }
+  }
+  $ a = sort(left)
+  $ b = sort(right)
+  ~ out = empty(xs)
+  ~ i = 0
+  * out.len < xs.len {
+    $ k = out.len - i
+    ? k == b.len || i < a.len && a[i].0 <= b[k].0 {
+      ~ out[] = a[i]
+      ~ i = i + 1
+    }
+    : {
+      ~ out[] = b[k]
+    }
+  }
+  ^ out
+}
+
+$ is_utf8 = (text) {
+  ^ or(str.decode(text, 'UTF-8'), '') == text
+}
+
+; An environment variable, or '' when it is not set.
+$ env = (name) {
+  ^ or(os.env(name), '')
+}
+
+\ ints, strs, has, min, max, index_of, after, lines, sort, env, pick, empty, is_utf8, or, line_start, forward, hex, from_hex, padded

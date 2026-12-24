@@ -1,281 +1,541 @@
-; options.xo - Reads the command line. Later flags override earlier ones.
+; options.xo - The command line. The help text is also the table of flags.
 
 / std/collections/map
+/ std/fs
+/ std/io
+/ std/regex
 / std/str
 / ./util
 
-; Short name, long name, the setting it changes, and to what: '' takes the
-; flag's argument, '+' adds the argument to a list.
-$ table = () {
+; NUM and SIZE are checked, and so are the choices of a list with |.
+$ help = () {
+  ^ str.join([
+    'ripgrep in xo: searches directories for lines that match a regex',
+    '',
+    'USAGE',
+    '  rg [options] PATTERN [PATH ...]',
+    '  rg [options] -e PATTERN ... [PATH ...]',
+    '  rg [options] --files | --type-list [PATH ...]',
+    '',
+    'WHAT TO MATCH',
+    '  -e, --regexp=PATTERN            a pattern; may be given more than once',
+    '  -f, --file=FILE                 patterns from a file, one per line',
+    '  -F, --fixed-strings             patterns are plain strings',
+    '  -i, --ignore-case               upper and lower case are the same',
+    '  -s, --case-sensitive            they are not (default)',
+    '  -S, --smart-case                they are if the pattern has no upper case',
+    '  -v, --invert-match              lines that do not match',
+    '  -w, --word-regexp               only whole words',
+    '  -x, --line-regexp               only whole lines',
+    '  -U, --multiline                 matches may span lines',
+    '  --multiline-dotall              . matches the end of a line too',
+    '  -P, --pcre2                     accepted, as are the next two: patterns are',
+    '                                  always in the syntax of Perl',
+    '  --engine=default|pcre2|auto     accepted',
+    '  --auto-hybrid-regex             accepted',
+    '  --no-unicode                    \w, . and the like know only ASCII',
+    '  --no-pcre2-unicode              the same',
+    '  --crlf                          lines end with \r\n',
+    '  --null-data                     lines end with NUL',
+    '  --regex-size-limit=SIZE         accepted, as is the next',
+    '  --dfa-size-limit=SIZE           accepted',
+    '  -m, --max-count=NUM             stop after NUM lines of a file',
+    '  --max-bytes=NUM                 search only the first NUM bytes of a file',
+    '  --stop-on-nonmatch              stop at a line that does not match after one',
+    '                                  that does',
+    '',
+    'WHAT TO SEARCH',
+    '  --in=FILE                       paths from a file, one per line',
+    '  --in0=FILE                      the same with a NUL after each',
+    '  -g, --glob=GLOB                 files that match, or with ! that do not',
+    '  -G, --glob-not=GLOB             files that do not match',
+    '  --iglob=GLOB                    as -g, ignoring case',
+    '  --glob-case-insensitive         -g ignores case too',
+    '  -t, --type=TYPE                 files of a type; --type-list shows them',
+    '  -T, --type-not=TYPE             files not of a type',
+    '  --type-add=TYPE:GLOB            add a glob to a type',
+    '  --type-clear=TYPE               forget the globs of a type',
+    '  -., --hidden                    hidden files too',
+    '  -L, --follow                    follow symlinks',
+    '  -d, --max-depth=NUM             go down at most NUM directories',
+    '  --max-filesize=SIZE             skip larger files; SIZE may end in K, M, or G',
+    '  --one-file-system               stay on the file system of each path',
+    '  -u, --unrestricted              --no-ignore, then --hidden, then --binary',
+    '  --no-ignore                     no ignore files; or only not some of them:',
+    '  --no-ignore-dot                 .ignore and .rgignore',
+    '  --no-ignore-exclude             .git/info/exclude',
+    '  --no-ignore-files               those of --ignore-file',
+    '  --no-ignore-global              the one of your git settings',
+    '  --no-ignore-parent              those of the directories above',
+    '  --no-ignore-vcs                 all of git',
+    '  --no-require-git                .gitignore outside of repositories too',
+    '  --ignore-file=FILE              one more ignore file',
+    '  --ignore-file-case-insensitive  ignore files ignore case',
+    '  -a, --text                      binary files as if they were text',
+    '  --binary                        binary files, to say whether they match',
+    '  -z, --search-zip                compressed files',
+    '  --pre=COMMAND                   search what COMMAND prints for each file',
+    '  --pre-glob=GLOB                 only for files that match',
+    '  -E, --encoding=ENCODING         of the files; auto looks for a byte order mark',
+    '  -j, --threads=NUM               how many files to search at a time',
+    '  --mmap                          map files into memory; so are up to ten files',
+    '',
+    'WHAT TO PRINT',
+    '  -A, --after-context=NUM         NUM lines after each match',
+    '  -B, --before-context=NUM        NUM lines before each match',
+    '  -C, --context=NUM               both',
+    '  --passthru                      all lines',
+    '  -n, --line-number               line numbers',
+    '  -N, --no-line-number            no line numbers',
+    '  -H, --with-filename             file names',
+    '  -I, --no-filename               no file names',
+    '  --heading                       file names on a line of their own',
+    '  --column                        column numbers',
+    '  -b, --byte-offset               where in the file each line starts',
+    '  -o, --only-matching             only what matched',
+    '  -r, --replace=TEXT              TEXT for each match, with $1, $name, ${name}',
+    '  --vimgrep                       a line for each match',
+    '  --trim                          no blanks at the start of lines',
+    '  -M, --max-columns=NUM           leave out longer lines',
+    '  --max-columns-preview           show their start',
+    '  -0, --null                      NUL after file names',
+    '  --context-separator=TEXT        between lines that do not touch',
+    '  --field-match-separator=TEXT    after file names and numbers',
+    '  --field-context-separator=TEXT  the same in lines of context',
+    '  --path-separator=BYTE           in place of / in paths',
+    '  --color=never|auto|always|ansi  when to use colors',
+    '  --colors=SPEC                   such as match:fg:red or path:style:bold',
+    '  --hyperlink-format=FORMAT       link file names, such as to vscode',
+    '  --hostname-bin=COMMAND          what prints the {host} in links',
+    '  -p, --pretty                    colors, headings, and line numbers',
+    '  --line-buffered                 accepted, as is the next',
+    '  --block-buffered                accepted',
+    '  --sort=none|path|modified|accessed|created',
+    '                                  the order of files',
+    '  --sortr=none|path|modified|accessed|created',
+    '                                  the same, the other way round',
+    '  --sort-files                    --sort=path',
+    '  -q, --quiet                     nothing; the exit status tells',
+    '  --stats                         how much was searched and found',
+    '',
+    'WHAT ELSE TO DO',
+    '  -c, --count                     print how many lines match in each file',
+    '  --count-matches                 print how many matches there are',
+    '  --include-zero                  also where there are none',
+    '  -l, --files-with-matches        print the files that match',
+    '  --files-without-match           print the files that do not',
+    '  --json                          print everything found as JSON',
+    '  --files                         print the files that would be searched',
+    '  --type-list                     print the file types',
+    '  --pcre2-version                 print what -P stands for',
+    '  -V, --version                   print the version',
+    '  -h, --help                      print this',
+    '  --no-config                     ignore the file $RIPGREP_CONFIG_PATH names',
+    '  --no-messages                   say nothing about files that cannot be read',
+    '  --no-ignore-messages            say nothing about invalid ignore files',
+    '  --debug                         accepted',
+    '  --trace                         accepted',
+    '',
+    'A flag --name is undone by --no-name. The last of flags that contradict each',
+    'other counts. The exit status is 0 for a match, 1 for none, 2 for an error.'
+  ], "\n")
+}
+
+# FORGET = '-'
+
+; Flags that stand for others: (flag, setting, value), '' for the flag's own.
+$ meanings = () {
   ^ [
-    ('e', 'regexp', 'regexp', '+'),
-    ('f', 'file', 'file', '+'),
-    ('g', 'glob', 'glob', '+'),
-    ('', 'iglob', 'iglob', '+'),
-    ('t', 'type', 'type', '+'),
-    ('T', 'type-not', 'type-not', '+'),
-    ('', 'type-add', 'type-add', '+'),
-    ('', 'ignore-file', 'ignore-file', '+'),
-    ('A', 'after-context', 'after', ''),
-    ('B', 'before-context', 'before', ''),
-    ('C', 'context', 'context', ''),
-    ('m', 'max-count', 'max-count', ''),
-    ('d', 'max-depth', 'max-depth', ''),
-    ('', 'maxdepth', 'max-depth', ''),
-    ('', 'max-filesize', 'max-filesize', ''),
-    ('M', 'max-columns', 'max-columns', ''),
-    ('j', 'threads', 'threads', ''),
-    ('r', 'replace', 'replace', ''),
-    ('', 'color', 'color', ''),
-    ('', 'sort', 'sort', ''),
-    ('', 'context-separator', 'separator', ''),
-    ('', 'no-context-separator', 'separator', 'none'),
-    ('i', 'ignore-case', 'case', 'insensitive'),
-    ('s', 'case-sensitive', 'case', 'sensitive'),
-    ('S', 'smart-case', 'case', 'smart'),
-    ('F', 'fixed-strings', 'fixed', 'yes'),
-    ('', 'no-fixed-strings', 'fixed', 'no'),
-    ('v', 'invert-match', 'invert', 'yes'),
-    ('', 'no-invert-match', 'invert', 'no'),
-    ('w', 'word-regexp', 'whole', 'word'),
-    ('x', 'line-regexp', 'whole', 'line'),
-    ('c', 'count', 'mode', 'count'),
-    ('', 'count-matches', 'mode', 'count-matches'),
-    ('l', 'files-with-matches', 'mode', 'with'),
-    ('', 'files-without-match', 'mode', 'without'),
-    ('', 'files', 'mode', 'files'),
-    ('', 'type-list', 'mode', 'types'),
-    ('', 'include-zero', 'include-zero', 'yes'),
-    ('n', 'line-number', 'numbers', 'yes'),
-    ('N', 'no-line-number', 'numbers', 'no'),
-    ('H', 'with-filename', 'names', 'yes'),
-    ('I', 'no-filename', 'names', 'no'),
-    ('', 'heading', 'heading', 'yes'),
-    ('', 'no-heading', 'heading', 'no'),
-    ('', 'column', 'column', 'yes'),
-    ('', 'no-column', 'column', 'no'),
-    ('b', 'byte-offset', 'offset', 'yes'),
-    ('', 'no-byte-offset', 'offset', 'no'),
-    ('o', 'only-matching', 'only', 'yes'),
-    ('', 'vimgrep', 'vimgrep', 'yes'),
-    ('p', 'pretty', 'pretty', 'yes'),
-    ('0', 'null', 'null', 'yes'),
-    ('', 'trim', 'trim', 'yes'),
-    ('', 'no-trim', 'trim', 'no'),
-    ('', 'passthru', 'context', 'all'),
-    ('', 'passthrough', 'context', 'all'),
-    ('q', 'quiet', 'quiet', 'yes'),
-    ('.', 'hidden', 'hidden', 'yes'),
-    ('', 'no-hidden', 'hidden', 'no'),
-    ('L', 'follow', 'follow', 'yes'),
-    ('', 'no-follow', 'follow', 'no'),
-    ('a', 'text', 'text', 'yes'),
-    ('', 'no-text', 'text', 'no'),
-    ('', 'no-ignore', 'no-ignore', 'yes'),
-    ('', 'ignore', 'no-ignore', 'no'),
-    ('', 'no-ignore-dot', 'no-ignore-dot', 'yes'),
-    ('', 'no-ignore-exclude', 'no-ignore-exclude', 'yes'),
-    ('', 'no-ignore-files', 'no-ignore-files', 'yes'),
-    ('', 'no-ignore-global', 'no-ignore-global', 'yes'),
-    ('', 'no-ignore-parent', 'no-ignore-parent', 'yes'),
-    ('', 'no-ignore-vcs', 'no-ignore-vcs', 'yes'),
-    ('', 'no-require-git', 'no-require-git', 'yes'),
-    ('', 'no-messages', 'no-messages', 'yes'),
-    ('u', 'unrestricted', 'unrestricted', '++'),
-    ('V', 'version', 'mode', 'version'),
-    ('h', 'help', 'mode', 'help'),
-    ('', 'no-config', 'accepted', 'yes'),
-    ('', 'no-unicode', 'accepted', 'yes'),
-    ('', 'line-buffered', 'accepted', 'yes'),
-    ('', 'mmap', 'accepted', 'yes'),
-    ('', 'no-mmap', 'accepted', 'yes'),
-    ('U', 'multiline', 'unsupported', 'yes'),
-    ('P', 'pcre2', 'unsupported', 'yes'),
-    ('z', 'search-zip', 'unsupported', 'yes'),
-    ('E', 'encoding', 'unsupported', ''),
-    ('', 'json', 'unsupported', 'yes'),
-    ('', 'stats', 'unsupported', 'yes')
+    ('ignore-case', 'case', 'ignore'),
+    ('case-sensitive', 'case', 'keep'),
+    ('smart-case', 'case', 'smart'),
+    ('word-regexp', 'whole', 'word'),
+    ('line-regexp', 'whole', 'line'),
+    ('no-pcre2-unicode', 'unicode', 'no'),
+    ('stop-on-nonmatch', 'multiline', 'no'),
+    ('stop-on-nonmatch', 'stop-on-nonmatch', 'yes'),
+    ('crlf', 'line-end', 'crlf'),
+    ('null-data', 'line-end', 'nul'),
+    ('text', 'binary', 'text'),
+    ('search-zip', 'pre', FORGET),
+    ('search-zip', 'search-zip', 'yes'),
+    ('maxdepth', 'max-depth', ''),
+    ('passthru', 'context', 'all'),
+    ('passthrough', 'context', 'all'),
+    ('with-filename', 'filename', 'yes'),
+    ('pretty', 'color', 'always'),
+    ('pretty', 'heading', 'yes'),
+    ('pretty', 'line-number', 'yes'),
+    ('sort', 'sort', ''),
+    ('sort', 'reverse', 'no'),
+    ('sortr', 'sort', ''),
+    ('sortr', 'reverse', 'yes'),
+    ('sort-files', 'sort', 'path'),
+    ('sort-files', 'reverse', 'no'),
+    ('context-separator', 'separate', 'yes'),
+    ('context-separator', 'context-separator', ''),
+    ('no-context-separator', 'separate', 'no'),
+    ('count', 'mode', 'count'),
+    ('count-matches', 'mode', 'count-matches'),
+    ('files-with-matches', 'mode', 'with'),
+    ('files-without-match', 'mode', 'without'),
+    ('json', 'mode', 'json'),
+    ('files', 'mode', 'files'),
+    ('type-list', 'mode', 'types'),
+    ('pcre2-version', 'mode', 'pcre2-version'),
+    ('version', 'mode', 'version'),
+    ('help', 'mode', 'help')
   ]
 }
 
 % options {
-  ~ values  ; setting -> value
-  ~ lists   ; (setting, value) for settings that add up, in order
-  ~ rest    ; what is not a flag
+  ~ values ; setting -> its last value
+  ~ given  ; (flag, argument) for all that have one, in order
+  ~ rest   ; what is not a flag
 }
 
-; The value of a setting, or `other` when no flag set it.
-$ get = (o, key, other) {
-  | o.values.get(key) {
-    $ v {
-      ^ v
+@ options {
+  $ get = (name, other) {
+    | .values.get(name) {
+      $ v {
+        ^ v
+      }
+      : {
+        ^ other
+      }
+    }
+  }
+
+  $ is_on = (name) {
+    ^ .get(name, 'no') == 'yes'
+  }
+
+  ; The same for what is on unless a flag says no.
+  $ keeps = (name) {
+    ^ .get(name, 'yes') == 'yes'
+  }
+
+  ; The same for what is on or off depending on other things.
+  $ choose = (name, other) {
+    ? .get(name, '') == '' {
+      ^ other
+    }
+    ^ .is_on(name)
+  }
+
+  $ number = (name, other) {
+    ^ util.or(str.parse_int(.get(name, '')), other)
+  }
+
+  ; Bytes, or -1.
+  $ size = (name) {
+    ^ util.or(parse_size(.get(name, '-')), -1)
+  }
+
+  ; What ends a line.
+  $ end_byte = () {
+    ^ util.pick(.get('line-end', '') == 'nul', 0, 10)
+  }
+
+  ; The arguments of a flag that may be given more than once.
+  $ all = (name) {
+    ~ out = util.strs()
+    * (flag, value): .given {
+      ? flag == name {
+        ~ out[] = value
+      }
+    }
+    ^ out
+  }
+}
+
+; Bytes: digits and maybe K, M, or G.
+$ parse_size = (text) {
+  ~ n = 0
+  $ wrong = "invalid size: invalid format for size '{text}', which should be a non-empty sequence of digits followed by an optional 'K', 'M' or 'G' suffix"
+  ? text == '' {
+    ! wrong
+  }
+  * i: 0..text.len - 1 {
+    $ b = <i64> (text[i])
+    ? b >= 48 && b <= 57 && n < 1 << 50 {
+      ~ n = n * 10 + b - 48
+      >
+    }
+    $ shift = util.index_of('KMG', b, 0, 3)
+    ? i == 0 || i < text.len - 1 || shift == 3 {
+      ! wrong
+    }
+    ~ n = n << (shift + 1) * 10
+  }
+  ^ n
+}
+
+; Checks a flag's argument against what the help says it is.
+$ check = (kind, value) {
+  ? kind == 'NUM' {
+    * b: value {
+      ? b < 48 || b > 57 {
+        ! 'value is not a valid number: invalid digit found in string'
+      }
+    }
+    ? value == '' {
+      ! 'value is not a valid number: cannot parse integer from empty string'
+    }
+    ? value.len > 18 {
+      ! 'value is not a valid number: number too large to fit in target type'
+    }
+  }
+  : kind == 'SIZE' {
+    & {
+      parse_size(value)
+    }
+  }
+  : str.contains(kind, '|') && !util.has(str.split(kind, '|'), value) {
+    ! "choice '{value}' is unrecognized"
+  }
+  ^ value
+}
+
+; The flags of the help: '-e' and '--regexp' -> (name, kind of argument).
+$ flag_table = () {
+  ~ flags = map.make()
+  $ text = help()
+  & {
+    $ row = regex.compile('^ +(?:(-.), )?(--[a-z0-9-]+)(?:=(\S+))?', 'mu')
+    $ found = regex.find_all(row, text, 0, text.len, 4)
+    * i: 0..found.len / 8 - 1 {
+      $ at = i * 8
+      $ long = str.cut(text, found[at + 4], found[at + 5])
+      $ entry = (util.after(long, 2), str.cut(text, found[at + 6], found[at + 7]))
+      flags.put(long, entry)
+      ? found[at + 2] >= 0 {
+        flags.put(str.cut(text, found[at + 2], found[at + 3]), entry)
+      }
+    }
+  }
+  flags.put('--maxdepth', ('max-depth', 'NUM'))
+  flags.put('--passthrough', ('passthru', ''))
+  flags.put('--no-context-separator', ('no-context-separator', ''))
+  ^ flags
+}
+
+; Applies one flag.
+$ apply = (o, name, value) {
+  ~ known = _
+  * (flag, setting, to): meanings() {
+    ? flag == name {
+      ~ known = |
+      ? to == '' {
+        o.values.put(setting, value)
+      }
+      : to == FORGET {
+        o.values.remove(setting)
+      }
+      : {
+        o.values.put(setting, to)
+      }
+    }
+  }
+  ? name == 'unrestricted' {
+    o.values.put(name, "{o.number(name, 0) + 1}")
+  }
+  : !known {
+    ? str.starts_with(name, 'no-') {
+      o.values.put(util.after(name, 3), 'no')
     }
     : {
-      ^ other
+      o.values.put(name, value)
     }
   }
 }
 
-$ is_on = (o, key) {
-  ^ get(o, key, 'no') == 'yes'
+; Undoes the flag that `--no-name` names; one with an argument is just forgotten.
+$ undo = (o, name, kind) {
+  * (flag, setting, to): meanings() {
+    ? flag == name {
+      o.values.remove(setting)
+    }
+  }
+  ? kind == '' {
+    o.values.put(name, 'no')
+  }
+  : {
+    o.values.remove(name)
+  }
 }
 
-$ all = (o, key) {
+; Says that there is no such flag, and which have much of the same letters.
+$ unrecognized = (shown, flags) {
+  $ parts = triples(util.after(shown, 2))
+  ~ similar = util.strs()
+  * (flag, entry): flags.entries() {
+    $ others = triples(util.after(flag, 2))
+    ~ both = 0
+    * part: parts {
+      ? util.has(others, part) {
+        ~ both = both + 1
+      }
+    }
+    ? both * 10 >= (parts.len + others.len - both) * 4 && both > 0 {
+      ~ similar[] = flag
+    }
+  }
+  ? similar.len == 0 {
+    ^ "unrecognized flag {shown}"
+  }
+  ^ "unrecognized flag {shown}\n\nsimilar flags that are available: {str.join(similar, ', ')}"
+}
+
+$ triples = (text) {
   ~ out = util.strs()
-  * (k, v): o.lists {
-    ? k == key {
-      ~ out[] = v
+  * i: 0..text.len - 3 {
+    $ part = str.cut(text, i, i + 3)
+    ? !util.has(out, part) {
+      ~ out[] = part
     }
   }
   ^ out
 }
 
-; The number a setting holds, or `other`.
-$ number = (o, key, other) {
-  $ text = get(o, key, '')
-  ? text == '' {
-    ^ other
-  }
-  | str.parse_int(text) {
-    $ n {
-      ^ n
-    }
-    ! e {
-      ^ other
-    }
-  }
-}
-
-$ is_number = (text) {
-  * b: text {
-    ? b < 48 || b > 57 {
-      ^ _
-    }
-  }
-  ^ text.len > 0 && text.len < 19
-}
-
-$ set = (o, flag, key, value) {
-  ? key == 'unsupported' {
-    ! "{flag} is not supported by this version of rg"
-  }
-  $ numeric = util.has(['after', 'before', 'max-count', 'max-depth', 'max-columns', 'threads'], key)
-  ? (numeric || key == 'context' && value != 'all') && !is_number(value) {
-    ! "error parsing flag {flag}: value is not a valid number: {value}"
-  }
-  ? key == 'color' && !util.has(['never', 'auto', 'always', 'ansi'], value) {
-    ! "error parsing flag {flag}: choice '{value}' is unrecognized"
-  }
-  ? key == 'sort' && !util.has(['none', 'path'], value) {
-    ! "error parsing flag {flag}: this version of rg sorts only by path"
-  }
-  o.values.put(key, value)
-  ^ 0
-}
-
-; No settings.
-$ none = () {
-  ~ values = map.make()
-  values.put('', '')
-  ^ options{ values: values, lists: [('', '')], rest: util.strs() }
-}
-
-$ parse = (args) {
-  $ flags = table()
-  ~ o = none()
-  ~ i = 0
-  * i < args.len {
-    $ arg = args[i]
-    ~ i = i + 1
-    ? arg == '--' {
-      * i < args.len {
-        ~ o.rest[] = args[i]
-        ~ i = i + 1
-      }
-      <
-    }
-    ? arg.len < 2 || arg[0] != 45 {
-      ~ o.rest[] = arg
-      >
-    }
-    $ is_long = arg[1] == 45
-    ~ at = 1
-    * at < arg.len {
-      ~ name = util.sub(arg, at, at + 1)
-      ~ shown = '-' + name
-      ~ value = ''
-      ~ has_value = _
-      ~ at = at + 1
-      ? is_long {
-        $ eq = util.index_of(arg, 61, 2, arg.len)
-        ~ name = util.sub(arg, 2, eq)
-        ~ shown = '--' + name
-        ~ at = arg.len
-        ? eq < arg.len {
-          ~ has_value = |
-          ~ value = util.sub(arg, eq + 1, arg.len)
-        }
-      }
-      ~ known = _
-      * (short, long, key, to): flags {
-        ? is_long && long != name || !is_long && short != name {
-          >
-        }
-        ~ known = |
-        ? to != '' && to != '+' {
-          ? has_value {
-            ! "invalid CLI arguments: unexpected argument for option '{shown}': \"{value}\""
-          }
-          ? to == '++' {
-            o.values.put(key, "{number(o, key, 0) + 1}")
-          }
-          : {
-            | set(o, shown, key, to) {
-              $ done {
-              }
-              ! e {
-                ! e
-              }
-            }
-          }
-          <
-        }
-        ? !has_value {
-          ? !is_long && at < arg.len {
-            ~ value = util.sub(arg, at, arg.len)
-            ? value[0] == 61 {
-              ~ value = util.sub(value, 1, value.len)
-            }
-            ~ at = arg.len
-          }
-          : i < args.len {
-            ~ value = args[i]
-            ~ i = i + 1
-          }
-          : {
-            ! "missing value for flag {shown}: missing argument for option '{shown}'"
-          }
-        }
-        ? to == '+' {
-          ~ o.lists[] = (key, value)
-        }
-        : {
-          | set(o, shown, key, value) {
-            $ done {
-            }
-            ! e {
-              ! e
-            }
-          }
+; Reads arguments into `o`.
+$ parse = (o, flags, args) {
+  & {
+    ~ i = 0
+    * i < args.len {
+      $ arg = args[i]
+      ~ i = i + 1
+      ? arg == '--' {
+        * i < args.len {
+          ~ o.rest[] = args[i]
+          ~ i = i + 1
         }
         <
       }
-      ? !known {
-        ! "unrecognized flag {shown}"
+      ? arg.len < 2 || arg[0] != 45 {
+        ~ o.rest[] = arg
+        >
+      }
+      $ is_long = arg[1] == 45
+      ~ at = 1
+      * at < arg.len {
+        ; One of the letters of -abc, or all of --name or --name=value.
+        ~ shown = '-' + str.cut(arg, at, at + 1)
+        ~ end = at + 1
+        ? is_long {
+          ~ end = util.index_of(arg, 61, 2, arg.len)
+          ~ shown = str.cut(arg, 0, end)
+        }
+        ~ at = end
+        | flags.get(shown) {
+          $ entry {
+            $ (name, kind) = entry
+            ? kind == '' {
+              ? is_long && end < arg.len {
+                ! "invalid CLI arguments: unexpected argument for option '{shown}': \"{util.after(arg, end + 1)}\""
+              }
+              apply(o, name, 'yes')
+              ? o.number('unrestricted', 0) > 3 {
+                ! "error parsing flag {shown}: flag can only be repeated up to 3 times"
+              }
+              >
+            }
+            ~ value = util.after(arg, end)
+            ? end < arg.len {
+              ? arg[end] == 61 {
+                ~ value = util.after(arg, end + 1)
+              }
+            }
+            : i < args.len {
+              ~ value = args[i]
+              ~ i = i + 1
+            }
+            : {
+              ! "missing value for flag {shown}: missing argument for option '{shown}'"
+            }
+            ~ at = arg.len
+            | check(kind, value) {
+              $ v {
+                apply(o, name, v)
+                ~ o.given[] = (name, v)
+              }
+              ! e {
+                ! "error parsing flag {shown}: {e}"
+              }
+            }
+          }
+          : {
+            ; --no-name for --name, --name for --no-name.
+            $ name = util.after(shown, 2)
+            | flags.get('--' + util.after(name, 3)) {
+              $ entry {
+                ? !str.starts_with(name, 'no-') {
+                  ! unrecognized(shown, flags)
+                }
+                undo(o, entry.0, entry.1)
+              }
+              : {
+                ? !is_long || !flags.has('--no-' + name) {
+                  ! unrecognized(shown, flags)
+                }
+                o.values.put(name, 'yes')
+              }
+            }
+          }
+        }
       }
     }
   }
   ^ o
 }
 
-\ none, parse, get, is_on, all, number, is_number
+$ none = () {
+  ~ values = map.make()
+  values.put('', '')
+  ^ options{ values: values, given: [('', '')], rest: util.strs() }
+}
+
+; The arguments in the user's settings file.
+$ configured = () {
+  ~ out = util.strs()
+  $ path = util.env('RIPGREP_CONFIG_PATH')
+  ? path == '' {
+    ^ out
+  }
+  | fs.read(path) {
+    $ text {
+      * line: util.lines(text, 10) {
+        $ arg = str.trim(line)
+        ? arg != '' && arg[0] != 35 {
+          ~ out[] = arg
+        }
+      }
+    }
+    ! e {
+      io.eprint("rg: failed to read the file specified in RIPGREP_CONFIG_PATH: {path}: {e}")
+    }
+  }
+  ^ out
+}
+
+; The options of the command line and before them those of the settings file.
+$ read = (args) {
+  & o = {
+    $ flags = flag_table()
+    $ own = parse(none(), flags, args)
+    ? !own.keeps('config') {
+      ^ own
+    }
+    ~ all = configured()
+    ? all.len == 0 {
+      ^ own
+    }
+    * arg: args {
+      ~ all[] = arg
+    }
+    ^ parse(none(), flags, all)
+  }
+  ^ o
+}
+
+\ help, options, read

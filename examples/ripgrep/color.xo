@@ -1,0 +1,239 @@
+; color.xo - The colors and links of the output.
+
+/ std/collections/map
+/ std/fs
+/ std/os
+/ std/regex
+/ std/str
+/ ./util
+
+# PLAIN = "\x1b[0m"
+# END_LINK = "\x1b]8;;\x1b\\"
+# COLORS = 'black, red, green, yellow, blue, magenta, cyan, white'
+# STYLES = 'nobold, bold, nointense, intense, nounderline, underline, noitalic, italic'
+
+% style {
+  ~ fg = ''        ; '1' for red, '5;16', or '2;1;2;3'
+  ~ bg = ''
+  ~ marks = ''     ; the styles that are on
+}
+
+@ style {
+  ; What turns the style on, or '' when it has nothing to say.
+  $ codes = () {
+    ~ out = ''
+    * (mark, code): [('bold', 1), ('italic', 3), ('underline', 4)] {
+      ? str.contains(.marks, mark) {
+        ~ out = out + "\x1b[{code}m"
+      }
+    }
+    * (value, base): [(.fg, 3), (.bg, 4)] {
+      ? value.len > 1 {
+        ~ out = out + "\x1b[{base}8;{value}m"
+      }
+      : value != '' && str.contains(.marks, 'intense') {
+        ~ out = out + "\x1b[{base}8;5;{value[0] - 40}m"
+      }
+      : value != '' {
+        ~ out = out + "\x1b[{base}{value}m"
+      }
+    }
+    ^ out
+  }
+}
+
+; The value of a color: one of the eight, a number, or three.
+$ parse_color = (text) {
+  $ names = str.split(COLORS, ', ')
+  * i: 0..7 {
+    ? names[i] == text {
+      ^ "{i}"
+    }
+  }
+  $ parts = str.split(text, ',')
+  ~ out = '2'
+  * part: parts {
+    $ is_hex = str.starts_with(str.to_lower(part), '0x')
+    $ n = util.pick(is_hex, util.from_hex(util.after(part, 2)), util.or(str.parse_int(part), -1))
+    ? n < 0 && parts.len == 1 && text != '' && (text[0] < 48 || text[0] > 57) {
+      ! "unrecognized color name '{text}'. Choose from: black, blue, green, red, cyan, magenta, yellow, white"
+    }
+    ? (n < 0 || n > 255) && parts.len == 1 {
+      ! "unrecognized ansi256 color number, should be '[0-255]' (or a hex number), but is '{text}'"
+    }
+    ? n < 0 || n > 255 || parts.len != 3 && parts.len != 1 {
+      ! "unrecognized RGB color triple, should be '[0-255],[0-255],[0-255]' (or a hex triple), but is '{text}'"
+    }
+    ~ out = "{out};{n}"
+  }
+  ? parts.len == 1 {
+    ^ '5' + util.after(out, 1)
+  }
+  ^ out
+}
+
+; The codes for path, line, column, match, and highlight in turn, as --colors
+; has it.
+$ palette = (specs) {
+  ~ styles = map.make()
+  styles.put('path', style{ fg: '5' })
+  styles.put('line', style{ fg: '2' })
+  styles.put('column', style{})
+  styles.put('match', style{ fg: '1', marks: 'bold' })
+  styles.put('highlight', style{})
+  & done = {
+    * spec: specs {
+      $ parts = str.split(spec, ':')
+      ~ s = style{}
+      ? parts.len < 2 || parts.len > 3 || parts.len == 2 && parts[1] != 'none' {
+        ! "invalid color spec format: '{spec}'. Valid format is '(path|line|column|match|highlight):(fg|bg|style):(value)'."
+      }
+      | styles.get(parts[0]) {
+        $ old {
+          ~ s = old
+        }
+        : {
+          ! "unrecognized output type '{parts[0]}'. Choose from: path, line, column, match, highlight."
+        }
+      }
+      | parts[1] {
+        'none' {
+          ~ s = style{}
+        }
+        'fg' {
+          ~ s.fg = parse_color(parts[2])
+        }
+        'bg' {
+          ~ s.bg = parse_color(parts[2])
+        }
+        'style' {
+          ? !util.has(str.split(STYLES, ', '), parts[2]) {
+            ! "unrecognized style attribute '{parts[2]}'. Choose from: {STYLES}."
+          }
+          $ off = str.starts_with(parts[2], 'no')
+          $ mark = util.pick(off, util.after(parts[2], 2), parts[2])
+          ~ s.marks = str.replace(s.marks, mark, '') + util.pick(off, '', mark)
+        }
+        : {
+          ! "unrecognized spec type '{parts[1]}'. Choose from: fg, bg, style, none."
+        }
+      }
+      styles.put(parts[0], s)
+    }
+    ~ codes = util.strs()
+    * (name, s): styles.entries() {
+      ~ codes[] = s.codes()
+    }
+    ^ codes
+  }
+  | done {
+    $ codes {
+      ^ codes
+    }
+    ! e {
+      ! "error parsing flag --colors: {e}"
+    }
+  }
+}
+
+; The format that an alias of --hyperlink-format stands for, or itself.
+$ link_format = (name) {
+  * (alias, format): [
+    ('default', 'file://{host}{path}'),
+    ('none', ''),
+    ('cursor', 'cursor://file{path}:{line}:{column}'),
+    ('file', 'file://{host}{path}'),
+    ('grep+', 'grep+://{path}:{line}'),
+    ('kitty', 'file://{host}{path}#{line}'),
+    ('macvim', 'mvim://open?url=file://{path}&line={line}&column={column}'),
+    ('textmate', 'txmt://open?url=file://{path}&line={line}&column={column}'),
+    ('vscode', 'vscode://file{path}:{line}:{column}'),
+    ('vscode-insiders', 'vscode-insiders://file{path}:{line}:{column}'),
+    ('vscodium', 'vscodium://file{path}:{line}:{column}'),
+    ('zed', 'zed://file{path}:{line}:{column}')
+  ] {
+    ? alias == name {
+      ^ format
+    }
+  }
+  ^ name
+}
+
+; What the command of --hostname-bin prints, or this system's name.
+$ hostname = (command) {
+  ~ name = ''
+  ? command != '' {
+    ~ name = str.trim(util.or(os.run([command], ''), ''))
+  }
+  ^ util.pick(name != '', name, str.trim(util.or(fs.read('/proc/sys/kernel/hostname'), '')))
+}
+
+; Checks a format and fills in what is the same for all links.
+$ prepare_link = (name, host_command) {
+  ; Two braces stand for one, which waits here as a byte no format has.
+  $ format = str.replace(str.replace(link_format(name), '{{', "\x01"), '}}', "\x02")
+  & out = {
+    ? format == '' {
+      ^ ''
+    }
+    $ wrong = 'error parsing flag --hyperlink-format: invalid hyperlink format: '
+    $ variable = regex.compile('\{(\w*)\}', 'u')
+    $ found = regex.find_all(variable, format, 0, format.len, 2)
+    ~ names = util.strs()
+    * i: 0..found.len / 4 - 1 {
+      $ v = str.cut(format, found[i * 4 + 2], found[i * 4 + 3])
+      ? !util.has(['path', 'line', 'column', 'host', 'wslprefix'], v) {
+        ! "{wrong}invalid hyperlink format variable: '{v}', choose from: path, line, column, host, wslprefix"
+      }
+      ~ names[] = v
+    }
+    $ rest = regex.replace(variable, format, '')
+    $ scheme = regex.compile('^[0-9A-Za-z+.-]+:', '')
+    * (bad, why): [
+      (str.contains(rest, '{'), "unclosed variable: found '\{' without a corresponding '\}' following it"),
+      (str.contains(rest, '}'), "unopened variable: found '\}' without a corresponding '\{' preceding it"),
+      (names.len == 0, "at least a \{path\} variable is required in a hyperlink format, or otherwise use a valid alias: default, none, cursor, file, grep+, kitty, macvim, textmate, vscode, vscode-insiders, vscodium, zed"),
+      (!util.has(names, 'path'), "the \{path\} variable is required in a hyperlink format"),
+      (util.has(names, 'column') && !util.has(names, 'line'), "the hyperlink format contains a \{column\} variable, but no \{line\} variable is present"),
+      (!regex.has(scheme, format, 0), "the hyperlink format must start with a valid URL scheme, i.e., [0-9A-Za-z+-.]+:")
+    ] {
+      ? bad {
+        ! wrong + why
+      }
+    }
+    ~ prefix = util.env('WSL_DISTRO_NAME')
+    ? prefix != '' {
+      ~ prefix = 'wsl$/' + prefix
+    }
+    ^ str.replace(str.replace(format, '{host}', hostname(host_command)), '{wslprefix}', prefix)
+  }
+  ^ out
+}
+
+; A file's absolute path as it stands in a URL.
+$ url_of = (path) {
+  $ real = util.or(fs.real(path), path)
+  ~ out = ''
+  * i: 0..real.len - 1 {
+    $ b = <i64> (real[i])
+    $ is_word = b >= 48 && b <= 57 || b >= 65 && b <= 90 || b >= 97 && b <= 122 || b >= 128
+    ? is_word || util.index_of('/:-._~', b, 0, 6) < 6 {
+      ~ out = out + str.cut(real, i, i + 1)
+    }
+    : {
+      ~ out = out + '%' + str.to_upper(util.hex(b))
+    }
+  }
+  ^ out
+}
+
+; What starts a link to a line of a file.
+$ link = (format, url, line, column) {
+  ~ out = str.replace(format, '{path}', url)
+  ~ out = str.replace(out, '{line}', "{line}")
+  ~ out = str.replace(out, '{column}', "{column}")
+  ~ out = str.replace(str.replace(out, "\x01", '{'), "\x02", '}')
+  ^ "\x1b]8;;{out}\x1b\\"
+}
+
+\ PLAIN, END_LINK, palette, prepare_link, url_of, link

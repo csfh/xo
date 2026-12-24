@@ -1,420 +1,548 @@
-; walk.xo - Visits the files under a directory, in order, leaving out hidden
-; and ignored ones as ripgrep does.
+; walk.xo - Finds the files under directories, in order, leaving out hidden and
+; ignored ones as ripgrep does. Directories are read in tasks.
 
 / std/fs
-/ std/io
-/ std/os
+/ std/regex
 / std/str
 / ./glob
+/ ./types
 / ./util
 
-# NONE = 0
-# IGNORE = 1
-# KEEP = 2
+; Lists of globs from files of these names in each directory; the first that
+; says something about a path counts, whatever the later ones say.
+# SOURCES = '.rgignore|.ignore|.gitignore|.git/info/exclude'
+# GIT = 2 ; the sources from here on are git's
 
-; The ignore rules of one directory. Rules nearer to a file win, but only
-; against rules of the same source.
+; Files in a run, and the directories or runs a task finds before it leaves more
+; directories to others.
+# BATCH = 48
+# FULL = 32
+
+; What the ignore files of a directory say.
 % scope {
-  $ parent  ; the next scope up, or -1
   $ below   ; where the part of a path below this directory starts
-  $ rg      ; .rgignore
-  $ plain   ; .ignore
-  $ git     ; .gitignore
-  $ exclude ; .git/info/exclude
+  $ lists   ; by source
   $ is_repo ; holds .git
 }
 
+; A directory to read.
+% place {
+  $ path    ; as shown
+  $ real    ; without symlinks
+  $ scopes  ; those of the directories above, outermost first
+  $ depth
+  $ trail   ; the directories it was reached through, to stop symlink loops
+}
+
+; What is under one.
+% listing {
+  ~ runs    ; of files, each with whether the user named it
+  ~ dirs    ; those that were read
+  ~ places  ; and those that were not
+  ~ errors
+  ~ notes   ; errors that do not count
+}
+
 % walker {
-  $ hidden       ; visit hidden files too
-  $ use_ignore   ; .ignore and .rgignore
-  $ use_git      ; .gitignore, .git/info/exclude, and the user's own
-  $ use_exclude
+  $ hidden      ; visit hidden files too
+  $ uses        ; the sources that count, by index
   $ use_parents
-  $ need_repo    ; .gitignore counts only inside a repository
+  $ need_repo   ; git's sources count only inside a repository
   $ follow
-  $ quiet        ; say nothing about what cannot be read
-  $ max_depth    ; or -1
+  $ one_device  ; stay on the file system of the root
+  $ fold        ; ignore files ignore case
+  $ says_globs  ; what is wrong with those in ignore files
+  $ max_depth   ; or -1
+  $ max_size    ; of files, or -1
   $ cwd
-  ~ globs        ; from -g: here KEEP is a match, IGNORE an excluded one
-  ~ types        ; from -t and -T, the same way
-  ~ global       ; the user's git ignore file
-  ~ files        ; from --ignore-file
-  ~ scopes
-  ~ failed       ; [1] once something could not be read
-}
-
-$ no_scopes = () {
-  ~ out = [no_scope(_)]
-  ~ out = []
-  ^ out
-}
-
-$ no_scope = (is_repo) {
-  $ none = glob.no_rules()
-  ^ scope{ parent: -1, below: 0, rg: none, plain: none, git: none, exclude: none, is_repo: is_repo }
-}
-
-$ add_scope = (w, s) {
-  ~ w.scopes[] = s
-  ^ w.scopes.len - 1
-}
-
-$ warn = (w, path, msg) {
-  ? !w.quiet {
-    io.eprint("rg: {path}: {msg}")
-  }
-  ~ w.failed[0] = 1
+  ~ choices     ; from -g: globs to keep, or to ignore
+  ~ types       ; from -t and -T, the same way
+  ~ extra       ; the user's git ignore file, then those of --ignore-file
+  $ by          ; what to sort files by, or 'none'
+  $ reverse
+  ~ notes       ; what is wrong with those files
 }
 
 $ join = (dir, name) {
-  ? dir.len == 0 {
-    ^ name
-  }
-  ? dir[dir.len - 1] == 47 {
+  ? dir == '' || dir[dir.len - 1] == 47 {
     ^ dir + name
   }
   ^ dir + '/' + name
 }
 
-$ rules_in = (wanted, path) {
-  ~ rules = glob.no_rules()
-  ? wanted {
+$ no_scopes = () {
+  ^ util.empty([scope{ below: 0, lists: [glob.none()], is_repo: _ }])
+}
+
+$ no_listing = () {
+  $ nowhere = place{ path: '', real: '', scopes: no_scopes(), depth: 0, trail: util.strs() }
+  ^ listing{ runs: util.empty([[('', _)]]), dirs: util.strs(), places: util.empty([nowhere]), errors: util.strs(), notes: util.strs() }
+}
+
+$ note = (list, what) {
+  ~ list[] = what
+}
+
+; Adds a file to the last run, or to a new one after it.
+$ keep = (runs, file) {
+  ? runs.len == 0 || runs[runs.len - 1].len == BATCH {
+    ~ runs[] = [file]
+    ^
+  }
+  note(runs[runs.len - 1], file)
+  ^
+}
+
+@ walker {
+  ; The globs of an ignore file, none when there is no such file. Adds what is
+  ; wrong with them to `notes`.
+  $ list = (path, notes) {
     | fs.read(path) {
       $ text {
-        glob.add_text(rules, text)
+        $ shown = .says_globs
+        $ warn = (line, e) {
+          ? shown {
+            note(notes, "{path}: line {line}: {e}")
+          }
+        }
+        ^ glob.from_text(text, .fold, warn)
       }
       ! e {
+        ^ glob.none()
       }
     }
   }
-  ^ rules
+
+  ; `scopes` and that of the directory `real`, which holds `names`, if that has
+  ; anything to say.
+  $ enter = (scopes, real, names, notes) {
+    $ is_repo = util.has(names, '.git')
+    ~ lists = util.empty([glob.none()])
+    ~ found = is_repo
+    $ files = str.split(SOURCES, '|')
+    * i: 0..files.len - 1 {
+      ~ globs = glob.none()
+      ? .uses[i] && (util.has(names, files[i]) || i == files.len - 1 && is_repo) {
+        ~ globs = .list(join(real, files[i]), notes)
+      }
+      ~ lists[] = globs
+      ~ found = found || globs.len > 0
+    }
+    ? !found {
+      ^ scopes
+    }
+    ~ out = util.empty(scopes)
+    * s: scopes {
+      ~ out[] = s
+    }
+    ~ out[] = scope{ below: join(real, '').len, lists: lists, is_repo: is_repo }
+    ^ out
+  }
+
+  ; The scopes of the directories above a root.
+  $ above_root = (real, notes) {
+    ~ scopes = no_scopes()
+    ~ at = 0
+    * at < real.len && real != '/' {
+      $ dir = join(str.cut(real, 0, at), '')
+      ~ names = util.strs()
+      * name: ['.git', '.rgignore', '.ignore', '.gitignore'] {
+        ; That it is in a repository counts even when its globs do not.
+        ? (.use_parents || name == '.git') && fs.kind(dir + name) != 'none' {
+          ~ names[] = name
+        }
+      }
+      ? names.len > 0 {
+        ~ scopes = .enter(scopes, str.cut(real, 0, util.max(at, 1)), names, notes)
+      }
+      ~ at = util.index_of(real, 47, at + 1, real.len)
+    }
+    ^ scopes
+  }
+
+  ; Where the part of a path below the current directory starts, for paths in
+  ; the directory `real`.
+  $ below_cwd = (real) {
+    $ cwd = join(.cwd, '')
+    $ dir = join(real, '')
+    ^ util.pick(str.starts_with(dir, cwd), cwd.len, dir.len)
+  }
+
+  ; The lists of ignore files that count in a directory, the first to ask first,
+  ; each with where the part of a path that it looks at starts.
+  $ rules = (scopes, real) {
+    ~ out = util.empty([(glob.none(), 0)])
+    ~ in_repo = !.need_repo
+    * s: scopes {
+      ~ in_repo = in_repo || s.is_repo
+    }
+    * source: 0..3 {
+      ~ i = scopes.len
+      * i > 0 && (source < GIT || in_repo) {
+        ~ i = i - 1
+        ? scopes[i].lists[source].len > 0 {
+          ~ out[] = (scopes[i].lists[source], scopes[i].below)
+        }
+        ? source >= GIT && scopes[i].is_repo {
+          < ; what is above a repository does not reach into it
+        }
+      }
+    }
+    * i: 0.. .extra.len - 1 {
+      ? .extra[i].len > 0 && (i > 0 || in_repo) {
+        ~ out[] = (.extra[i], .below_cwd(real))
+      }
+    }
+    ^ out
+  }
+
+  ; Whether to leave out an entry of a directory, whose name starts at `name`.
+  $ skips = (rules, real, name, is_dir, below_cwd) {
+    $ path = real + util.pick(is_dir, glob.DIR, '')
+    ? .choices.len > 0 {
+      $ said = glob.decide(.choices, path, below_cwd)
+      ? said != glob.NONE || !is_dir && glob.is_choice(.choices) {
+        ^ said != glob.KEEP
+      }
+    }
+    ~ said = glob.NONE
+    * (globs, below): rules {
+      ~ said = glob.decide(globs, path, below)
+      ? said != glob.NONE {
+        <
+      }
+    }
+    ? said == glob.IGNORE {
+      ^ |
+    }
+    ? .types.len > 0 && !is_dir {
+      $ typed = glob.decide(.types, real, name)
+      ? typed == glob.IGNORE || typed == glob.NONE && glob.is_choice(.types) {
+        ^ |
+      }
+      ~ said = util.max(said, typed)
+    }
+    ^ said == glob.NONE && !.hidden && real[name] == 46
+  }
+
+  $ is_large = (path) {
+    ^ .max_size >= 0 && about(path, 'size') > .max_size
+  }
+
+  ; Adds what is under a directory to `out`.
+  $ read = (dir, out) {
+    note(out.dirs, dir.path)
+    | fs.list(dir.real) {
+      $ entries {
+        ~ dots = util.strs()
+        * (name, kind): entries {
+          ? name[0] == 46 {
+            ~ dots[] = name
+          }
+        }
+        $ scopes = .enter(dir.scopes, dir.real, dots, out.notes)
+        $ rules = .rules(scopes, dir.real)
+        $ below = .below_cwd(dir.real)
+        * (name, listed): entries {
+          $ child = join(dir.real, name)
+          ~ kind = listed
+          ? kind == 'link' && .follow {
+            ~ kind = fs.kind(child)
+          }
+          $ is_dir = kind == 'dir'
+          ? kind != 'file' && !is_dir || .skips(rules, child, child.len - name.len, is_dir, below) {
+            >
+          }
+          $ shown = join(dir.path, name)
+          ? !is_dir {
+            ? !.is_large(shown) {
+              keep(out.runs, (shown, _))
+            }
+            >
+          }
+          ? .max_depth >= 0 && dir.depth >= .max_depth || .one_device && about(child, 'device') != about(dir.trail[0], 'device') {
+            >
+          }
+          ~ trail = dir.trail
+          ? .follow {
+            $ target = util.or(fs.real(child), child)
+            ~ trail = util.strs()
+            * t: dir.trail {
+              ? t == target {
+                note(out.errors, loop_error(shown, dir.trail.len, trail.len))
+              }
+              ~ trail[] = t
+            }
+            ? util.has(trail, target) {
+              >
+            }
+            ~ trail[] = target
+          }
+          $ next = place{ path: shown, real: child, scopes: scopes, depth: dir.depth + 1, trail: trail }
+          ? out.dirs.len < FULL && out.runs.len < FULL {
+            .read(next, out)
+          }
+          : {
+            note(out.places, next)
+          }
+        }
+      }
+      ! e {
+        note(out.errors, "{dir.path}: {e}")
+      }
+    }
+    ^
+  }
 }
 
-; Enters a directory whose files include `names` (or that is a parent, when
-; empty), and returns its scope: the parent's when it has no rules of its own.
-$ enter = (w, parent, real, names) {
-  $ probe = names.len == 0
-  ~ has_rg = probe
-  ~ has_plain = probe
-  ~ has_git = probe
-  ~ is_repo = probe && fs.kind(join(real, '.git')) != 'none'
-  * (name, kind): names {
-    ? name.len == 0 || name[0] != 46 {
+; The paths the user gave, as if they were what is in a directory.
+$ list_roots = (w, paths) {
+  $ out = no_listing()
+  * path: paths {
+    $ kind = fs.kind(path)
+    ? path == '-' || path != '' && kind != 'dir' && kind != 'none' {
+      ? !w.is_large(path) {
+        keep(out.runs, (path, |))
+      }
       >
     }
-    ? name == '.rgignore' {
-      ~ has_rg = |
-    }
-    : name == '.ignore' {
-      ~ has_plain = |
-    }
-    : name == '.gitignore' {
-      ~ has_git = |
-    }
-    : name == '.git' {
-      ~ is_repo = |
-    }
-  }
-  ? !has_rg && !has_plain && !has_git && !is_repo {
-    ^ parent
-  }
-  ~ below = real.len + 1
-  ? real == '/' {
-    ~ below = 1
-  }
-  $ s = scope{
-    parent: parent,
-    below: below,
-    rg: rules_in(has_rg && w.use_ignore, join(real, '.rgignore')),
-    plain: rules_in(has_plain && w.use_ignore, join(real, '.ignore')),
-    git: rules_in(has_git && w.use_git, join(real, '.gitignore')),
-    exclude: rules_in(is_repo && w.use_git && w.use_exclude, join(real, '.git/info/exclude')),
-    is_repo: is_repo
-  }
-  ? !is_repo && s.rg.len + s.plain.len + s.git.len == 0 {
-    ^ parent
-  }
-  ^ add_scope(w, s)
-}
-
-; Enters the parents of a root, outermost first.
-$ enter_parents = (w, real) {
-  ~ scope_id = -1
-  ? real == '/' {
-    ^ scope_id
-  }
-  ? !w.use_parents {
-    ; Their rules do not count, but being in a repository does.
-    ~ at = real.len
-    * at > 0 {
-      ? fs.kind(util.sub(real, 0, at) + '/.git') != 'none' {
-        ^ add_scope(w, no_scope(|))
+    $ dir = util.pick(path == '', '.', path)
+    | fs.real(dir) {
+      $ real {
+        ? w.max_depth != 0 {
+          note(out.places, place{ path: path, real: real, scopes: w.above_root(real, out.notes), depth: 1, trail: [real] })
+        }
       }
-      ~ at = at - 1
-      * at > 0 && real[at] != 47 {
-        ~ at = at - 1
+      ! e {
+        note(out.errors, "{dir}: IO error for operation on {dir}: {e}")
       }
     }
-    ^ scope_id
   }
-  $ nothing = no_entries()
-  ~ scope_id = enter(w, scope_id, '/', nothing)
-  ~ at = util.index_of(real, 47, 1, real.len)
-  * at < real.len {
-    ~ scope_id = enter(w, scope_id, util.sub(real, 0, at), nothing)
-    ~ at = util.index_of(real, 47, at + 1, real.len)
-  }
-  ^ scope_id
-}
-
-$ no_entries = () {
-  ~ out = [('', '')]
-  ~ out = []
   ^ out
 }
 
-; `a` unless it is NONE.
-$ first_of = (a, b) {
-  ? a != NONE {
-    ^ a
-  }
-  ^ b
+$ read = (w, dir) {
+  $ out = no_listing()
+  w.read(dir, out)
+  ^ out
 }
 
-; What the ignore files say about a path.
-$ ignored = (w, scope_id, real, name, is_dir) {
-  ~ in_repo = !w.need_repo
-  ~ id = scope_id
-  * id >= 0 && !in_repo {
-    ~ in_repo = w.scopes[id].is_repo
-    ~ id = w.scopes[id].parent
-  }
-  ~ rg = NONE
-  ~ plain = NONE
-  ~ git = NONE
-  ~ exclude = NONE
-  ~ left_repo = !in_repo
-  ~ id = scope_id
-  * id >= 0 {
-    $ s = w.scopes[id]
-    ? rg == NONE {
-      ~ rg = glob.decide(s.rg, real, s.below, name, is_dir)
+; Gives the files in a listing and under its places to `sink`, with
+; sink.add(files) and sink.complain(errors, notes), which return the sink to go
+; on with. Stops once sink.is_done().
+$ visit = (w, roots, start) {
+  ~ sink = start
+  ~ found = roots
+  + none = read(w, place{ path: '', real: '', scopes: no_scopes(), depth: 0, trail: util.strs() })
+  ~ tasks = util.empty([none])
+  ~ joined = 0
+  * {
+    * p: found.places {
+      + h = read(w, p)
+      ~ tasks[] = h
     }
-    ? plain == NONE {
-      ~ plain = glob.decide(s.plain, real, s.below, name, is_dir)
+    ~ sink = sink.complain(found.errors, found.notes)
+    * files: found.runs {
+      ? !sink.is_done() {
+        ~ sink = sink.add(files)
+      }
     }
-    ? !left_repo && git == NONE {
-      ~ git = glob.decide(s.git, real, s.below, name, is_dir)
+    ? joined == tasks.len || sink.is_done() {
+      ^ sink
     }
-    ? !left_repo && exclude == NONE {
-      ~ exclude = glob.decide(s.exclude, real, s.below, name, is_dir)
-    }
-    ; Rules above a repository do not reach into it.
-    ~ left_repo = left_repo || s.is_repo
-    ~ id = s.parent
+    $ h = tasks[joined]
+    ~ joined = joined + 1
+    - next = h
+    ~ found = next
   }
-  ~ own = first_of(first_of(rg, plain), first_of(git, exclude))
-  ? own == NONE && in_repo && w.global.len > 0 {
-    ~ own = glob.decide(w.global, real, below_cwd(w, real, name), name, is_dir)
-  }
-  ? own == NONE && w.files.len > 0 {
-    ~ own = glob.decide(w.files, real, below_cwd(w, real, name), name, is_dir)
-  }
-  ^ own
 }
 
-; Where the part of a path below the current directory starts.
-$ below_cwd = (w, real, name) {
-  ? w.cwd == '/' {
-    ^ 1
-  }
-  ? str.starts_with(real, w.cwd + '/') {
-    ^ w.cwd.len + 1
-  }
-  ^ name
+; The sink that keeps all files as (what to sort by, path, whether named), and
+; what went wrong.
+% keeper {
+  $ by
+  ~ files
+  ~ wrong
 }
 
-$ any_kept = (rules) {
-  * r: rules {
-    ? r.keep {
-      ^ |
+@ keeper {
+  $ add = (files) {
+    * (path, named): files {
+      ~ .files[] = (sort_key(path, .by), path, named)
     }
   }
-  ^ _
+
+  $ complain = (errors, notes) {
+    ~ .wrong[] = (errors, notes)
+  }
+
+  $ is_done = () {
+    ^ _
+  }
 }
 
-; Whether to leave out an entry of a directory.
-$ skips = (w, scope_id, real, name, is_dir) {
-  ? w.globs.len > 0 {
-    $ said = glob.decide(w.globs, real, below_cwd(w, real, name), name, is_dir)
-    ? said != NONE {
-      ^ said == IGNORE
+; Gives the files under some paths to a sink, in the order of --sort if there is
+; one, and returns the sink.
+$ visit_all = (w, paths, start) {
+  ~ sink = start.complain(util.strs(), w.notes)
+  ? w.by == 'none' {
+    ^ visit(w, list_roots(w, paths), sink)
+  }
+  ~ groups = [paths]
+  ? w.by == 'path' && !w.reverse {
+    ~ groups = [] ; the order of the paths themselves stays
+    * path: paths {
+      ~ groups[] = [path]
     }
-    ? !is_dir && any_kept(w.globs) {
-      ^ |
+  }
+  * group: groups {
+    $ kept = visit(w, list_roots(w, group), keeper{ by: w.by, files: util.empty([('', '', _)]), wrong: util.empty([(paths, paths)]) })
+    * (errors, notes): kept.wrong {
+      ~ sink = sink.complain(errors, notes)
+    }
+    $ sorted = util.sort(kept.files)
+    * i: 0..sorted.len - 1 {
+      $ (key, path, named) = sorted[util.pick(w.reverse, sorted.len - 1 - i, i)]
+      ~ sink = sink.add([(path, named)])
     }
   }
-  ~ said = NONE
-  ? scope_id >= 0 || w.files.len > 0 || w.global.len > 0 {
-    ~ said = ignored(w, scope_id, real, name, is_dir)
-  }
-  ? said == IGNORE {
-    ^ |
-  }
-  ? w.types.len > 0 && !is_dir {
-    $ typed = glob.decide(w.types, real, name, name, _)
-    ? typed == IGNORE || typed == NONE && any_kept(w.types) {
-      ^ |
-    }
-    ~ said = first_of(typed, said)
-  }
-  ^ said == NONE && !w.hidden && real[name] == 46
+  ^ sink
 }
 
-; Visits the files under `path`, which is `real` without symlinks, by calling
-; visit(state, path) until it returns false. `trail` holds the directories
-; being visited, to stop symlink loops.
-$ visit_dir = (w, path, real, scope_id, depth, trail, visit, state) {
-  | fs.list(real) {
-    $ entries {
-      $ inner = enter(w, scope_id, real, entries)
-      * (name, listed): entries {
-        ~ kind = listed
-        ? kind == 'link' && w.follow {
-          ~ kind = fs.kind(join(real, name))
+; What to say when a link to a directory `depth` below the root leads to the one
+; `at` below it.
+$ loop_error = (path, depth, at) {
+  $ lead = util.pick(above(path, depth) == '', './', '')
+  ^ "File system loop found: {lead}{path} points to an ancestor {lead}{above(path, depth - at)}"
+}
+
+; A path without its last n parts.
+$ above = (path, n) {
+  $ parts = str.split(path, '/')
+  ~ out = util.strs()
+  * i: 0..parts.len - 1 - n {
+    ~ out[] = parts[i]
+  }
+  ^ str.join(out, '/')
+}
+
+; What files are sorted by, as text.
+$ sort_key = (path, by) {
+  ? by == 'path' {
+    ^ str.replace(path, '/', "\x00") ; part by part
+  }
+  ^ util.padded(about(path, by), 20)
+}
+
+; What the file system says about a file.
+$ about = (path, what) {
+  | fs.stat(path) {
+    $ info {
+      | what {
+        'size' {
+          ^ info.size
         }
-        ? kind != 'file' && kind != 'dir' {
-          >
+        'device' {
+          ^ info.device
         }
-        $ child = join(real, name)
-        ? skips(w, inner, child, child.len - name.len, kind == 'dir') {
-          >
+        'accessed' {
+          ^ info.accessed
         }
-        $ shown = join(path, name)
-        ? kind == 'file' {
-          ? !visit(state, shown) {
-            ^ _
-          }
+        'created' {
+          ^ info.created
         }
-        : w.max_depth < 0 || depth < w.max_depth {
-          ~ target = child
-          ? listed == 'link' {
-            | fs.real(child) {
-              $ r {
-                ~ target = r
-              }
-              ! e {
-              }
-            }
-            ? util.has(trail, target) {
-              warn(w, shown, 'File system loop found')
-              >
-            }
-          }
-          ~ next_trail = trail
-          ? w.follow {
-            ~ next_trail = util.strs()
-            * t: trail {
-              ~ next_trail[] = t
-            }
-            ~ next_trail[] = target
-          }
-          ? !visit_dir(w, shown, child, inner, depth + 1, next_trail, visit, state) {
-            ^ _
-          }
+        : {
+          ^ info.modified
         }
       }
     }
-    ! e {
-      warn(w, path, e)
-    }
-  }
-  ^ |
-}
-
-; A walker that is never used.
-$ idle = () {
-  $ none = glob.no_rules()
-  ^ walker{
-    hidden: _,
-    use_ignore: _,
-    use_git: _,
-    use_exclude: _,
-    use_parents: _,
-    need_repo: _,
-    follow: _,
-    quiet: _,
-    max_depth: -1,
-    cwd: '/',
-    globs: none,
-    types: none,
-    global: none,
-    files: none,
-    scopes: no_scopes(),
-    failed: [0]
-  }
-}
-
-; Visits the files under a root directory given by the user.
-$ visit_root = (w, path, visit, state) {
-  ? w.max_depth == 0 {
-    ^ |
-  }
-  ~ dir = path
-  ? dir.len == 0 {
-    ~ dir = '.'
-  }
-  | fs.real(dir) {
-    $ real {
-      ^ visit_dir(w, path, real, enter_parents(w, real), 1, [real], visit, state)
-    }
-    ! e {
-      warn(w, dir, e)
-      ^ |
-    }
-  }
-}
-
-; The rules of the user's own git ignore file.
-$ global_rules = () {
-  ~ config = ''
-  ~ home = ''
-  | os.env('HOME') {
-    $ h {
-      ~ home = h
-      ~ config = h + '/.config'
-    }
     : {
+      ^ 0
     }
   }
-  | os.env('XDG_CONFIG_HOME') {
-    $ x {
-      ? x.len > 0 {
-        ~ config = x
-      }
-    }
-    : {
-    }
+}
+
+; The user's own git ignore file: the one git's settings name, or the usual one.
+$ global_file = () {
+  $ home = util.env('HOME')
+  ~ config = util.env('XDG_CONFIG_HOME')
+  ? config == '' {
+    ~ config = home + '/.config'
   }
   ~ path = config + '/git/ignore'
-  * file: [home + '/.gitconfig', config + '/git/config'] {
-    | fs.read(file) {
-      $ text {
-        * line: str.split(text, "\n") {
-          $ parts = str.split(line, '=')
-          ? parts.len == 2 && str.to_lower(str.trim(parts[0])) == 'excludesfile' {
-            ~ path = str.trim(str.replace(parts[1], '"', ''))
-            ? str.starts_with(path, '~/') {
-              ~ path = home + util.sub(path, 1, path.len)
-            }
+  & done = {
+    $ setting = regex.compile('^\s*excludesfile\s*=\s*"?\s*(.+?)\s*"?\s*$', 'im')
+    * file: [home + '/.gitconfig', config + '/git/config'] {
+      | fs.read(file) {
+        $ text {
+          $ m = regex.find(setting, text, 0)
+          ? m.len > 0 {
+            ~ path = str.cut(text, m[2], m[3])
           }
         }
-      }
-      ! e {
+        ! e {
+        }
       }
     }
   }
-  ^ rules_in(|, path)
+  ? str.starts_with(path, '~/') {
+    ^ home + util.after(path, 1)
+  }
+  ^ path
 }
 
-\ walker, idle, warn, no_scopes, visit_root, global_rules
+; The walker for the settings: result(walker, str).
+$ make = (o, table) {
+  & w = {
+    $ level = o.number('unrestricted', 0)
+    $ all = o.keeps('ignore') && level < 1
+    $ git = all && o.keeps('ignore-vcs')
+    ~ globs = util.empty([('', _)])
+    * (flag, g): o.given {
+      ? flag == 'glob' || flag == 'iglob' {
+        ~ globs[] = (g, flag == 'iglob' || o.is_on('glob-case-insensitive'))
+      }
+      : flag == 'glob-not' {
+        ~ globs[] = ('!' + g, o.is_on('glob-case-insensitive'))
+      }
+    }
+    $ choices = glob.from_flags(globs)
+    $ wanted = types.choices(o, table)
+    $ kinds = glob.from_flags(wanted)
+    $ cwd = fs.real('.')
+    ~ w = walker{
+      hidden: o.is_on('hidden') || level > 1,
+      uses: [all && o.keeps('ignore-dot'), all && o.keeps('ignore-dot'), git, git && o.keeps('ignore-exclude')],
+      use_parents: all && o.keeps('ignore-parent'),
+      need_repo: o.keeps('require-git'),
+      follow: o.is_on('follow'),
+      one_device: o.is_on('one-file-system'),
+      fold: o.is_on('ignore-file-case-insensitive'),
+      says_globs: o.keeps('ignore-messages'),
+      max_depth: o.number('max-depth', -1),
+      max_size: o.size('max-filesize'),
+      cwd: cwd,
+      choices: choices,
+      types: kinds,
+      extra: [glob.none()],
+      by: o.get('sort', 'none'),
+      reverse: o.is_on('reverse'),
+      notes: util.strs()
+    }
+    ? git && o.keeps('ignore-global') {
+      ~ w.extra[0] = w.list(global_file(), w.notes)
+    }
+    ? all && o.keeps('ignore-files') {
+      * file: o.all('ignore-file') {
+        ? fs.kind(file) == 'none' {
+          note(w.notes, "{file}: No such file or directory (os error 2)")
+        }
+        ~ w.extra[] = w.list(file, w.notes)
+      }
+    }
+    ^ w
+  }
+  ^ w
+}
+
+\ make, visit_all

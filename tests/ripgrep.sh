@@ -1,7 +1,7 @@
 #!/bin/sh
 # Tests examples/ripgrep: builds it and compares what it prints for a tree of
-# files with tests/ripgrep.expected, where every output but the messages for
-# invalid patterns and --help was checked against ripgrep 16.
+# files with tests/ripgrep.expected, which is what ripgrep 16 gives but for
+# patterns, which are in the syntax of Perl.
 #
 #   ./tests/ripgrep.sh [xo]            run the tests
 #   ./tests/ripgrep.sh xo program      print what a program (such as rg) gives
@@ -37,12 +37,19 @@ printf 'foo\n' | tee src/gen/x.rs x.log keep.log build secret.txt skipped.txt .h
 printf 'foo\0bar\nfoo\n' >bin.dat
 printf 'foo\r\nbar\r\n' >crlf.txt
 : >empty
+printf '\377\376f\000o\000o\000\351\000\n\000' >utf16.txt
+printf 'foo caf\351\n' >latin1.txt
+printf 'packed foo\n' | gzip >packed.gz
+printf 'x\naa foo bb foo cc\n\n' >"with space.txt"
 
 run() {
     printf '$ rg'
     printf ' %s' "$@"
     printf '\n'
-    "$rg" --sort path "$@" 2>&1 </dev/null | tr '\000\033' '0E'
+    # Times differ between runs, and paths in links.
+    "$rg" --sort path "$@" 2>&1 </dev/null | tr '\000\033' '0E' | sed \
+        -e 's/"human":"[^"]*"/"human":""/g' -e 's/"\(secs\|nanos\)":[0-9]*/"\1":0/g' \
+        -e 's/^[0-9.]* seconds/T seconds/' -e "s|$work||g"
     "$rg" --sort path "$@" >/dev/null 2>&1 </dev/null
     printf '[%s]\n' "$?"
 }
@@ -90,6 +97,33 @@ run() {
     run --bogus x
     run -t nope x
     run foo missing docs
+    run -U -n 'x\n\n+foo|foo\);\n\s+foo' src
+    run -U -o -r '<$0>' 'let.*\n' src
+    run -P -o '(?<=let )\w+|(\w)\1' src
+    run '(?=a)'
+    # Large enough to be searched in parts.
+    awk 'BEGIN { for (i = 1; i <= 400000; i++) print "line " i " of a large file" }' >big.log
+    run -n 'line \d*(00000|99999) ' big.log
+    run -c '7 of' big.log
+    rm big.log
+    run --json foo src docs
+    run --json -C 1 caf latin1.txt
+    run --stats foo src
+    run -E latin1 'caf\w' latin1.txt
+    run '\p{Lu}\p{Ll}+' src
+    run 'foo\w' utf16.txt
+    run -z packed packed.gz
+    run --pre cat --pre-glob '*.gz' foo src
+    run --sortr path -l foo
+    run -M 12 --max-columns-preview foo src 'with space.txt'
+    run --color always --colors 'match:bg:0,128,255' --colors 'highlight:style:underline' foo src
+    run --color always --hyperlink-format vscode -n foo 'with space.txt'
+    run -n -B 1 --context-separator '==' --field-context-separator ' ' foo src
+    run --crlf -o 'foo$' crlf.txt
+    run --null-data -c . bin.dat
+    run --max-count 1 --stats foo src
+    run --glob '[' x
+    run --colr x
     run -q foo
     run -q nothing-here
     run nothing-here
@@ -103,6 +137,11 @@ fi
 printf 'foo\nbar\n' | "$rg" -n foo >"$work/stdin"
 if [ "$(cat "$work/stdin")" != '1:foo' ]; then
     printf 'FAIL ripgrep: stdin\n' >&2
+    exit 1
+fi
+# Lines show as they come, and a search that is done does not wait for the rest.
+if [ "$(yes foo | timeout 10 "$rg" -m 2 -b foo | tr '\n' ' ')" != '0:foo 4:foo ' ]; then
+    printf 'FAIL ripgrep: endless stdin\n' >&2
     exit 1
 fi
 if ! diff -u "$root/tests/ripgrep.expected" "$work/out" >&2; then

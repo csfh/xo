@@ -1,0 +1,202 @@
+; input.xo - Reads what to search: files as they are, decompressed, or through
+; a command, and text in other encodings than UTF-8.
+
+/ std/fs
+/ std/os
+/ std/str
+/ ./glob
+/ ./pattern
+/ ./util
+
+# LINE = '-------------------------------------------------------------------------------'
+
+% source {
+  $ pre       ; a command that prints what to search, or ''
+  ~ pre_globs ; the files it is for, all when empty
+  $ zip
+  $ encoding  ; as given, auto, or none
+  $ max_bytes ; or -1
+  $ maps      ; map files into memory
+}
+
+; What unpacks a file with some ending, given its path as one more argument.
+$ unpacker = (path) {
+  * (endings, command): [
+    ('.gz .tgz', 'gzip -d -c'),
+    ('.bz2 .tbz2', 'bzip2 -d -c'),
+    ('.xz .txz', 'xz -d -c'),
+    ('.lz4', 'lz4 -d -c'),
+    ('.lzma', 'xz --format=lzma -d -c'),
+    ('.br', 'brotli -d -c'),
+    ('.zst .zstd', 'zstd -q -d -c'),
+    ('.Z', 'uncompress -c')
+  ] {
+    * ending: str.split(endings, ' ') {
+      ? str.ends_with(path, ending) {
+        ^ command
+      }
+    }
+  }
+  ^ ''
+}
+
+$ framed = (text) {
+  ? str.trim(text) == '' {
+    ^ '<stderr is empty>'
+  }
+  ^ "\n{LINE}\n{str.trim(text)}\n{LINE}"
+}
+
+; What the command of --pre prints for a file.
+$ preprocess = (s, path) {
+  | os.run([s.pre, path], path) {
+    $ text {
+      ^ text
+    }
+    ! e {
+      $ shown = "'\"{s.pre}\" \"{path}\"'"
+      ? str.contains(e, '(os error ') {
+        ! "preprocessor command could not start: {shown}: {e}"
+      }
+      ! "preprocessor command failed: {shown}: {framed(e)}"
+    }
+  }
+}
+
+$ unpack = (command, path) {
+  ~ words = str.split(command, ' ')
+  ~ words[] = path
+  & text = {
+    | os.run(words, '') {
+      $ text {
+        ^ text
+      }
+      ! e {
+        ? !str.contains(e, '(os error ') {
+          ! framed(e)
+        }
+      }
+    }
+    ^ fs.read(path) ; without the program the file is searched as it is
+  }
+  ^ text
+}
+
+$ wants_pre = (s, path) {
+  ? s.pre == '' || path == '-' {
+    ^ _
+  }
+  ? s.pre_globs.len == 0 {
+    ^ |
+  }
+  $ said = glob.decide(s.pre_globs, path, 0)
+  ^ said == glob.KEEP || said == glob.NONE && !glob.is_choice(s.pre_globs)
+}
+
+; Whether all of a file is searched as it is on disk.
+$ is_plain = (s, path) {
+  ^ s.max_bytes < 0 && !wants_pre(s, path) && !(s.zip && unpacker(path) != '')
+}
+
+$ starts_with_mark = (text) {
+  ^ str.starts_with(text, "\xff\xfe") || str.starts_with(text, "\xfe\xff")
+}
+
+$ name_of = (encoding) {
+  $ name = str.to_lower(encoding)
+  ? util.has(['latin1', 'latin-1', 'iso-8859-1', 'ascii', 'us-ascii'], name) {
+    ^ 'WINDOWS-1252' ; as on the web
+  }
+  ? name == 'utf-16' {
+    ^ 'UTF-16LE'
+  }
+  ^ name
+}
+
+; Text as UTF-8. A byte order mark says more than the user does.
+$ decode = (text, encoding) {
+  & out = {
+    ? encoding == 'none' {
+      ^ text
+    }
+    ? str.starts_with(text, "\xef\xbb\xbf") {
+      ^ util.after(text, 3)
+    }
+    ? str.starts_with(text, "\xff\xfe") {
+      ^ str.decode(util.after(text, 2), 'UTF-16LE')
+    }
+    ? str.starts_with(text, "\xfe\xff") {
+      ^ str.decode(util.after(text, 2), 'UTF-16BE')
+    }
+    ? encoding == 'auto' {
+      ^ text
+    }
+    ^ str.decode(text, name_of(encoding))
+  }
+  ^ out
+}
+
+; The bytes of a file, or what a command makes of it.
+$ load = (s, path) {
+  ? wants_pre(s, path) {
+    ^ preprocess(s, path)
+  }
+  ? s.zip && unpacker(path) != '' {
+    ^ unpack(unpacker(path), path)
+  }
+  ? s.max_bytes >= 0 && path != '-' {
+    ^ fs.read_upto(path, s.max_bytes)
+  }
+  ? s.maps {
+    ^ fs.map(path)
+  }
+  ^ pattern.read_file(path)
+}
+
+; What to search of a file: result(str, str).
+$ read = (s, path) {
+  & text = {
+    $ all = load(s, path)
+    $ whole = decode(all, s.encoding)
+    ? s.max_bytes >= 0 && s.max_bytes < whole.len {
+      ^ str.cut(whole, 0, s.max_bytes)
+    }
+    ^ whole
+  }
+  ^ text
+}
+
+; The source for the settings: result(source, str).
+$ make = (o, paths) {
+  $ encoding = o.get('encoding', 'auto')
+  & s = {
+    ~ globs = util.empty([('', _)])
+    * g: o.all('pre-glob') {
+      ~ globs[] = (g, _)
+    }
+    $ pre_globs = glob.from_flags(globs)
+    | decode('', encoding) {
+      $ known {
+      }
+      ! e {
+        ! "error parsing flag -E: grep config error: unknown encoding: {encoding}"
+      }
+    }
+    ; Like ripgrep, only when a few files are all there is to search.
+    ~ maps = o.choose('mmap', paths.len <= 10)
+    * path: paths {
+      ~ maps = maps && fs.kind(path) == 'file'
+    }
+    ^ source{
+      pre: o.get('pre', ''),
+      pre_globs: pre_globs,
+      zip: o.is_on('search-zip'),
+      encoding: encoding,
+      max_bytes: o.number('max-bytes', -1),
+      maps: maps
+    }
+  }
+  ^ s
+}
+
+\ make, read, decode, is_plain, starts_with_mark
