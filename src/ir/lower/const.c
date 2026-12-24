@@ -4,13 +4,19 @@
 
 #include "ir/lower/internal.h"
 
+/* The kind of a constant's node, where `module.X` reads a name as `X` does. */
+static ast_kind_t const_kind(const lower_t *l, node_id_t id) {
+    bool in_module = (l->check->names.flags[id] & RESOLVE_F_MOD_REF) != 0;
+    return in_module ? AST_IDENT : ast_get(l->check->ast, id)->kind;
+}
+
 static type_id_t const_expr_type(lower_t *l, node_id_t id, type_id_t int_hint) {
     const ast_t *ast = l->check->ast;
     const ast_node_t *node = ast_get(ast, id);
     if (node == nullptr) {
         return TYPE_NONE;
     }
-    switch (node->kind) {
+    switch (const_kind(l, id)) {
     case AST_TRUE:
     case AST_FALSE:
         return TYPE_BOOL;
@@ -152,7 +158,7 @@ ir_val_t lw_lower_const_expr(lower_t *l, node_id_t id, type_id_t int_hint, type_
         lw_fail(l, "invalid constant node #%" PRIu32, id);
         return IR_VAL_NONE;
     }
-    switch (node->kind) {
+    switch (const_kind(l, id)) {
     case AST_TRUE:
         if (ty_out != nullptr) {
             *ty_out = TYPE_BOOL;

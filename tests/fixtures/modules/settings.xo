@@ -1,0 +1,15 @@
+; Constants for tests/golden/run/modules_constants.xo.
+% pt {
+  ~ name = 'ab'
+  ~ n = 7
+}
+
+# N = 5
+# SMALL = <ui8> 200
+# P = pt{}
+# O = { s: 'xyz', in: pt{ n: N } }
+# TWICE = (x) {
+  ^ x * 2
+}
+
+\ pt, N, SMALL, P, O, TWICE

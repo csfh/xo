@@ -1,0 +1,11 @@
+[5, 17, -5, 5, 10]
+201
+ab
+pt{ name: "ab", n: 7 }
+pt{ name: "xyz", n: 5 }
+5 xyz
+|
+42
+local{ n: 6, at: pt{ name: "ab", n: 7 } }
+6 5 17 ab
+10

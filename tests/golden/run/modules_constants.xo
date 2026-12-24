@@ -1,0 +1,38 @@
+; Constants built from those of another module.
+/ std/io
+/ ../../fixtures/modules/settings
+
+% local {
+  ~ n = settings.N + 1
+  ~ at = settings.P
+}
+
+# A = settings.N
+# SUM = settings.N * 2 + settings.P.n
+# LEFT = 1 + settings.SMALL
+# RIGHT = -settings.N
+# NAME = settings.P.name
+# DEEP = settings.O.in.n
+# WHOLE = settings.P
+# MADE = settings.pt{ name: settings.O.s, n: settings.N }
+# OBJECT = { a: settings.N, b: { c: settings.O.s } }
+# SAME = settings.P.name == 'ab' && settings.N < 6
+# CALL = settings.TWICE
+# FROM_MINE = A + settings.N
+
+io.print([A, SUM, RIGHT, DEEP, FROM_MINE])
+io.print(LEFT)
+io.print(NAME)
+io.print(WHOLE)
+io.print(MADE)
+io.print("{OBJECT.a} {OBJECT.b.c}")
+io.print(SAME)
+io.print(CALL(21))
+io.print(local{})
+io.print("{local{}.n} {settings.N} {SUM} {WHOLE.name}")
+
+$ f = () {
+  # INNER = settings.N + A
+  ^ INNER
+}
+io.print(f())
