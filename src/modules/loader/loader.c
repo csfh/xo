@@ -119,7 +119,8 @@ bool mod_merge_modules_ast(module_graph_t *g) {
                 ast_node_t nd = mf->ast.nodes.items[ni];
                 nd.first_token += file_tok_base;
                 nd.last_token += file_tok_base;
-                if (nd.aux_token != UINT32_MAX) {
+                /* For a tuple projection it is the index, not a token. */
+                if (nd.aux_token != UINT32_MAX && nd.kind != AST_TUPLE_INDEX) {
                     nd.aux_token += file_tok_base;
                 }
                 if (nd.a != NODE_NONE) nd.a += file_node_base;

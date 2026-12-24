@@ -130,6 +130,27 @@ ir_val_t lw_emit_closure_new_for(lower_t *l, instance_id_t target, type_id_t ty)
     return lw_emit_inst(l, in, true);
 }
 
+/*
+ * Whether the function being lowered can build the environment of `target`: it
+ * declares it, or captures all that `target` does, as when one closure passes
+ * another on.
+ */
+static bool can_build_closure(const lower_t *l, const fn_info_t *target) {
+    if (l->inst->key.fn.node == target->parent_fn) {
+        return true;
+    }
+    for (size_t i = 0; i < target->captures.len; i++) {
+        bool found = false;
+        for (size_t j = 0; j < l->info->captures.len && !found; j++) {
+            found = l->info->captures.items[j].root_sym == target->captures.items[i].root_sym;
+        }
+        if (!found) {
+            return false;
+        }
+    }
+    return true;
+}
+
 static ir_val_t lower_fn_value(lower_t *l, node_id_t id, type_id_t ty) {
     if (type_is_closure(&l->check->types, ty)) {
         instance_id_t target = lw_cur_call_target(l, id);
@@ -145,7 +166,7 @@ static ir_val_t lower_fn_value(lower_t *l, node_id_t id, type_id_t ty) {
         uint32_t fi = l->check->names.fn_index[fn_node];
         if (fi != UINT32_MAX && l->check->names.fns.items[fi].captures.len > 0) {
             const fn_info_t *tinfo = &l->check->names.fns.items[fi];
-            if (l->inst->key.fn.node == tinfo->parent_fn) {
+            if (can_build_closure(l, tinfo)) {
                 instance_id_t target = lw_cur_call_target(l, id);
                 if (target == INSTANCE_NONE) {
                     target = find_cap_instance(l, fn_node);

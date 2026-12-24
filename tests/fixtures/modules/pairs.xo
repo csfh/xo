@@ -1,0 +1,6 @@
+; A module for tests/golden/run/modules_pairs.xo.
+$ swap = (pair) {
+  ^ (pair.1, pair.0)
+}
+
+\ swap

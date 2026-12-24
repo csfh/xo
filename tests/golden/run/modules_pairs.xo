@@ -1,0 +1,6 @@
+; The index of a tuple projection stays as it is when modules are merged.
+/ std/io
+/ ../../fixtures/modules/pairs
+
+$ (a, b) = pairs.swap((1, 'one'))
+io.print("{a} {b}")

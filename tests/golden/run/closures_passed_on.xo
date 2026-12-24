@@ -1,0 +1,22 @@
+; A closure that passes on another one builds what that one captured.
+/ std/io
+$ call = (x, g) {
+  g(x)
+}
+$ each = (xs, visit) {
+  * x: xs {
+    visit(x)
+  }
+}
+$ main = (n) {
+  $ tag = "n{n}"
+  $ show = (x) {
+    io.print("{tag} {x + n}")
+  }
+  $ add = (x) {
+    call(x, show)
+  }
+  each([1, 2], add)
+  call(3, show)
+}
+main(40)

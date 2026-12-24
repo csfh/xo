@@ -55,6 +55,7 @@
  *   index                   a = base, b = index or NODE_NONE,
  *                           AST_F_APPEND when the write index is empty
  *   field                   a = base, b = name ident
+ *   tuple_index             a = base, aux_token = the index itself
  *   number, duration, string, bytes, locator, true, false
  *                           leaf; text is tokens[first_token]
  *   ident                   leaf
@@ -81,7 +82,8 @@
  *                           skipped, or the single unexpected token
  *
  * `op` is meaningful for binary, unary, and contract only. `aux_token` is
- * the operator token for those kinds and UINT32_MAX otherwise. `flags` is a
+ * the operator token for those kinds, as listed for tuple_index and
+ * contract, and UINT32_MAX otherwise. `flags` is a
  * mask of AST_F_* bits.
  *
  * When diagnostics were emitted, any required child slot or `kids` element
