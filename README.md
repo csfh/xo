@@ -584,3 +584,7 @@ together, so there are no per-object frees. The exceptions are scratch
 buffers that grow with `realloc()`: the driver's source read, the lexer's
 tokens, and the parser's nodes and child lists. Each is copied into the
 arena once, at its exact size, and freed before returning.
+
+## License
+
+Licensed under the [MIT License](LICENSE).
