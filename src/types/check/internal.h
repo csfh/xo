@@ -267,6 +267,8 @@ type_id_t ck_check_expr(checker_t *k, node_id_t id);
 type_id_t ck_check_expr_hint(checker_t *k, node_id_t id, type_id_t hint);
 bool ck_ensure_scratch(checker_t *k);
 type_id_t ck_constant_type(checker_t *k, symbol_id_t symbol);
+node_id_t ck_non_constant(const checker_t *k, node_id_t id);
+void ck_check_constant(checker_t *k, node_id_t item);
 type_id_t ck_symbol_type(checker_t *k, symbol_id_t symbol);
 void ck_check_stmts(checker_t *k, node_id_t block);
 fn_instance_t *ck_specialize(checker_t *k, node_id_t at, node_id_t fn, const type_id_t *args,

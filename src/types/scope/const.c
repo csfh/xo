@@ -32,50 +32,13 @@ bool sc_screaming_snake(str_t name) {
  * The first node of expression `id` that is not known at compile time, or
  * NODE_NONE. A `#` value may use literals, `|` and `_`, other `#`
  * constants, function literals, and operators, casts, and parentheses over
- * them. Nodes already diagnosed (unsupported, too deep, unresolved names,
+ * them. What depends on types, as no text can be made at compile time, is left
+ * to ck_check_constant(). Nodes already diagnosed (unsupported, too deep, unresolved names,
  * error nodes) count as constant so they are not reported twice. A `#`
  * constant that was itself rejected is returned too: one built on it is
  * rejected as well (and reads like it), but sc_check_constant() reports only
  * the first.
  */
-/* True when constant expression `id` is a `str`, `bytes`, or `locator` value. */
-static bool is_const_str_like(const resolver_t *r, node_id_t id, uint32_t depth) {
-    if (depth > 32) {
-        return false;
-    }
-    const ast_node_t *node = ast_get(r->ast, id);
-    if (node == nullptr) {
-        return false;
-    }
-    switch (node->kind) {
-    case AST_STRING:
-    case AST_BYTES:
-    case AST_LOCATOR:
-        return true;
-    case AST_GROUP:
-        return is_const_str_like(r, node->a, depth + 1);
-    case AST_BINARY:
-        return node->op == TOK_PLUS &&
-               (is_const_str_like(r, node->a, depth + 1) ||
-                is_const_str_like(r, node->b, depth + 1));
-    case AST_IDENT: {
-        symbol_id_t sym_id = r->out->symbol_of[id];
-        if (sym_id == SYMBOL_NONE) {
-            return false;
-        }
-        const symbol_t *sym = &r->out->symbols.items[sym_id];
-        if (sym->kind != BIND_HASH) {
-            return false;
-        }
-        const ast_node_t *decl = ast_get(r->ast, sym->decl);
-        return decl != nullptr && decl->kind == AST_BIND_ITEM &&
-               is_const_str_like(r, decl->b, depth + 1);
-    }
-    default:
-        return false;
-    }
-}
-
 node_id_t sc_non_constant(const resolver_t *r, node_id_t id) {
     const ast_node_t *node = ast_get(r->ast, id);
     if (node == nullptr || (r->out->flags[id] & RESOLVE_F_TOO_DEEP) != 0 ||
@@ -102,31 +65,10 @@ node_id_t sc_non_constant(const resolver_t *r, node_id_t id) {
         return sc_non_constant(r, node->b);
     case AST_BINARY: {
         node_id_t left = sc_non_constant(r, node->a);
-        if (left != NODE_NONE) {
-            return left;
-        }
-        node_id_t right = sc_non_constant(r, node->b);
-        if (right != NODE_NONE) {
-            return right;
-        }
-        /* `#` constants for str, bytes, and locator are literals only (no runtime `+` concat). */
-        if (node->op == TOK_PLUS &&
-            (is_const_str_like(r, node->a, 0) || is_const_str_like(r, node->b, 0))) {
-            return id;
-        }
-        return NODE_NONE;
+        return left != NODE_NONE ? left : sc_non_constant(r, node->b);
     }
-    case AST_FIELD: {
-        node_id_t base = sc_non_constant(r, node->a);
-        if (base != NODE_NONE) {
-            return base;
-        }
-        /* Reject `.len` (or any field read) on non-shape str/bytes/locator constants. */
-        if (is_const_str_like(r, node->a, 0)) {
-            return id;
-        }
-        return NODE_NONE;
-    }
+    case AST_FIELD:
+        return sc_non_constant(r, node->a);
     case AST_OBJECT: {
         node_list_t fields = ast_kids(r->ast, id);
         for (uint32_t i = 0; i < fields.len; i++) {
@@ -214,10 +156,7 @@ void sc_check_constant(resolver_t *r, node_id_t item) {
                "time",
                STR_ARG(other), STR_ARG(name));
     } else {
-        REPORT(r, bad,
-               "the value of '#' constant '%.*s' must be known at compile time (literals, '#' "
-               "constants, functions, operators, and casts)",
-               STR_ARG(name));
+        REPORT(r, bad, NOT_CONSTANT_FMT, STR_ARG(name));
     }
 }
 

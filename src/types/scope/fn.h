@@ -109,6 +109,15 @@ typedef struct fn_info_t {
 /* Arena-backed list of function records. A zeroed value is an empty list. */
 typedef array_t(fn_info_t) fn_info_array_t;
 
+/* What the resolver, or once types are known the checker, says about a value that
+ * takes a run to work out: a `#` constant by its name, and the default of a field
+ * by the names of the field and its shape. */
+#define NOT_CONSTANT_FMT                                                                  \
+    "the value of '#' constant '%.*s' must be known at compile time (literals, '#' "      \
+    "constants, functions, operators, and casts)"
+#define NOT_CONSTANT_DEFAULT_FMT                                                          \
+    "default value for field '%.*s' of shape '%.*s' must be known at compile time"
+
 /* Bits in `resolve_t.flags`. */
 enum : uint16_t {
     /*

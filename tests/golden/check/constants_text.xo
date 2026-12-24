@@ -1,0 +1,56 @@
+; No text is made or measured at compile time, wherever it is read from.
+% pt {
+  ~ name = 'ab'
+  ~ raw = b'abc'
+  ~ n = 7
+}
+
+% outer {
+  ~ in = pt{}
+}
+
+% given {
+  ~ name
+}
+
+% defaults {
+  ~ len = pt{}.name.len
+  ~ both = 'a' + 'b'
+  ~ fine = pt{}.n + 1
+}
+
+# P = pt{}
+# Q = outer{}
+# G = given{ name: 'xy' }
+# O = { s: 'ab', in: { t: 'xyz' }, n: 3 }
+
+# SHAPE_LEN = P.name.len
+# BYTES_LEN = P.raw.len
+# DEEP_LEN = Q.in.name.len
+# GIVEN_LEN = G.name.len
+# OBJECT_LEN = O.s.len
+# DEEP_OBJECT_LEN = O.in.t.len
+# INSIDE = (1 + -(P.name.len)) * 2
+# CAST = <i32> P.name.len
+# IN_SHAPE = pt{ n: P.name.len }
+# IN_OBJECT = { a: { b: O.s.len } }
+
+# SHAPE_PLUS = P.name + P.name
+# BYTES_PLUS = P.raw + P.raw
+# OBJECT_PLUS = O.s + O.s
+# MIXED_PLUS = P.name + 'c'
+# LOCATOR_PLUS = p'/a' + p'/b'
+
+; One built on a rejected constant gets no message of its own.
+# ON_BAD = SHAPE_LEN + 1
+
+; These are all known.
+# NAME = P.name
+# SUM = P.n + Q.in.n + O.n
+# SAME = P.name == O.s
+
+$ f = () {
+  # INNER = P.name.len
+  ^ INNER
+}
+$ used = f()

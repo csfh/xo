@@ -1,0 +1,18 @@
+tests/golden/check/constants_text.xo:17:11: error: default value for field 'len' of shape 'defaults' must be known at compile time
+tests/golden/check/constants_text.xo:18:12: error: default value for field 'both' of shape 'defaults' must be known at compile time
+tests/golden/check/constants_text.xo:27:15: error: the value of '#' constant 'SHAPE_LEN' must be known at compile time (literals, '#' constants, functions, operators, and casts)
+tests/golden/check/constants_text.xo:28:15: error: the value of '#' constant 'BYTES_LEN' must be known at compile time (literals, '#' constants, functions, operators, and casts)
+tests/golden/check/constants_text.xo:29:14: error: the value of '#' constant 'DEEP_LEN' must be known at compile time (literals, '#' constants, functions, operators, and casts)
+tests/golden/check/constants_text.xo:30:15: error: the value of '#' constant 'GIVEN_LEN' must be known at compile time (literals, '#' constants, functions, operators, and casts)
+tests/golden/check/constants_text.xo:31:16: error: the value of '#' constant 'OBJECT_LEN' must be known at compile time (literals, '#' constants, functions, operators, and casts)
+tests/golden/check/constants_text.xo:32:21: error: the value of '#' constant 'DEEP_OBJECT_LEN' must be known at compile time (literals, '#' constants, functions, operators, and casts)
+tests/golden/check/constants_text.xo:33:19: error: the value of '#' constant 'INSIDE' must be known at compile time (literals, '#' constants, functions, operators, and casts)
+tests/golden/check/constants_text.xo:34:16: error: the value of '#' constant 'CAST' must be known at compile time (literals, '#' constants, functions, operators, and casts)
+tests/golden/check/constants_text.xo:35:21: error: the value of '#' constant 'IN_SHAPE' must be known at compile time (literals, '#' constants, functions, operators, and casts)
+tests/golden/check/constants_text.xo:36:25: error: the value of '#' constant 'IN_OBJECT' must be known at compile time (literals, '#' constants, functions, operators, and casts)
+tests/golden/check/constants_text.xo:38:16: error: the value of '#' constant 'SHAPE_PLUS' must be known at compile time (literals, '#' constants, functions, operators, and casts)
+tests/golden/check/constants_text.xo:39:16: error: the value of '#' constant 'BYTES_PLUS' must be known at compile time (literals, '#' constants, functions, operators, and casts)
+tests/golden/check/constants_text.xo:40:17: error: the value of '#' constant 'OBJECT_PLUS' must be known at compile time (literals, '#' constants, functions, operators, and casts)
+tests/golden/check/constants_text.xo:41:16: error: the value of '#' constant 'MIXED_PLUS' must be known at compile time (literals, '#' constants, functions, operators, and casts)
+tests/golden/check/constants_text.xo:42:18: error: operator '+' needs numeric operands, found locator
+tests/golden/check/constants_text.xo:53:13: error: the value of '#' constant 'INNER' must be known at compile time (literals, '#' constants, functions, operators, and casts)

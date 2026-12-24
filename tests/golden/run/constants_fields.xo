@@ -1,0 +1,30 @@
+; Constants read from the fields of others, down to texts.
+/ std/io
+
+% pt {
+  ~ name = 'ab'
+  ~ raw = b'abc'
+  ~ n = 7
+}
+
+% outer {
+  ~ in = pt{}
+}
+
+# P = pt{}
+# Q = outer{ in: pt{ name: 'q', n: P.n * 2 } }
+# O = { s: 'ab', in: { t: 'xyz' }, n: 3 }
+# NAME = P.name
+# DEEP = Q.in.name
+# TEXT = O.in.t
+# SUM = P.n + Q.in.n + O.n
+# SAME = P.name == O.s
+
+io.print([NAME, DEEP, TEXT])
+io.print(P.raw)
+io.print(SUM)
+io.print(SAME)
+
+; At run time any text can be measured and joined.
+io.print(P.name.len + O.in.t.len)
+io.print(NAME + TEXT)

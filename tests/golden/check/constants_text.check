@@ -1,0 +1,140 @@
+shape pt
+  ~ field name: str (default)
+  ~ field raw: bytes (default)
+  ~ field n: i64 (default)
+shape outer
+  ~ field in: pt (default)
+shape given
+  ~ field name: str
+shape defaults
+  ~ field len: i64 (default)
+  ~ field both: str (default)
+  ~ field fine: i64 (default)
+instance 0 <main>() -> unit
+  #64 bind_item: pt # sym 1 P slot 0:1
+  #69 named_struct: pt
+  #71 bind_item: outer # sym 2 Q slot 0:2
+  #76 named_struct: outer
+  #78 bind_item: given # sym 3 G slot 0:3
+  #85 string: str
+  #86 named_struct: given
+  #88 bind_item: { in: { t: str }, n: i64, s: str } # sym 4 O slot 0:4
+  #90 object: { in: { t: str }, n: i64, s: str }
+  #93 string: str
+  #96 object: { t: str }
+  #99 string: str
+  #102 number: i64
+  #104 bind_item: i64 # sym 5 SHAPE_LEN slot 0:5
+  #106 ident: pt sym 1 P
+  #107 field: str
+  #109 field: i64
+  #112 bind_item: i64 # sym 6 BYTES_LEN slot 0:6
+  #114 ident: pt sym 1 P
+  #115 field: bytes
+  #117 field: i64
+  #120 bind_item: i64 # sym 7 DEEP_LEN slot 0:7
+  #122 ident: outer sym 2 Q
+  #123 field: pt
+  #125 field: str
+  #127 field: i64
+  #130 bind_item: i64 # sym 8 GIVEN_LEN slot 0:8
+  #132 ident: given sym 3 G
+  #133 field: str
+  #135 field: i64
+  #138 bind_item: i64 # sym 9 OBJECT_LEN slot 0:9
+  #140 ident: { in: { t: str }, n: i64, s: str } sym 4 O
+  #141 field: str
+  #143 field: i64
+  #146 bind_item: i64 # sym 10 DEEP_OBJECT_LEN slot 0:10
+  #148 ident: { in: { t: str }, n: i64, s: str } sym 4 O
+  #149 field: { t: str }
+  #151 field: str
+  #153 field: i64
+  #156 bind_item: i64 # sym 11 INSIDE slot 0:11
+  #158 group: i64
+  #159 number: i64
+  #160 group: i64
+  #161 ident: pt sym 1 P
+  #162 field: str
+  #164 field: i64
+  #166 unary: i64
+  #167 binary: i64
+  #168 number: i64
+  #169 binary: i64
+  #171 bind_item: i32 # sym 12 CAST slot 0:12
+  #174 cast: i32
+  #175 ident: pt sym 1 P
+  #176 field: str
+  #178 field: i64
+  #181 bind_item: pt # sym 13 IN_SHAPE slot 0:13
+  #188 ident: pt sym 1 P
+  #189 field: str
+  #191 field: i64
+  #193 named_struct: pt
+  #195 bind_item: { a: { b: i64 } } # sym 14 IN_OBJECT slot 0:14
+  #197 object: { a: { b: i64 } }
+  #200 object: { b: i64 }
+  #203 ident: { in: { t: str }, n: i64, s: str } sym 4 O
+  #204 field: str
+  #206 field: i64
+  #209 bind_item: str # sym 15 SHAPE_PLUS slot 0:15
+  #211 ident: pt sym 1 P
+  #212 field: str
+  #214 ident: pt sym 1 P
+  #215 field: str
+  #217 binary: str
+  #219 bind_item: bytes # sym 16 BYTES_PLUS slot 0:16
+  #221 ident: pt sym 1 P
+  #222 field: bytes
+  #224 ident: pt sym 1 P
+  #225 field: bytes
+  #227 binary: bytes
+  #229 bind_item: str # sym 17 OBJECT_PLUS slot 0:17
+  #231 ident: { in: { t: str }, n: i64, s: str } sym 4 O
+  #232 field: str
+  #234 ident: { in: { t: str }, n: i64, s: str } sym 4 O
+  #235 field: str
+  #237 binary: str
+  #239 bind_item: str # sym 18 MIXED_PLUS slot 0:18
+  #241 ident: pt sym 1 P
+  #242 field: str
+  #244 string: str
+  #245 binary: str
+  #247 bind_item: <error> # sym 19 LOCATOR_PLUS slot 0:19
+  #249 locator: locator
+  #250 locator: locator
+  #251 binary: <error>
+  #253 bind_item: i64 # sym 20 ON_BAD slot 0:20
+  #255 ident: i64 sym 5 SHAPE_LEN
+  #256 number: i64
+  #257 binary: i64
+  #259 bind_item: str # sym 21 NAME slot 0:21
+  #261 ident: pt sym 1 P
+  #262 field: str
+  #265 bind_item: i64 # sym 22 SUM slot 0:22
+  #267 ident: pt sym 1 P
+  #268 field: i64
+  #270 ident: outer sym 2 Q
+  #271 field: pt
+  #273 field: i64
+  #275 binary: i64
+  #276 ident: { in: { t: str }, n: i64, s: str } sym 4 O
+  #277 field: i64
+  #279 binary: i64
+  #281 bind_item: bool # sym 23 SAME slot 0:23
+  #283 ident: pt sym 1 P
+  #284 field: str
+  #286 ident: { in: { t: str }, n: i64, s: str } sym 4 O
+  #287 field: str
+  #289 binary: bool
+  #291 bind_item: fn#293 $ sym 0 f slot 0:0
+  #293 function: fn#293
+  #306 bind_item: i64 $ sym 25 used slot 0:24
+  #308 ident: fn#293 sym 0 f
+  #309 call: i64 -> instance 1
+instance 1 f() -> i64
+  #296 bind_item: i64 # sym 24 INNER slot 1:0
+  #298 ident: pt sym 1 P
+  #299 field: str
+  #301 field: i64
+  #304 ident: i64 sym 24 INNER

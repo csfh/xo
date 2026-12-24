@@ -317,10 +317,8 @@ void sc_resolve_shape_block(resolver_t *r, node_id_t stmt_id, const ast_node_t *
                     r->out->symbols.items[r->out->symbol_of[bad]].kind == BIND_HASH) {
                     /* Built on a rejected `#`: already reported. */
                 } else {
-                    REPORT(r, bad,
-                           "default value for field '%.*s' of shape '%.*s' must be known at "
-                           "compile time",
-                           STR_ARG(mem->name), STR_ARG(shape->name));
+                    REPORT(r, bad, NOT_CONSTANT_DEFAULT_FMT, STR_ARG(mem->name),
+                           STR_ARG(shape->name));
                 }
             } else {
                 r->out->flags[item_id] |= RESOLVE_F_CONSTANT;

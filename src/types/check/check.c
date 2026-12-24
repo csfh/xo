@@ -54,6 +54,11 @@ static bool init_shape_fields(checker_t *k) {
             k->inst = k->scratch;
             k->scratch->diags.len = 0;
             type_id_t ty = ck_check_expr(k, mem->default_expr);
+            node_id_t bad = ck_non_constant(k, mem->default_expr);
+            if (bad != NODE_NONE) {
+                REPORT(k, bad, NOT_CONSTANT_DEFAULT_FMT, STR_ARG(mem->name),
+                       STR_ARG(shape->name));
+            }
             for (size_t d = 0; d < k->scratch->diags.len && !c->oom; d++) {
                 if (!array_push(c->arena, &k->persist, k->scratch->diags.items[d]) ||
                     !array_push(c->arena, &k->persist_from, INSTANCE_NONE)) {

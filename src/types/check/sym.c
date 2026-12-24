@@ -59,6 +59,13 @@ void ck_set_type(checker_t *k, node_id_t node, type_id_t type) {
     }
 }
 
+/* The type that the active instance gave a node. */
+static type_id_t type_of_node(const checker_t *k, node_id_t node) {
+    const fn_instance_t *inst = k->inst;
+    return node >= inst->lo && node - inst->lo < inst->count ? inst->types[node - inst->lo]
+                                                             : TYPE_NONE;
+}
+
 /*
  * Enters one level of recursion at `id`. Returns false, reporting once,
  * at CHECK_MAX_DEPTH. Pair a true return with ck_leave().
@@ -103,6 +110,65 @@ const char *ck_fn_label(checker_t *k, const fn_instance_t *inst) {
     return label;
 }
 
+
+/*
+ * The first node of `id` that takes a run to work out although the resolver
+ * let it pass as constant, or NODE_NONE: the length of a text, or two texts
+ * joined. The active instance has checked `id`.
+ */
+node_id_t ck_non_constant(const checker_t *k, node_id_t id) {
+    const ast_node_t *node = ast_get(k->c->ast, id);
+    if (node == nullptr) {
+        return NODE_NONE;
+    }
+    switch (node->kind) {
+    case AST_GROUP:
+    case AST_UNARY:
+        return ck_non_constant(k, node->a);
+    case AST_CAST:
+    case AST_OBJ_FIELD:
+    case AST_NAMED_STRUCT:
+        return ck_non_constant(k, node->b);
+    case AST_FIELD: {
+        node_id_t bad = ck_non_constant(k, node->a);
+        return bad == NODE_NONE && type_is_str_like(type_of_node(k, node->a)) ? id : bad;
+    }
+    case AST_BINARY: {
+        node_id_t bad = ck_non_constant(k, node->a);
+        if (bad == NODE_NONE) {
+            bad = ck_non_constant(k, node->b);
+        }
+        /* One that cannot be joined has no type, and was reported. */
+        return bad == NODE_NONE && node->op == TOK_PLUS && type_is_str_like(type_of_node(k, id))
+                   ? id
+                   : bad;
+    }
+    case AST_OBJECT: {
+        node_list_t fields = ast_kids(k->c->ast, id);
+        for (uint32_t i = 0; i < fields.len; i++) {
+            node_id_t bad = ck_non_constant(k, fields.items[i]);
+            if (bad != NODE_NONE) {
+                return bad;
+            }
+        }
+        return NODE_NONE;
+    }
+    default:
+        return NODE_NONE;
+    }
+}
+
+/* Reports the `#` bind item `item`, just checked, if its value takes a run. */
+void ck_check_constant(checker_t *k, node_id_t item) {
+    const ast_node_t *node = ast_get(k->c->ast, item);
+    if ((k->c->names.flags[item] & RESOLVE_F_CONSTANT) == 0) {
+        return; /* reported by the resolver */
+    }
+    node_id_t bad = ck_non_constant(k, node->b);
+    if (bad != NODE_NONE) {
+        REPORT(k, bad, NOT_CONSTANT_FMT, STR_ARG(ast_node_text(k->c->ast, node->a)));
+    }
+}
 
 /*
  * The type of the `#` constant `symbol`, whose bind item passed the
@@ -169,6 +235,7 @@ type_id_t ck_constant_type(checker_t *k, symbol_id_t symbol) {
     }
     k->inst = k->scratch;
     type_id_t type = ck_check_expr(k, item->b);
+    ck_check_constant(k, c->names.symbols.items[symbol].decl);
     /* Keep constant diagnostics in persist so an error in an unreachable `#`
      * read by a reachable pre-declared function is never swallowed;
      * merge_diags() deduplicates if the binding itself is also checked. */

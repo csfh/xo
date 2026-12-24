@@ -707,6 +707,9 @@ static void check_bind_item(checker_t *k, ast_kind_t stmt_kind, node_id_t id) {
     if (item->b != NODE_NONE) {
         type = stmt_kind == AST_HASH_BIND ? ck_check_expr_hint(k, item->b, shint)
                                           : ck_check_effect_rhs(k, item->b, shint);
+        if (stmt_kind == AST_HASH_BIND) {
+            ck_check_constant(k, id);
+        }
     }
     if (shint != TYPE_NONE && ck_is_callable_type(&k->c->types, type) &&
         ck_is_callable_type(&k->c->types, shint)) {
