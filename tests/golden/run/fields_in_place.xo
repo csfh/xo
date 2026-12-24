@@ -1,0 +1,42 @@
+; Methods and functions that change a shape while a field of it is in use.
+/ std/io
+/ std/str
+% p {
+  ~ name
+  ~ items
+}
+@ p {
+  $ rename = (to) {
+    $ old = .name
+    ~ .name = to + "!"
+    ^ old + .name
+  }
+  $ swap = () {
+    io.print("{.name} {str.repeat(.name, 2)}")
+    ~ .name = str.repeat(.name, 2)
+  }
+  $ first = () {
+    ^ .items[0]
+  }
+  $ put = (x) {
+    ~ .items[0] = x
+    ^
+  }
+}
+~ q = p{ name: str.repeat('ab', 2), items: [str.repeat('x', 3)] }
+io.print(q.rename(q.name))
+~ q = q.swap()
+io.print(q.name)
+$ f = q.first()
+q.put(str.repeat('y', 4))
+io.print("{f} {q.first()} {q.items[0]}")
+$ t = (str.repeat('t', 2), [q.name])
+~ q.name = 'z'
+io.print("{t.0} {t.1[0]} {q.name}")
+$ g = (a, b) {
+  ~ a.name = b + b
+  ^ a.name + b
+}
+io.print(g(q, q.items[0]))
+~ q.name = q.name + q.items[0] + q.name
+io.print(q.name)

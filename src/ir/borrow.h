@@ -1,10 +1,5 @@
 /*
- * ir/borrow.h - Interprocedural borrowed-parameter analysis on xo IR.
- *
- * A parameter `p` of function `f` is borrowed when `f` never captures,
- * reassigns, returns, or forwards `p` to a non-borrowed parameter. Callers
- * retain ownership across calls to borrowed parameters and callees skip
- * releasing them at exit.
+ * ir/borrow.h - Which parameters a function only borrows.
  */
 
 #ifndef XO_IR_BORROW_H
@@ -14,9 +9,9 @@
 #include "ir/ir.h"
 
 /*
- * Computes `param_borrowed[fn_id][param_idx]` as an optimistic fixpoint over
- * the call graph. On success writes a per-function bool array (length
- * `fn->nparams`) to `*out_borrowed` and returns true. Returns false on OOM.
+ * Sets `borrowed[fn_id][param_idx]`: the caller keeps its count across a call,
+ * and the function does not release the parameter. Returns false when out of
+ * memory.
  */
 [[nodiscard]] bool ir_compute_borrowed_params(arena_t *arena, const ir_module_t *mod,
                                               bool ***out_borrowed);

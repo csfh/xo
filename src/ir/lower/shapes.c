@@ -307,7 +307,7 @@ void lw_lower_field_assign(lower_t *l, const ast_node_t *node) {
         .op = IR_FIELD_SET,
         .tok_op = TOK_EOF,
         .type = TYPE_UNIT,
-        .aux_type = TYPE_NONE,
+        .aux_type = field_ty,
         .field_set = {
             .slot = root_slot,
             .path_start = path_start,

@@ -11,6 +11,8 @@
  *   `val` in the same block is a borrowing op and no instruction between the
  *   load and the last use can overwrite or drop slot `s`, both the `retain`
  *   and matching `release` are elided.
+ *   The same goes for a field or tuple element of such a value, as slots hold
+ *   shapes and tuples by value: the slot is what owns it.
  * - Otherwise, loads/field gets/list gets retain to produce an owned ref,
  *   multi-use values emit `uses - 1` extra retains, 0-use values emit a
  *   release, slot overwrites and scope exits emit `release.slot`, and
@@ -87,7 +89,9 @@ static bool insert_rc_for_fn(arena_t *arena, const ir_module_t *mod, ir_fn_t *fn
     type_id_t *val_ty = arena_alloc_zeroed(arena, nv * sizeof(type_id_t));
     uint32_t *total_uses = arena_alloc_zeroed(arena, nv * sizeof(uint32_t));
     bool *elided_borrow = arena_alloc_zeroed(arena, nv * sizeof(bool));
-    if (val_ty == nullptr || total_uses == nullptr || elided_borrow == nullptr) {
+    ir_slot_id_t *owner = arena_alloc(arena, nv * sizeof(ir_slot_id_t)); /* of an elided borrow */
+    if (val_ty == nullptr || total_uses == nullptr || elided_borrow == nullptr ||
+        owner == nullptr) {
         return false;
     }
 
@@ -237,16 +241,25 @@ static bool insert_rc_for_fn(arena_t *arena, const ir_module_t *mod, ir_fn_t *fn
         }
     }
 
-    /* Identify intra-block slot loads that can be borrowed with zero retain/release. */
+    /* Identify intra-block loads of slots, and of parts of them, that can be borrowed with zero
+     * retain/release. */
     for (size_t b = 0; b < fn->blocks.len; b++) {
         const ir_block_t *blk = &fn->blocks.items[b];
         for (uint32_t i = 0; i < blk->inst_count; i++) {
             const ir_inst_t *in = &fn->insts.items[blk->first_inst + i];
-            if (in->op != IR_LOAD_SLOT || in->result >= fn->nvalues || !val_rc[in->result]) {
+            if (in->result >= fn->nvalues || !val_rc[in->result]) {
                 continue;
             }
             ir_val_t v = in->result;
-            ir_slot_id_t s = in->slot_op.slot;
+            ir_slot_id_t s = 0;
+            if (in->op == IR_LOAD_SLOT) {
+                s = in->slot_op.slot;
+            } else if ((in->op == IR_FIELD_GET || in->op == IR_TUPLE_GET) &&
+                       in->field_get.base < fn->nvalues && elided_borrow[in->field_get.base]) {
+                s = owner[in->field_get.base];
+            } else {
+                continue;
+            }
             if (total_uses[v] == 0) {
                 continue;
             }
@@ -267,13 +280,14 @@ static bool insert_rc_for_fn(arena_t *arena, const ir_module_t *mod, ir_fn_t *fn
                     }
                     seen++;
                 }
-                if (seen < total_uses[v] && rc_inst_may_clobber_slot(mod, fn, cur, s, param_borrowed)) {
+                if (seen < total_uses[v] && rc_inst_may_clobber_slot(cur, s)) {
                     ok = false;
                     break;
                 }
             }
             if (ok && seen == total_uses[v]) {
                 elided_borrow[v] = true;
+                owner[v] = s;
             }
         }
     }

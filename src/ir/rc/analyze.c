@@ -112,75 +112,25 @@ bool rc_inst_borrows_only_val(const ir_module_t *mod, const ir_fn_t *fn,
 }
 
 /*
- * True if instruction `in` can invalidate or release slot `s` while a borrowed
- * load from `s` is live.
+ * True if instruction `in` can take away what slot `s` holds.
+ *
+ * A slot owns its value and only its function writes it: closures capture by
+ * value, and elements of lists and maps are retained when read. So whatever a
+ * call or a write to a container drops, the count of the slot itself stays.
  */
-bool rc_inst_may_clobber_slot(const ir_module_t *mod, const ir_fn_t *fn,
-                                  const ir_inst_t *in, ir_slot_id_t s,
-                                  const bool *const *param_borrowed) {
-    if (in->op == IR_STORE_SLOT && in->slot_op.slot == s) {
+bool rc_inst_may_clobber_slot(const ir_inst_t *in, ir_slot_id_t s) {
+    switch (in->op) {
+    case IR_STORE_SLOT:
+    case IR_RELEASE_SLOT:
+        return in->slot_op.slot == s;
+    case IR_FIELD_SET:
+        return in->field_set.slot == s;
+    case IR_REGION_EXIT:
+    case IR_SCOPE_EXIT:
         return true;
+    default:
+        return false;
     }
-    if (in->op == IR_RELEASE_SLOT && in->slot_op.slot == s) {
-        return true;
-    }
-    if (in->op == IR_FIELD_SET && in->field_set.slot == s) {
-        return true;
-    }
-    if (in->op == IR_REGION_EXIT || in->op == IR_SCOPE_EXIT) {
-        return true;
-    }
-    /* Writing an RC-capable element into a list, map, or shape field might drop an
-     * aliased container stored elsewhere; scalar writes (e.g. [i64]) cannot. */
-    if ((in->op == IR_LIST_SET || in->op == IR_FIELD_SET) &&
-        ir_type_is_rc_capable(mod, in->aux_type)) {
-        return true;
-    }
-    if ((in->op == IR_MAP_PUT || in->op == IR_MAP_REMOVE) &&
-        (ir_type_is_rc_capable(mod, in->map_op.key_type) ||
-         ir_type_is_rc_capable(mod, in->map_op.val_type))) {
-        return true;
-    }
-    /* A call where every RC argument is borrowed cannot release the caller's
-     * slot `s` except via writing an RC element into an aliased container. */
-    if (in->op == IR_CALL) {
-        instance_id_t g = in->call.target;
-        if (g >= mod->fns.len || param_borrowed == nullptr) {
-            return true;
-        }
-        const ir_fn_t *callee = &mod->fns.items[g];
-        for (uint32_t k = 0; k < callee->nparams; k++) {
-            ir_slot_id_t ps = callee->params[k];
-            if (ps < callee->slots.len &&
-                ir_type_is_rc_capable(mod, callee->slots.items[ps].type) &&
-                !param_borrowed[g][k]) {
-                return true;
-            }
-        }
-        /* Conservatively treat a callee that writes RC elements to a list/field
-         * as potentially releasing an aliased slot. */
-        for (size_t cb = 0; cb < callee->blocks.len; cb++) {
-            const ir_block_t *cblk = &callee->blocks.items[cb];
-            for (uint32_t ci = 0; ci < cblk->inst_count; ci++) {
-                const ir_inst_t *cin = &callee->insts.items[cblk->first_inst + ci];
-                if ((cin->op == IR_LIST_SET || cin->op == IR_FIELD_SET) &&
-                    ir_type_is_rc_capable(mod, cin->aux_type)) {
-                    return true;
-                }
-                if ((cin->op == IR_MAP_PUT || cin->op == IR_MAP_REMOVE) &&
-                    (ir_type_is_rc_capable(mod, cin->map_op.key_type) ||
-                     ir_type_is_rc_capable(mod, cin->map_op.val_type))) {
-                    return true;
-                }
-            }
-        }
-        (void)fn;
-    }
-    if (in->op == IR_CALL_INDIRECT || in->op == IR_SPAWN || in->op == IR_JOIN ||
-        in->op == IR_JOIN_FRAME_EXIT) {
-        return true;
-    }
-    return false;
 }
 
 bool rc_inst_uses_val(const ir_fn_t *fn, const ir_inst_t *in, ir_val_t v) {
