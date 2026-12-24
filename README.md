@@ -321,15 +321,20 @@ The rules it enforces:
   `<path>.xo` or a directory module (sorted `*.xo` files with unioned exports).
   Private names stay module-local; only `\ name` / `\ a, b` exports are visible
   via `mod.name` (or `mod.shape{ ... }`). Standard library modules (`std/io`,
-  `std/str`, `std/os`, `std/fs`, `std/time`, `std/collections/map`) are versioned with the compiler
+  `std/str`, `std/os`, `std/fs`, `std/time`, `std/regex`, `std/collections/map`) are versioned with the compiler
   and embedded via C23 `#embed` (override with `XO_STD_DIR`). `std/str` exports
   `from`, `len`, `is_empty`, `cat`, `contains`, `starts_with`, `ends_with`,
   `get`, `slice`, `trim`, `to_lower`, `to_upper`, `split`, `replace`, `join`,
-  `repeat`, `parse_int`, `parse_float`, `find`, `find_byte`, and `count_byte`.
+  `repeat`, `parse_int`, `parse_float`, `find`, `find_byte`, `count_byte`, `cut`,
+  `of_byte`, and `decode`.
   `std/io` also writes without a newline (`write`, `write_range`), writes to
-  stderr (`eprint`), and reads stdin (`read`); `std/os` has `args` and `env`;
-  `std/fs` has `read`, `read_upto`, `list`, `kind`, and `real`, whose failures
-  are `result` errors. These are rows of one table of runtime calls
+  stderr (`eprint`), reads stdin (`read`, `read_lines`), and collects what a task
+  writes (`hold`, `held`); `std/os` has `args`,
+  `env`, and `run`; `std/fs` has `read`, `read_upto`, `map`, `list`, `kind`,
+  `stat`, and `real`, whose failures are `result` errors. `std/regex` has
+  `compile`, `has`, `find`, `find_all`, `lines`, `replace`, and more on top of
+  the engine in `runtime/regex/`, in the syntax of Perl. These are rows of one
+  table of runtime calls
   (`src/types/rtcall.c`) that share one IR instruction. `/ runtime` is restricted to
   embedded `std/` sources. There is no free `print`; import `/ std/io` and call
   `io.print(x)`.
@@ -348,7 +353,7 @@ The rules it enforces:
   to the nearest enclosing effect block, as a `!` (or bare `^` for `option`) of
   the enclosing function, or to stderr with exit status 1 at the top level.
 - `+` spawn and `-` join tasks run concurrently on a lazy pthread worker pool
-  (`min(online CPUs, 8)`, bounded queue with inline helping to avoid deadlock):
+  (`min(online CPUs, 12)`, bounded queue with inline helping to avoid deadlock):
   - Spawn forms: `+ name = { ... }`, `+ name = () { ... }`,
     `+ name = () [caps] { ... }`, `+ name = f(args)` / `+ name = obj.m(args)`,
     and their unbound forms (`+ { ... }`, `+ f(args)`, etc.). Call-body
@@ -557,13 +562,13 @@ src/base/      arena allocator, string slices, growable arrays, hash map, BLAKE3
 src/cache/     per-function content-addressed on-disk `.o` cache, and proven verdicts (`cache`)
 src/smt/       SMT-LIB2 verifier behind `xo verify`: `sorts`, `effects`, `encode`, `inst`, `calls`, `run`, `solver`
 src/modules/   module loader (`loader/{io,resolve,loader}`), and C23 `#embed` stdlib (`std_embed`)
-std/           versioned xo standard library (`std/io.xo`, `std/str.xo`, `std/os.xo`, `std/fs.xo`, `std/time.xo`, `std/collections/map.xo`)
+std/           versioned xo standard library (`std/io.xo`, `std/str.xo`, `std/os.xo`, `std/fs.xo`, `std/time.xo`, `std/regex.xo`, `std/collections/map.xo`)
 examples/      small programs, and `ripgrep/`, a port of ripgrep in several modules
 src/syntax/    `lexer/{lexer,scan}`, `parser/{parser,nodes,expr,stmt}`, and `ast`
 src/types/     `types/{types,literal,string}`, `rtcall`, `scope/{table,expr,const,stmt,scope,interp,reach,shapes}`, `check/{sym,expr,expr_list,stmt,specialize,diag,interp,print,shapes,methods,check}` (umbrella headers stay at `src/types/{types,scope,check}.h`)
 src/ir/        `ir/{types,inst,module}.h` (re-exported by `ir.h`), `lower/`, `region/`, `rc/`, `borrow`, `presize`, `inline/`, `bounds/`, `hash/`, `verify/`, and `print`
 src/llvmgen/   `emit/{types,inst,inst_heap,inst_map,fn,object}`, `ops`, `print/{fmt,compound}`, `inline_list`, `inline_rc`, `jit/{jit,exec}`, `hotswap/{slots,reload,hotswap}`, and `aot`
-runtime/       standalone C23 runtime (`xo_print`, `xo_alloc`, `xo_list`, `xo_map`, `xo_strbuf`, `xo_mem`, `xo_rt_hotswap`, `xo_task`, `xo_sys`, public `xo_rt.h`)
+runtime/       standalone C23 runtime (`xo_print`, `xo_alloc`, `xo_list`, `xo_map`, `xo_strbuf`, `xo_mem`, `xo_rt_hotswap`, `xo_task`, `xo_sys`, public `xo_rt.h`), and `regex/`: `parse`, `compile`, `finder` (prefilters), `dfa`, `vm`, `unicode` with `tables.h` (written by `tables.pl`), and `regex` (the calls of `std/regex`)
 tests/unit/    unit tests mirroring every `.c` file under `src/` and `runtime/` (`tests/unit/<dir>/<name>.c`)
 tests/golden/  golden test suites and fixtures (`lex`, `parse`, `check`, `ir`, `emit`, `run`, `verify`, `*.sh`)
 tests/         shared harness (`test.h`, `run_suites.sh`) and CLI/cache/watch/mem_limit/verify integration tests (`{cli,cache,watch,mem_limit,verify,ripgrep}.sh`); the verify ones that need a solver are skipped without `z3`

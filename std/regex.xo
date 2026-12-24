@@ -1,0 +1,165 @@
+; std/regex - Regular expressions in Perl's syntax.
+;
+; Searching takes time linear in the text, unless a pattern has look-around, an
+; atomic group, or a backreference. A regex may be used by many tasks at a time.
+;
+;   | regex.compile('(?<key>\w+)=(\d+)', '') {
+;     $ re {
+;       io.print(regex.replace(re, 'a=1 b=2', '$2=${key}'))
+;     }
+;     ! e {
+;       io.eprint(e)
+;     }
+;   }
+;
+; A match is a list of offsets into the text: where the match starts and ends,
+; and then the same for each group, or -1 for a group that took no part.
+/ runtime
+/ std/str
+
+% regex {
+  $ code = ''
+  $ groups = 0 ; how many, with the whole match as the first
+}
+
+; Compiles a pattern: result(regex, str). `flags` holds letters:
+;
+;   i  ignore case                    x  blanks and #comments do not count
+;   m  ^ and $ match at lines too     U  x* is lazy, x*? greedy
+;   s  . matches a line end too       R  lines may end with \r\n
+;   l  no match crosses a line        0  lines end with NUL
+;   u  bytes, and only ASCII is \w, \d, ..
+$ compile = (pattern, flags) {
+  | runtime.regex_compile(pattern, flags) {
+    $ code {
+      ^ regex{ code: code, groups: runtime.regex_names(code).len }
+    }
+    ! e {
+      ! e
+    }
+  }
+}
+
+; The names of the groups by number, '' for those without one.
+$ names = (re) {
+  ^ runtime.regex_names(re.code)
+}
+
+; Whether there is a match at or after `from`.
+$ has = (re, text, from) {
+  ^ runtime.regex_has(re.code, text, from) == 1
+}
+
+; The first match at or after `from`, or an empty list.
+$ find = (re, text, from) {
+  ^ runtime.regex_matches(re.code, text, from, text.len, re.groups * 2, 1)
+}
+
+; All matches in text[from..end), one after the other in one list, with the
+; whole match and the groups after it up to `groups` of them in all.
+$ find_all = (re, text, from, end, groups) {
+  ^ runtime.regex_matches(re.code, text, from, end, groups * 2, -1)
+}
+
+; The lines of text[from..end) with a match, at most `max` unless negative: the
+; start and end of each, without its line end. Lines that share a match, or
+; whose matches touch, come as one.
+$ lines = (re, text, from, end, max) {
+  ^ runtime.regex_lines(re.code, text, from, end, max)
+}
+
+; `text` as a pattern that matches just that.
+$ escape = (text) {
+  ~ out = ''
+  ~ from = 0
+  * i: 0..text.len - 1 {
+    ; The marks of ASCII, except for _ and those no pattern gives a meaning.
+    ? is_special(text[i]) {
+      ~ out = out + str.cut(text, from, i) + '\'
+      ~ from = i
+    }
+  }
+  ^ out + str.cut(text, from, text.len)
+}
+
+$ is_special = (byte) {
+  * b: '\.+*?()|[]{}^$#&-~' {
+    ? b == byte {
+      ^ |
+    }
+  }
+  ^ _
+}
+
+; What a replacement is made of: (text, -1) for text that stands as it is and
+; ('', n) for group n. $1, $name, and ${name} stand for groups, $$ for a $.
+$ template = (re, text) {
+  ~ parts = [('', -1)]
+  ~ from = 0
+  & done = {
+    $ refs = compile('\$(?:(\$)|(\w+)|\{([^}]*)\})', 'u')
+    $ found = find_all(refs, text, 0, text.len, 4)
+    * i: 0..found.len / 8 - 1 {
+      $ at = i * 8
+      ~ parts[] = (str.cut(text, from, found[at]), -1)
+      ~ from = found[at + 1]
+      ? found[at + 2] >= 0 {
+        ~ parts[] = ('$', -1)
+      }
+      : {
+        ~ name = str.cut(text, found[at + 4], found[at + 5])
+        ? found[at + 6] >= 0 {
+          ~ name = str.cut(text, found[at + 6], found[at + 7])
+        }
+        $ n = group(re, name)
+        ? n >= 0 {
+          ~ parts[] = ('', n)
+        }
+      }
+    }
+  }
+  ~ parts[] = (str.cut(text, from, text.len), -1)
+  ^ parts
+}
+
+; The number of a group given by number or name, or -1 when there is none.
+$ group = (re, name) {
+  $ all = names(re)
+  * i: 0..all.len - 1 {
+    ? name == "{i}" || name != '' && name == all[i] {
+      ^ i
+    }
+  }
+  ^ -1
+}
+
+; What a template gives for the match at found[at] in the list of a search.
+$ fill = (parts, text, found, at) {
+  ~ out = ''
+  * (piece, n): parts {
+    ? n < 0 {
+      ~ out = out + piece
+    }
+    : found[at + n * 2] >= 0 {
+      ~ out = out + str.cut(text, found[at + n * 2], found[at + n * 2 + 1])
+    }
+  }
+  ^ out
+}
+
+; `text` with every match replaced; see template() for what $ means.
+$ replace = (re, text, by) {
+  $ parts = template(re, by)
+  $ cells = re.groups * 2
+  $ found = find_all(re, text, 0, text.len, re.groups)
+  ~ out = ''
+  ~ from = 0
+  * i: 0..found.len / cells - 1 {
+    $ at = i * cells
+    ~ out = out + str.cut(text, from, found[at]) + fill(parts, text, found, at)
+    ~ from = found[at + 1]
+  }
+  ^ out + str.cut(text, from, text.len)
+}
+
+\ regex, compile, names, has, find, find_all, lines, escape, template, fill, replace

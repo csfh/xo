@@ -13,6 +13,12 @@ $ read_upto = (path, max) {
   ^ runtime.fs_read(path, max)
 }
 
+; The whole file without copying it, which is quick for a large one. The text
+; changes when the file does, and a file cut short ends the program.
+$ map = (path) {
+  ^ runtime.fs_map(path)
+}
+
 $ kind_name = (n) {
   | n {
     0 {
@@ -73,4 +79,28 @@ $ list = (path) {
   }
 }
 
-\ read, read_upto, kind, real, list
+% info {
+  $ kind = ''     ; as from kind()
+  $ size = 0
+  $ device = 0    ; the file system it is on
+  $ modified = 0  ; in nanoseconds since 1970, like the next two
+  $ accessed = 0
+  $ created = 0   ; 0 when not known
+}
+
+; About a file, symlinks followed, or none when nothing is there.
+$ stat = (path) {
+  $ s = runtime.fs_stat(path)
+  ? s.len > 0 {
+    ^ info{
+      kind: kind_name(s[0]),
+      size: s[1],
+      device: s[2],
+      modified: s[3],
+      accessed: s[4],
+      created: s[5]
+    }
+  }
+}
+
+\ read, read_upto, map, kind, stat, real, list

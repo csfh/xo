@@ -18,6 +18,9 @@ entry:
   %slot.4 = alloca ptr, align 8
   %slot.5 = alloca ptr, align 8
   %slot.6 = alloca ptr, align 8
+  %slot.7 = alloca ptr, align 8
+  %slot.8 = alloca ptr, align 8
+  %slot.9 = alloca ptr, align 8
   call void @xo.1({ ptr, i64, ptr } { ptr @.str.0, i64 5, ptr null })
   call void @xo.2(%xo.shape.0 { { ptr, i64, ptr } { ptr @.str.1, i64 5, ptr null } })
   ret void

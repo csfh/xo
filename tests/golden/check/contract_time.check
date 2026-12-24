@@ -1,19 +1,21 @@
 instance 0 <main>() -> unit
-  #7 bind_item: fn#9 $ sym 5 after_start slot 3:2
+  #7 bind_item: fn#9 $ sym 6 after_start slot 4:3
   #9 function: fn#9
-  #23 ident: fn#9 sym 5 after_start
+  #23 ident: fn#9 sym 6 after_start
   #24 call: i64 -> instance 1
   #25 number: i64
   #31 bind_item: fn#33 $ sym 1 sleep_ms slot 0:0
   #33 function: fn#33
   #43 bind_item: fn#45 $ sym 2 now_ms slot 0:1
   #45 function: fn#45
+  #53 bind_item: fn#55 $ sym 3 now_ns slot 0:2
+  #55 function: fn#55
 instance 1 after_start(i64) -> i64
-  #10 ident: i64 param sym 6 x slot 4:0
+  #10 ident: i64 param sym 7 x slot 5:0
   #14 field: fn#45
   #16 call: i64 -> instance 2
-  #17 ident: i64 sym 6 x
+  #17 ident: i64 sym 7 x
   #18 binary: bool
-  #21 ident: i64 sym 6 x
+  #21 ident: i64 sym 7 x
 instance 2 now_ms() -> i64
   #51 call: i64

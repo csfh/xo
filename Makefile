@@ -67,7 +67,7 @@ override LDLIBS   += $(LLVM_LIBS)
 DEBUG_FLAGS := -g -O0 -fsanitize=address,undefined -fno-sanitize-recover=undefined
 
 BUILD     := build
-RT_SRCS   := $(sort $(wildcard runtime/*.c))
+RT_SRCS   := $(sort $(shell find runtime -name '*.c'))
 RT_OBJ    := $(BUILD)/runtime/xo_rt.o
 RT_PIC_OBJS := $(patsubst runtime/%.c,$(BUILD)/runtime/obj/%.o,$(RT_SRCS))
 STD_SRCS  := $(sort $(shell find std -name '*.xo'))

@@ -1,7 +1,8 @@
 /*
- * runtime/xo_sys.c - Program arguments, environment, files, standard streams,
- * and byte search: the C side of `runtime.os_*`, `fs_*`, `io_*`, and
- * `str_find*` (see src/types/rtcall.h for the calling convention).
+ * runtime/xo_sys.c - Arguments, environment, other programs, files, standard
+ * streams, byte search, and text encodings: the C side of `runtime.os_*`,
+ * `fs_*`, `io_*`, `str_find*`, `str_cut`, and `str_decode` (see
+ * src/types/rtcall.h for the calling convention).
  *
  * Paths come from `str` values, which are not NUL-terminated and may hold any
  * bytes. Errors read "No such file or directory (os error 2)".
@@ -14,9 +15,14 @@
 #include <dirent.h>
 #include <errno.h>
 #include <fcntl.h>
+#include <iconv.h>
+#include <spawn.h>
 #include <stdlib.h>
 #include <string.h>
+#include <sys/mman.h>
 #include <sys/stat.h>
+#include <sys/wait.h>
+#include <time.h>
 #include <unistd.h>
 
 static int sys_argc;
@@ -173,8 +179,145 @@ uint8_t xo_fs_read(const char *path, int64_t path_len, int64_t max, xo_str_t *ou
     return ok;
 }
 
+typedef struct {
+    void *at;
+    size_t size;
+} mapping_t;
+
+static void drop_mapping(void *payload) {
+    const mapping_t *map = payload;
+    (void)munmap(map->at, map->size);
+}
+
+/*
+ * The text of a file, mapped into memory rather than read. Changes to the file
+ * show in it. What cannot be mapped is read.
+ */
+uint8_t xo_fs_map(const char *path, int64_t path_len, xo_str_t *out) {
+    char *cpath = c_string(path, path_len);
+    int fd = cpath != nullptr ? open(cpath, O_RDONLY | O_CLOEXEC) : -1;
+    free(cpath);
+    struct stat st;
+    if (fd >= 0 && fstat(fd, &st) == 0 && S_ISREG(st.st_mode) && st.st_size > 0) {
+        size_t size = (size_t)st.st_size;
+        void *at = mmap(nullptr, size, PROT_READ, MAP_PRIVATE, fd, 0);
+        if (at != MAP_FAILED) {
+            (void)close(fd);
+            mapping_t *map = xo_rc_alloc(sizeof *map, alignof(mapping_t), drop_mapping);
+            *map = (mapping_t){.at = at, .size = size};
+            *out = (xo_str_t){.ptr = at, .len = (int64_t)size, .owner = map};
+            return 1;
+        }
+    }
+    if (fd >= 0) {
+        (void)close(fd);
+    }
+    return xo_fs_read(path, path_len, -1, out);
+}
+
 uint8_t xo_io_read(xo_str_t *out) {
     return read_fd(STDIN_FILENO, 65536, (size_t)INT64_MAX, out);
+}
+
+/*
+ * Reads whole lines from stdin: waits for the first, then takes those that are
+ * there already. A last line without a newline counts too, and only the end
+ * gives an empty string. What is written so far shows before a wait.
+ */
+uint8_t xo_io_read_lines(xo_str_t *out) {
+    static char *buf = nullptr; /* starts with what the last call left */
+    static size_t cap = 0;
+    static size_t len = 0;
+    const char *nl = nullptr;
+    (void)fflush(stdout);
+    while (nl == nullptr) {
+        if (cap - len < 65536) {
+            cap = cap * 2 + 131072;
+            char *grown = realloc(buf, cap);
+            if (grown == nullptr) {
+                xo_rt_fatal("out of memory");
+            }
+            buf = grown;
+        }
+        ssize_t n = read(STDIN_FILENO, buf + len, cap - len);
+        if (n < 0 && errno == EINTR) {
+            continue;
+        }
+        if (n < 0) {
+            return fail_errno(errno, out);
+        }
+        if (n == 0) {
+            break;
+        }
+        nl = memrchr(buf + len, '\n', (size_t)n);
+        len += (size_t)n;
+    }
+    size_t size = nl != nullptr ? (size_t)(nl - buf) + 1 : len;
+    *out = rc_str(buf, size);
+    len -= size;
+    memmove(buf, buf + size, len);
+    return 1;
+}
+
+/*
+ * Runs a program found through PATH and gives what it prints. `args` is its
+ * name and arguments with a NUL between them; it reads the file `input`, or
+ * nothing when that is empty. The error is what it wrote to stderr.
+ */
+uint8_t xo_os_run(const char *args, int64_t args_len, const char *input, int64_t input_len,
+                  xo_str_t *out) {
+    char *path = input_len > 0 ? c_string(input, input_len) : strdup("/dev/null");
+    char *words = malloc((size_t)args_len + 1);
+    char **argv = calloc((size_t)args_len + 2, sizeof *argv);
+    if (words == nullptr || argv == nullptr) {
+        xo_rt_fatal("out of memory");
+    }
+    memcpy(words, args, (size_t)args_len);
+    words[args_len] = '\0';
+    size_t argc = 0;
+    for (char *w = words; w <= words + args_len; w += strlen(w) + 1) {
+        argv[argc++] = w;
+    }
+    int fds[2] = {-1, -1};
+    int in = path != nullptr ? open(path, O_RDONLY | O_CLOEXEC) : -1;
+    int errs = memfd_create("stderr", MFD_CLOEXEC);
+    pid_t pid = 0;
+    int err = 0;
+    if (in < 0 || errs < 0 || pipe2(fds, O_CLOEXEC) != 0) {
+        err = errno;
+    } else {
+        extern char **environ;
+        posix_spawn_file_actions_t actions;
+        posix_spawn_file_actions_init(&actions);
+        posix_spawn_file_actions_adddup2(&actions, in, STDIN_FILENO);
+        posix_spawn_file_actions_adddup2(&actions, fds[1], STDOUT_FILENO);
+        posix_spawn_file_actions_adddup2(&actions, errs, STDERR_FILENO);
+        err = posix_spawnp(&pid, argv[0], &actions, nullptr, argv, environ);
+        posix_spawn_file_actions_destroy(&actions);
+        (void)close(fds[1]);
+    }
+    uint8_t ok = err == 0 ? read_fd(fds[0], 65536, (size_t)INT64_MAX, out) : fail_errno(err, out);
+    if (err == 0) {
+        int status = 0;
+        while (waitpid(pid, &status, 0) < 0 && errno == EINTR) {
+        }
+        if (ok && status != 0) {
+            xo_rc_release(out->owner);
+            (void)lseek(errs, 0, SEEK_SET);
+            (void)read_fd(errs, 0, (size_t)INT64_MAX, out);
+            ok = 0;
+        }
+    }
+    const int open_fds[] = {in, errs, fds[0]};
+    for (size_t i = 0; i < sizeof open_fds / sizeof *open_fds; i++) {
+        if (open_fds[i] >= 0) {
+            (void)close(open_fds[i]);
+        }
+    }
+    free(path);
+    free(words);
+    free(argv);
+    return ok;
 }
 
 /* 0 nothing there, 1 file, 2 directory, 3 symlink, 4 pipe or socket, 5 anything else. */
@@ -196,6 +339,33 @@ int64_t xo_fs_kind(const char *path, int64_t path_len) {
     int rc = stat(cpath, &st);
     free(cpath);
     return rc == 0 ? mode_kind(st.st_mode) : 0;
+}
+
+static int64_t nanoseconds(struct statx_timestamp t) {
+    return t.tv_sec * 1'000'000'000 + t.tv_nsec;
+}
+
+/* Kind, size, device, and when a file was modified, accessed, and created (0
+ * when not known), in nanoseconds since 1970. Empty when nothing is there. */
+xo_list_t *xo_fs_stat(const char *path, int64_t path_len, void (*drop_fn)(void *payload)) {
+    char *cpath = c_string(path, path_len);
+    struct statx st;
+    int rc = cpath != nullptr
+                 ? statx(AT_FDCWD, cpath, 0, STATX_BASIC_STATS | STATX_BTIME, &st)
+                 : -1;
+    free(cpath);
+    xo_list_t *list = xo_list_new_rc(6, sizeof(int64_t), alignof(int64_t), drop_fn);
+    if (rc == 0) {
+        const int64_t values[6] = {mode_kind(st.stx_mode),
+                                   (int64_t)st.stx_size,
+                                   (int64_t)st.stx_dev_major << 32 | st.stx_dev_minor,
+                                   nanoseconds(st.stx_mtime),
+                                   nanoseconds(st.stx_atime),
+                                   nanoseconds(st.stx_btime)};
+        memcpy(list->data, values, sizeof values);
+        list->len = 6;
+    }
+    return list;
 }
 
 /* The absolute path without symlinks, `.`, or `..`. */
@@ -292,9 +462,84 @@ static bool clamp_range(int64_t len, int64_t *start, int64_t *end) {
     return *start < *end;
 }
 
+/* What a task writes to stdout goes to the last of these it opened, if any. */
+struct xo_held_t {
+    char *text; /* a counted block, which becomes the string */
+    size_t len;
+    size_t cap;
+    FILE *file; /* adds to the text; made when first needed */
+    struct xo_held_t *outer;
+};
+
+static _Thread_local xo_held_t *tls_held = nullptr;
+
+static ssize_t keep(void *held, const char *ptr, size_t len) {
+    xo_held_t *h = held;
+    if (len > h->cap - h->len) {
+        h->cap = (h->cap + len) * 2 + 1024;
+        h->text = h->text == nullptr ? xo_rc_alloc(h->cap, 1, nullptr) : xo_rc_resize(h->text, h->cap);
+    }
+    memcpy(h->text + h->len, ptr, len);
+    h->len += len;
+    return (ssize_t)len;
+}
+
+FILE *xo_out(void) {
+    xo_held_t *h = tls_held;
+    if (h == nullptr) {
+        return stdout;
+    }
+    if (h->file == nullptr) {
+        h->file = fopencookie(h, "w", (cookie_io_functions_t){.write = keep});
+        if (h->file == nullptr) {
+            xo_rt_fatal("out of memory");
+        }
+        (void)setvbuf(h->file, nullptr, _IONBF, 0);
+    }
+    return h->file;
+}
+
+xo_held_t *xo_out_switch(xo_held_t *held) {
+    xo_held_t *old = tls_held;
+    tls_held = held;
+    return old;
+}
+
+/* Keeps what this task writes from now on, for xo_io_held() to give. */
+void xo_io_hold(void) {
+    xo_held_t *h = calloc(1, sizeof *h);
+    if (h == nullptr) {
+        xo_rt_fatal("out of memory");
+    }
+    h->outer = tls_held;
+    tls_held = h;
+}
+
+uint8_t xo_io_held(xo_str_t *out) {
+    xo_held_t *h = tls_held;
+    if (h == nullptr) {
+        xo_rt_fatal("held() without hold()");
+    }
+    if (h->file != nullptr) {
+        (void)fclose(h->file);
+    }
+    *out = (xo_str_t){0};
+    if (h->text != nullptr) {
+        h->text = xo_rc_resize(h->text, h->len);
+        *out = (xo_str_t){.ptr = h->text, .len = (int64_t)h->len, .owner = h->text};
+    }
+    tls_held = h->outer;
+    free(h);
+    return 1;
+}
+
 /* Writes `ptr[start..end)`, clamped to the string, to stdout (1) or stderr (2). */
 void xo_io_write(int64_t fd, const char *ptr, int64_t len, int64_t start, int64_t end) {
     if (!clamp_range(len, &start, &end)) {
+        return;
+    }
+    if (fd != STDERR_FILENO && tls_held != nullptr) {
+        (void)keep(tls_held, ptr + start, (size_t)(end - start));
         return;
     }
     xo_print_lock();
@@ -337,8 +582,77 @@ int64_t xo_str_count_byte(const char *ptr, int64_t len, int64_t byte, int64_t st
     if (byte < 0 || byte > 255 || !clamp_range(len, &start, &end)) {
         return 0;
     }
-    for (int64_t i = start; i < end; i++) {
-        n += (unsigned char)ptr[i] == (unsigned char)byte;
+    while (start < end) {
+        /* A count in one byte is what the compiler can make fast. */
+        int64_t stop = end - start > 255 ? start + 255 : end;
+        uint8_t some = 0;
+        for (; start < stop; start++) {
+            some += (unsigned char)ptr[start] == (unsigned char)byte;
+        }
+        n += some;
     }
     return n;
+}
+
+/* `ptr[start..end)`, clamped to the string, wherever that cuts characters. */
+uint8_t xo_str_cut(const char *ptr, int64_t len, int64_t start, int64_t end, xo_str_t *out) {
+    *out = clamp_range(len, &start, &end) ? rc_str(ptr + start, (size_t)(end - start))
+                                          : (xo_str_t){0};
+    return 1;
+}
+
+/* The string of a single byte. */
+uint8_t xo_str_of_byte(int64_t byte, xo_str_t *out) {
+    char b = (char)byte;
+    *out = rc_str(&b, 1);
+    return 1;
+}
+
+/* Converts text to UTF-8 from an encoding that iconv knows; U+FFFD stands for
+ * what is not valid in it. */
+uint8_t xo_str_decode(const char *ptr, int64_t len, const char *from, int64_t from_len,
+                      xo_str_t *out) {
+    char *name = c_string(from, from_len);
+    iconv_t conv = name != nullptr ? iconv_open("UTF-8", name) : (iconv_t)-1;
+    free(name);
+    if (conv == (iconv_t)-1) {
+        static const char msg[] = "unknown encoding";
+        *out = (xo_str_t){.ptr = msg, .len = sizeof msg - 1};
+        return 0;
+    }
+    char *text = nullptr;
+    size_t size = 0;
+    FILE *f = open_memstream(&text, &size);
+    if (f == nullptr) {
+        xo_rt_fatal("out of memory");
+    }
+    /* What to skip after an error: a byte, or one unit of UTF-16. */
+    size_t unit = from_len >= 6 && strncasecmp(from, "UTF-16", 6) == 0 ? 2 : 1;
+    char *in = (char *)(uintptr_t)ptr;
+    size_t left = (size_t)len;
+    while (left > 0) {
+        char buf[16384];
+        char *to = buf;
+        size_t room = sizeof buf;
+        size_t rc = iconv(conv, &in, &left, &to, &room);
+        fwrite(buf, 1, sizeof buf - room, f);
+        if (rc == (size_t)-1 && errno != E2BIG) {
+            fputs("\xEF\xBF\xBD", f);
+            size_t skip = left < unit ? left : unit;
+            in += skip;
+            left -= skip;
+        }
+    }
+    (void)iconv_close(conv);
+    (void)fclose(f);
+    *out = rc_str(text, size);
+    free(text);
+    return 1;
+}
+
+/* Time from a clock that only goes forward, in nanoseconds. */
+int64_t xo_time_ns(void) {
+    struct timespec t;
+    (void)clock_gettime(CLOCK_MONOTONIC, &t);
+    return (int64_t)t.tv_sec * 1'000'000'000 + t.tv_nsec;
 }

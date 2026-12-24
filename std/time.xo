@@ -9,4 +9,8 @@ $ now_ms = () {
   ^ runtime.now_ms()
 }
 
-\ sleep_ms, now_ms
+$ now_ns = () {
+  ^ runtime.now_ns()
+}
+
+\ sleep_ms, now_ms, now_ns

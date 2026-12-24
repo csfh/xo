@@ -19,7 +19,7 @@
  *
  * 2. Bounded FIFO queue & helping (deadlock avoidance):
  *    - Worker pool starts lazily on the first `xo_task_spawn` with
- *      `min(online CPUs, 8)` threads (at least 1).
+ *      `min(online CPUs, 12)` threads (at least 1).
  *    - Queue capacity is `XO_TASK_QUEUE_CAP` (1024), stored as an intrusive
  *      doubly-linked list under `g_pool_mu` for O(1) push, pop, and steal.
  *    - If the queue is full (or no worker could start), the spawner runs the
@@ -57,7 +57,7 @@
 #include <string.h>
 #include <unistd.h>
 
-static constexpr uint32_t XO_TASK_MAX_WORKERS = 8;
+static constexpr uint32_t XO_TASK_MAX_WORKERS = 12;
 static constexpr size_t XO_TASK_QUEUE_CAP = 1024;
 static constexpr size_t XO_TASK_INLINE_VAL_CAP = 64;
 
@@ -250,6 +250,7 @@ static void execute_task(xo_task_t *t) {
      */
     xo_join_frame_t *volatile saved_frame = tls_top_frame;
     tls_top_frame = nullptr;
+    xo_held_t *volatile saved_held = xo_out_switch(nullptr);
     bool volatile aborted = false;
 
     if (tls_is_worker) {
@@ -269,6 +270,7 @@ static void execute_task(xo_task_t *t) {
     }
 
     tls_top_frame = saved_frame;
+    (void)xo_out_switch(saved_held);
 
     /* Release the captured environment before signaling waiters so memory is
      * deterministically reclaimed by the time a join returns. */
@@ -319,6 +321,7 @@ static void *worker_main(void *arg) {
     pthread_mutex_unlock(&g_pool_mu);
 
     xo_rt_worker_stack_guard_destroy(alt_stack);
+    xo_rt_mem_share(false);
     return nullptr;
 }
 
@@ -333,6 +336,7 @@ static void ensure_pool_started_locked(void) {
     }
     g_pool_started = true;
     g_nworkers = 0;
+    xo_rt_mem_share(true);
     for (uint32_t i = 0; i < want; i++) {
         if (pthread_create(&g_workers[g_nworkers], nullptr, worker_main, nullptr) == 0) {
             g_nworkers++;
@@ -709,6 +713,7 @@ int xo_task_shutdown(int exit_code) {
     for (uint32_t i = 0; i < njoin; i++) {
         (void)pthread_join(to_join[i], nullptr);
     }
+    xo_rt_mem_share(false);
 
     /* Take ownership of failed detached tasks and reset pool state for future runs. */
     pthread_mutex_lock(&g_pool_mu);

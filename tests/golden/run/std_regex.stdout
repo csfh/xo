@@ -1,0 +1,23 @@
+["", "key", ""]
+_
+[0, 3, 0, 1, 2, 3, 4, 7, 4, 6, -1, -1, 8, 12, 8, 9, 10, 12]
+[4, 7, 4, 6, -1, -1]
+[1 a $] [ bc $] [23 d $]
+a\.b\*\[c\]
+[2, 4, 5, 7]
+error compiling pattern at offset 2: missing closing parenthesis
+bc!
+café
+error: unknown encoding
+one
+two
+
+error: No such file or directory (os error 2)
+8
+a b-c-
+one
+two
+
+error: oops
+
+error: No such file or directory (os error 2)

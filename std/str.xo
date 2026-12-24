@@ -3,7 +3,7 @@
 ; Public API:
 ;   \ from, len, is_empty, cat, contains, starts_with, ends_with, get, slice,
 ;     trim, to_lower, to_upper, split, replace, join, repeat, parse_int,
-;     parse_float, find, find_byte, count_byte
+;     parse_float, find, find_byte, count_byte, cut, of_byte, decode
 
 / runtime
 
@@ -185,4 +185,34 @@ $ count_byte = (s, b, start, end) {
   ^ runtime.str_count_byte(s, b, start, end)
 }
 
-\ from, len, is_empty, cat, contains, starts_with, ends_with, get, slice, trim, to_lower, to_upper, split, replace, join, repeat, parse_int, parse_float, find, find_byte, count_byte
+; s[start..end), clamped to the string. Unlike slice() it copies, and may cut a
+; character in two.
+$ cut = (s, start, end) {
+  | runtime.str_cut(s, start, end) {
+    $ part {
+      ^ part
+    }
+    ! e {
+      ^ ''
+    }
+  }
+}
+
+; The string of one byte, an i64.
+$ of_byte = (b) {
+  | runtime.str_of_byte(b) {
+    $ s {
+      ^ s
+    }
+    ! e {
+      ^ ''
+    }
+  }
+}
+
+; Text in another encoding, by its usual name, as UTF-8: result(str, str).
+$ decode = (s, encoding) {
+  ^ runtime.str_decode(s, encoding)
+}
+
+\ from, len, is_empty, cat, contains, starts_with, ends_with, get, slice, trim, to_lower, to_upper, split, replace, join, repeat, parse_int, parse_float, find, find_byte, count_byte, cut, of_byte, decode

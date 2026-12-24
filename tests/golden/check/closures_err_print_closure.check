@@ -1,31 +1,37 @@
 instance 0 <main>() -> unit
-  #7 bind_item: fn#9 $ sym 15 make_adder slot 8:7
+  #7 bind_item: fn#9 $ sym 20 make_adder slot 13:10
   #9 function: fn#9
-  #21 bind_item: <error> $ sym 19 f slot 8:8
-  #23 ident: fn#9 sym 15 make_adder
+  #21 bind_item: <error> $ sym 24 f slot 13:11
+  #23 ident: fn#9 sym 20 make_adder
   #24 call: <error> -> instance 1
   #25 number: i64
   #28 field: fn#39
   #30 call: unit -> instance 2
-  #31 ident: <error> sym 19 f
+  #31 ident: <error> sym 24 f
   #37 bind_item: fn#39 $ sym 1 print slot 0:0
   #39 function: fn#39
   #49 bind_item: fn#51 $ sym 2 write slot 0:1
   #51 function: fn#51
   #66 bind_item: fn#68 $ sym 3 write_range slot 0:2
   #68 function: fn#68
-  #83 bind_item: fn#85 $ sym 4 eprint slot 0:3
+  #83 bind_item: fn#85 $ sym 4 hold slot 0:3
   #85 function: fn#85
-  #104 bind_item: fn#106 $ sym 5 read slot 0:4
-  #106 function: fn#106
-  #114 bind_item: fn#116 $ sym 6 is_stdin_tty slot 0:5
-  #116 function: fn#116
-  #127 bind_item: fn#129 $ sym 7 is_stdout_tty slot 0:6
-  #129 function: fn#129
+  #93 bind_item: fn#95 $ sym 5 held slot 0:4
+  #95 function: fn#95
+  #113 bind_item: fn#115 $ sym 6 eprint slot 0:5
+  #115 function: fn#115
+  #134 bind_item: fn#136 $ sym 7 read slot 0:6
+  #136 function: fn#136
+  #144 bind_item: fn#146 $ sym 8 read_lines slot 0:7
+  #146 function: fn#146
+  #154 bind_item: fn#156 $ sym 9 is_stdin_tty slot 0:8
+  #156 function: fn#156
+  #167 bind_item: fn#169 $ sym 10 is_stdout_tty slot 0:9
+  #169 function: fn#169
 instance 1 make_adder(i64) -> <error>
-  #10 ident: i64 param sym 16 n slot 9:0
+  #10 ident: i64 param sym 21 n slot 14:0
   #13 function: fn#13
 instance 2 print(fn(?#0)) -> unit
-  #40 ident: <error> param sym 8 x slot 1:0
+  #40 ident: <error> param sym 11 x slot 1:0
   #46 call: unit
-  #47 ident: <error> sym 8 x
+  #47 ident: <error> sym 11 x

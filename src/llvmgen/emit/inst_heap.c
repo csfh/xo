@@ -63,7 +63,7 @@ static LLVMValueRef emit_rtcall(gen_t *g, const ir_inst_t *in) {
         ret_ty = LLVMVoidTypeInContext(g->ctx);
     } else if (call->ret == RTCALL_I64) {
         ret_ty = i64_ty;
-    } else if (call->ret == RTCALL_LIST) {
+    } else if (call->ret == RTCALL_LIST || call->ret == RTCALL_INTS) {
         ret_ty = ptr_ty;
         params[n] = ptr_ty;
         args[n++] = lg_get_list_drop_fn(g, in->type);

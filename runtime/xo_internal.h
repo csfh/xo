@@ -19,6 +19,17 @@ size_t xo_mul_size(size_t a, size_t b);
 void xo_rt_mem_reserve(size_t bytes);
 void xo_rt_mem_release(size_t bytes);
 void xo_rt_mem_resize(size_t old_bytes, size_t new_bytes);
+void *xo_rc_resize(void *payload, size_t size);
+
+/* Lets threads count memory in slabs of their own, or no longer. A thread that
+ * ends calls this too, to give back what it has not used. */
+void xo_rt_mem_share(bool on);
+
+/* Where this task's output goes: stdout, or what xo_io_hold() opened. The other
+ * sets that, null for stdout, and returns what it was. */
+typedef struct xo_held_t xo_held_t;
+FILE *xo_out(void);
+xo_held_t *xo_out_switch(xo_held_t *held);
 
 /* Pure parsing/clamping helpers exposed for unit testing. */
 bool xo_rt_parse_meminfo_total(const char *text, uint64_t *out_bytes);

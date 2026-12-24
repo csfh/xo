@@ -17,6 +17,23 @@ $ write_range = (s, start, end) {
   runtime.io_write(1, s, start, end)
 }
 
+; Keeps what this task writes to stdout from now on, for the next held().
+$ hold = () {
+  runtime.io_hold()
+}
+
+; What was written since the last hold(), which it ends.
+$ held = () {
+  | runtime.io_held() {
+    $ text {
+      ^ text
+    }
+    ! e {
+      ^ e
+    }
+  }
+}
+
 ; Writes a string and a newline to stderr.
 $ eprint = (s) {
   runtime.io_write(2, s + "\n", 0, s.len + 1)
@@ -27,6 +44,12 @@ $ read = () {
   ^ runtime.io_read()
 }
 
+; Lines of stdin as they come: waits for one, then takes those that are there,
+; and gives '' at the end. Do not mix it with read().
+$ read_lines = () {
+  ^ runtime.io_read_lines()
+}
+
 $ is_stdin_tty = () {
   ^ runtime.io_is_tty(0) == 1
 }
@@ -35,4 +58,4 @@ $ is_stdout_tty = () {
   ^ runtime.io_is_tty(1) == 1
 }
 
-\ print, write, write_range, eprint, read, is_stdin_tty, is_stdout_tty
+\ print, write, write_range, hold, held, eprint, read, read_lines, is_stdin_tty, is_stdout_tty

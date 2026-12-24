@@ -12,6 +12,7 @@
  *   RTCALL_UNIT      void f(args...)
  *   RTCALL_I64       int64_t f(args...)
  *   RTCALL_LIST      xo_list_t *f(args..., drop_fn)
+ *   RTCALL_INTS      xo_list_t *f(args..., drop_fn)
  *   RTCALL_RES_STR   uint8_t f(args..., xo_str_t *out)
  *   RTCALL_RES_LIST  uint8_t f(args..., drop_fn, xo_list_t **out, xo_str_t *err)
  *
@@ -28,12 +29,13 @@
 #include "base/str.h"
 #include "types/types.h"
 
-static constexpr uint32_t RTCALL_MAX_ARGS = 4;
+static constexpr uint32_t RTCALL_MAX_ARGS = 6;
 
 typedef enum : uint8_t {
     RTCALL_UNIT,     /* unit */
     RTCALL_I64,      /* i64 */
     RTCALL_LIST,     /* [str] */
+    RTCALL_INTS,     /* [i64] */
     RTCALL_RES_STR,  /* result(str, str) */
     RTCALL_RES_LIST, /* result([str], str) */
 } rtcall_ret_t;

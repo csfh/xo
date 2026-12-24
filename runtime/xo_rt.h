@@ -409,11 +409,23 @@ void xo_rt_set_main_args(int argc, char **argv);
 xo_list_t *xo_os_args(void (*drop_fn)(void *payload));
 uint8_t xo_os_env(const char *name, int64_t name_len, xo_str_t *out);
 uint8_t xo_fs_read(const char *path, int64_t path_len, int64_t max, xo_str_t *out);
+uint8_t xo_fs_map(const char *path, int64_t path_len, xo_str_t *out);
 uint8_t xo_fs_list(const char *path, int64_t path_len, void (*drop_fn)(void *payload),
                    xo_list_t **out, xo_str_t *err_out);
 int64_t xo_fs_kind(const char *path, int64_t path_len);
+xo_list_t *xo_fs_stat(const char *path, int64_t path_len, void (*drop_fn)(void *payload));
+uint8_t xo_os_run(const char *args, int64_t args_len, const char *input, int64_t input_len,
+                  xo_str_t *out);
+int64_t xo_time_ns(void);
+uint8_t xo_str_cut(const char *ptr, int64_t len, int64_t start, int64_t end, xo_str_t *out);
+uint8_t xo_str_of_byte(int64_t byte, xo_str_t *out);
+uint8_t xo_str_decode(const char *ptr, int64_t len, const char *from, int64_t from_len,
+                      xo_str_t *out);
 uint8_t xo_fs_real(const char *path, int64_t path_len, xo_str_t *out);
 uint8_t xo_io_read(xo_str_t *out);
+uint8_t xo_io_read_lines(xo_str_t *out);
+void xo_io_hold(void);
+uint8_t xo_io_held(xo_str_t *out);
 void xo_io_write(int64_t fd, const char *ptr, int64_t len, int64_t start, int64_t end);
 int64_t xo_io_is_tty(int64_t fd);
 int64_t xo_str_find(const char *ptr, int64_t len, const char *needle, int64_t needle_len,
@@ -421,6 +433,20 @@ int64_t xo_str_find(const char *ptr, int64_t len, const char *needle, int64_t ne
 int64_t xo_str_find_byte(const char *ptr, int64_t len, int64_t byte, int64_t from);
 int64_t xo_str_count_byte(const char *ptr, int64_t len, int64_t byte, int64_t start,
                           int64_t end);
+
+/*
+ * Regular expressions (runtime/regex/), in the same calling convention. A
+ * compiled regex is a string only this module can read.
+ */
+uint8_t xo_regex_compile(const char *pattern, int64_t len, const char *flags, int64_t nflags,
+                         xo_str_t *out);
+xo_list_t *xo_regex_names(const char *re, int64_t re_len, void (*drop_fn)(void *payload));
+int64_t xo_regex_has(const char *re, int64_t re_len, const char *text, int64_t len, int64_t from);
+xo_list_t *xo_regex_matches(const char *re, int64_t re_len, const char *text, int64_t len,
+                            int64_t from, int64_t end, int64_t nslots, int64_t max,
+                            void (*drop_fn)(void *payload));
+xo_list_t *xo_regex_lines(const char *re, int64_t re_len, const char *text, int64_t len,
+                          int64_t from, int64_t end, int64_t max, void (*drop_fn)(void *payload));
 
 /*
  * A failed contract check: flushes stdout, writes `msg` (`len` bytes: file,

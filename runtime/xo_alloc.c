@@ -31,27 +31,39 @@ void xo_rt_mem_exceeded(size_t used, size_t requested, size_t limit) {
     _Exit(1);
 }
 
+/*
+ * Once tasks run, each thread takes memory from the count in slabs, so that they
+ * do not all wait for the same few bytes at every allocation. What a thread has
+ * taken and not used is its credit. Without tasks a slab is empty and the count
+ * exact.
+ */
+static constexpr size_t XO_MEM_SLAB = 256 * 1024;
+static _Atomic(size_t) rt_mem_slab = 0;
+static thread_local size_t tls_mem_credit = 0;
+
 void xo_rt_mem_reserve(size_t bytes) {
-    if (bytes == 0) {
+    if (bytes <= tls_mem_credit) {
+        tls_mem_credit -= bytes;
         return;
     }
+    size_t need = bytes - tls_mem_credit;
+    size_t slab = atomic_load_explicit(&rt_mem_slab, memory_order_relaxed);
     size_t limit = atomic_load_explicit(&rt_mem_limit, memory_order_relaxed);
+    slab = limit > 0 && slab > limit / 64 ? limit / 64 : slab;
     size_t cur = atomic_load_explicit(&rt_mem_live, memory_order_relaxed);
     size_t next = 0;
-    for (;;) {
-        if (limit > 0 && (bytes > limit || cur > limit - bytes)) {
-            xo_rt_mem_exceeded(cur, bytes, limit);
+    do {
+        if (limit > 0 && (need > limit || cur > limit - need)) {
+            xo_rt_mem_exceeded(cur - tls_mem_credit, bytes, limit);
         }
-        if (bytes > SIZE_MAX - cur) {
+        if (need > SIZE_MAX - slab - cur) {
             xo_rt_fatal("allocation size overflow");
         }
-        next = cur + bytes;
-        if (atomic_compare_exchange_weak_explicit(&rt_mem_live, &cur, next,
-                                                  memory_order_relaxed,
-                                                  memory_order_relaxed)) {
-            break;
-        }
-    }
+        slab = limit > 0 && cur + need + slab > limit ? 0 : slab;
+        next = cur + need + slab;
+    } while (!atomic_compare_exchange_weak_explicit(&rt_mem_live, &cur, next, memory_order_relaxed,
+                                                    memory_order_relaxed));
+    tls_mem_credit = slab;
     size_t peak = atomic_load_explicit(&rt_mem_peak, memory_order_relaxed);
     while (next > peak &&
            !atomic_compare_exchange_weak_explicit(&rt_mem_peak, &peak, next,
@@ -60,19 +72,31 @@ void xo_rt_mem_reserve(size_t bytes) {
     }
 }
 
-void xo_rt_mem_release(size_t bytes) {
-    if (bytes == 0) {
-        return;
-    }
-    size_t cur = atomic_load_explicit(&rt_mem_live, memory_order_relaxed);
-    for (;;) {
-        size_t next = bytes <= cur ? cur - bytes : 0;
-        if (atomic_compare_exchange_weak_explicit(&rt_mem_live, &cur, next,
-                                                  memory_order_relaxed,
-                                                  memory_order_relaxed)) {
-            return;
+/* Gives back credit beyond `keep` bytes. */
+static void return_credit(size_t keep) {
+    if (tls_mem_credit > keep) {
+        size_t bytes = tls_mem_credit - keep;
+        tls_mem_credit = keep;
+        size_t cur = atomic_load_explicit(&rt_mem_live, memory_order_relaxed);
+        while (!atomic_compare_exchange_weak_explicit(&rt_mem_live, &cur,
+                                                      bytes <= cur ? cur - bytes : 0,
+                                                      memory_order_relaxed,
+                                                      memory_order_relaxed)) {
         }
     }
+}
+
+void xo_rt_mem_release(size_t bytes) {
+    tls_mem_credit += bytes;
+    size_t slab = atomic_load_explicit(&rt_mem_slab, memory_order_relaxed);
+    if (tls_mem_credit > slab * 2) {
+        return_credit(slab);
+    }
+}
+
+void xo_rt_mem_share(bool on) {
+    atomic_store_explicit(&rt_mem_slab, on ? XO_MEM_SLAB : 0, memory_order_relaxed);
+    return_credit(0);
 }
 
 void xo_rt_mem_resize(size_t old_bytes, size_t new_bytes) {
@@ -92,7 +116,7 @@ size_t xo_rt_mem_limit(void) {
 }
 
 size_t xo_rt_mem_live(void) {
-    return atomic_load_explicit(&rt_mem_live, memory_order_relaxed);
+    return atomic_load_explicit(&rt_mem_live, memory_order_relaxed) - tls_mem_credit;
 }
 
 size_t xo_rt_mem_peak(void) {
@@ -100,6 +124,7 @@ size_t xo_rt_mem_peak(void) {
 }
 
 void xo_rt_mem_reset(void) {
+    tls_mem_credit = 0;
     atomic_store_explicit(&rt_mem_live, 0, memory_order_relaxed);
     atomic_store_explicit(&rt_mem_peak, 0, memory_order_relaxed);
 }
@@ -363,6 +388,25 @@ void *xo_rc_alloc(uint64_t size, uint64_t align, void (*drop_fn)(void *payload))
     hdr->raw_alloc = raw;
     hdr->alloc_size = total;
     return (void *)payload;
+}
+
+/* Changes the size of a block of bytes that has one owner; it may move. */
+void *xo_rc_resize(void *payload, size_t size) {
+    xo_rc_header_t *hdr = ((xo_rc_header_t *)payload) - 1;
+    size_t before = (size_t)((uint8_t *)payload - (uint8_t *)hdr->raw_alloc);
+    size_t old = hdr->alloc_size;
+    if (size > SIZE_MAX - before) {
+        xo_rt_fatal("refcount allocation size overflow");
+    }
+    xo_rt_mem_resize(old, before + size);
+    uint8_t *raw = realloc(hdr->raw_alloc, before + size);
+    if (raw == nullptr) {
+        xo_rt_fatal("out of memory in refcount allocation");
+    }
+    hdr = ((xo_rc_header_t *)(raw + before)) - 1;
+    hdr->raw_alloc = raw;
+    hdr->alloc_size = before + size;
+    return raw + before;
 }
 
 void xo_rc_bad_retain(void) {

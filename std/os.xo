@@ -1,4 +1,4 @@
-; std/os - Program arguments and environment variables.
+; std/os - Program arguments, environment variables, and other programs.
 / runtime
 
 ; The arguments after the program's own name (after `--` under `xo run`).
@@ -18,4 +18,11 @@ $ env = (name) {
   }
 }
 
-\ args, env
+; Runs a program with its arguments, [name, argument, ..], and the file `input`
+; ('' for none) as its stdin. The result is what it wrote to stdout, or if it
+; failed to stderr.
+$ run = (command, input) {
+  ^ runtime.os_run(runtime.str_join(command, "\x00"), input)
+}
+
+\ args, env, run

@@ -440,11 +440,12 @@ $ area = (s) {
           {
             kind: "list",
             items: [
-              { term: "std/io", text: "io.print(x) prints any value; io.write, io.eprint, and io.read cover the standard streams." },
+              { term: "std/io", text: "io.print(x) prints any value; io.write, io.eprint, io.read, and io.read_lines cover the standard streams, and io.hold() with io.held() collects what a task writes." },
               { term: "std/str", text: "str.from(x) converts printable values to str." },
-              { term: "std/os", text: "os.args() lists the arguments after --, and os.env(name) reads a variable." },
-              { term: "std/fs", text: "fs.read(path), fs.list(path), and fs.kind(path) read files and directories." },
-              { term: "std/time", text: "time.sleep_ms(ms) (interruptible) and time.now_ms() (monotonic)." },
+              { term: "std/os", text: "os.args() lists the arguments after --, os.env(name) reads a variable, and os.run(command, input) runs a program." },
+              { term: "std/fs", text: "fs.read(path), fs.map(path), fs.list(path), fs.kind(path), and fs.stat(path) read files and directories." },
+              { term: "std/regex", text: "regex.compile(pattern, flags) gives a regex for has, find, find_all, and replace, in Perl syntax." },
+              { term: "std/time", text: "time.sleep_ms(ms) (interruptible) and time.now_ms() or time.now_ns() (monotonic)." },
             ],
           },
         ],

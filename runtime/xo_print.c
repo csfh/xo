@@ -2,7 +2,7 @@
  * runtime/xo_print.c - Value printing helpers and byte-wise string equality.
  */
 
-#include "xo_rt.h"
+#include "xo_internal.h"
 
 #include <float.h>
 #include <inttypes.h>
@@ -42,47 +42,47 @@ void xo_fprint_bool(FILE *out, uint8_t val) {
 
 void xo_write_str(const char *s) {
     if (s != nullptr) {
-        fputs(s, stdout);
+        fputs(s, xo_out());
     }
 }
 
 void xo_write_bytes(const char *ptr, int64_t len) {
     if (ptr != nullptr && len > 0) {
-        fwrite(ptr, 1, (size_t)len, stdout);
+        fwrite(ptr, 1, (size_t)len, xo_out());
     }
 }
 
 void xo_write_str_quoted(const char *ptr, int64_t len) {
-    fputc('"', stdout);
+    fputc('"', xo_out());
     if (ptr != nullptr && len > 0) {
         for (int64_t i = 0; i < len; i++) {
             unsigned char c = (unsigned char)ptr[i];
             if (c == '"' || c == '\\') {
-                fputc('\\', stdout);
+                fputc('\\', xo_out());
             }
-            fputc((int)c, stdout);
+            fputc((int)c, xo_out());
         }
     }
-    fputc('"', stdout);
+    fputc('"', xo_out());
 }
 
 static void write_prefixed_escaped(char prefix, const char *ptr, int64_t len) {
-    fputc(prefix, stdout);
-    fputc('"', stdout);
+    fputc(prefix, xo_out());
+    fputc('"', xo_out());
     if (ptr != nullptr && len > 0) {
         for (int64_t i = 0; i < len; i++) {
             unsigned char c = (unsigned char)ptr[i];
             if (c == '"' || c == '\\') {
-                fputc('\\', stdout);
-                fputc((int)c, stdout);
+                fputc('\\', xo_out());
+                fputc((int)c, xo_out());
             } else if (c < 0x20 || c > 0x7e) {
-                fprintf(stdout, "\\x%02x", (unsigned int)c);
+                fprintf(xo_out(), "\\x%02x", (unsigned int)c);
             } else {
-                fputc((int)c, stdout);
+                fputc((int)c, xo_out());
             }
         }
     }
-    fputc('"', stdout);
+    fputc('"', xo_out());
 }
 
 void xo_write_bytes_lit(const char *ptr, int64_t len) {
@@ -95,12 +95,12 @@ void xo_write_locator_lit(const char *ptr, int64_t len) {
 
 void xo_write_duration(int64_t ns) {
     if (ns == 0) {
-        fputs("0s", stdout);
+        fputs("0s", xo_out());
         return;
     }
     uint64_t mag = 0;
     if (ns < 0) {
-        fputc('-', stdout);
+        fputc('-', xo_out());
         mag = (uint64_t)(-(ns + 1)) + 1u;
     } else {
         mag = (uint64_t)ns;
@@ -137,40 +137,40 @@ void xo_write_f64(double val) {
 }
 
 void xo_write_bool(uint8_t val) {
-    fputs((val & 1u) != 0 ? "|" : "_", stdout);
+    fputs((val & 1u) != 0 ? "|" : "_", xo_out());
 }
 
 void xo_write_nl(void) {
-    fputc('\n', stdout);
+    fputc('\n', xo_out());
 }
 
 void xo_print_i64(int64_t val) {
     xo_print_lock();
-    xo_fprint_i64(stdout, val);
+    xo_fprint_i64(xo_out(), val);
     xo_print_unlock();
 }
 
 void xo_print_ui64(uint64_t val) {
     xo_print_lock();
-    xo_fprint_ui64(stdout, val);
+    xo_fprint_ui64(xo_out(), val);
     xo_print_unlock();
 }
 
 void xo_print_f32(float val) {
     xo_print_lock();
-    xo_fprint_f32(stdout, val);
+    xo_fprint_f32(xo_out(), val);
     xo_print_unlock();
 }
 
 void xo_print_f64(double val) {
     xo_print_lock();
-    xo_fprint_f64(stdout, val);
+    xo_fprint_f64(xo_out(), val);
     xo_print_unlock();
 }
 
 void xo_print_bool(uint8_t val) {
     xo_print_lock();
-    xo_fprint_bool(stdout, val);
+    xo_fprint_bool(xo_out(), val);
     xo_print_unlock();
 }
 
