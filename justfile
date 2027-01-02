@@ -21,17 +21,17 @@ run *args: build
 # Build release Axon and run the cross-language benchmark suite
 [positional-arguments]
 bench *args: build
-    python3 benchmarks/run.py "$@"
+    CC="$(make -s print-cc)" python3 benchmarks/run.py "$@"
 
 # Build all benchmark implementations and verify stdout parity
 [positional-arguments]
 bench-check *args: build
-    python3 benchmarks/run.py --check-only "$@"
+    CC="$(make -s print-cc)" python3 benchmarks/run.py --check-only "$@"
 
 # Compare http.serve with other web servers
 [positional-arguments]
 bench-http *args: build
-    python3 benchmarks/run_http.py "$@"
+    CC="$(make -s print-cc)" python3 benchmarks/run_http.py "$@"
 
 # Remove build artifacts
 clean:

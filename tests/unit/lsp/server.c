@@ -33,8 +33,8 @@ static char *session(const char *const *messages, size_t count, int *status) {
 static void test_session(void) {
     static const char *const messages[] = {
         "{\"id\":1,\"method\":\"initialize\",\"params\":{}}",
-        "{\"method\":\"textDocument/didOpen\",\"params\":{\"textDocument\":"
-        "{\"uri\":\"untitled:a\",\"version\":3,\"text\":\"$ a = b\\n\"}}}",
+        ("{\"method\":\"textDocument/didOpen\",\"params\":{\"textDocument\":"
+        "{\"uri\":\"untitled:a\",\"version\":3,\"text\":\"$ a = b\\n\"}}}"),
         "{\"id\":\"two\",\"method\":\"shutdown\"}",
         "{\"method\":\"exit\"}",
     };

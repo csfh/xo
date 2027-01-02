@@ -42,6 +42,8 @@ python3 benchmarks/run.py --check-only                    # fast build + stdout 
 - **Timing & telemetry:** Uses `hyperfine --shell=none` when available (avoiding
   shell startup overhead and capturing peak RSS plus hardware counters on
   hyperfine 2.x), falling back to Python's `time.perf_counter_ns()`.
+- **C compiler:** `CC`, which `make` sets, links `axon-aot` and stands in for the `clang` or
+  `gcc` that it is one of. So `CC=clang-23` builds `clang-o2` and `clang-o3`.
 - **Baselines:** Each table reports ratios relative to both `axon-aot` and
   `clang-o2` (since Axon lowers to LLVM `default<O2>`).
 
@@ -78,7 +80,8 @@ all else with 404, written as one would in that language. Linux only.
   tool the others. Both run on the same computer, so the network has no part in this. Whatever
   else runs on these cores lowers the numbers: `taskset` picks quiet ones.
 - **Rounds:** each round goes through all servers, and the median of a server's rounds counts.
-- **Compilers:** Axon builds for the processor at hand, so C and Rust do that here, too.
+- **Compilers:** Axon builds for the processor at hand, so C and Rust do that here, too. C is
+  built with `CC`, or else `clang` or `gcc`.
 - **Processes:** Bun and Node answer with one process, on about one processor. Several of them
   would get more done.
 - **`c`** is no real server, as it knows only two answers. It shows how much of the time the

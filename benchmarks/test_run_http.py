@@ -5,7 +5,9 @@ from __future__ import annotations
 
 import contextlib
 import io
+import os
 import unittest
+from unittest import mock
 
 import run_http
 
@@ -15,6 +17,12 @@ def sample(per_second: float) -> run_http.Sample:
 
 
 class HttpBenchmarkTests(unittest.TestCase):
+    def test_c_compiler_honors_cc(self) -> None:
+        with mock.patch.dict(os.environ, {"CC": "clang-99"}):
+            self.assertEqual(run_http.c_compiler(), "clang-99")
+        with mock.patch.dict(os.environ, {"CC": ""}), mock.patch("shutil.which", lambda n: n):
+            self.assertEqual(run_http.c_compiler(), "clang")
+
     def test_parse_cpu_list(self) -> None:
         self.assertEqual(run_http.parse_cpu_list("8,24\n"), {8, 24})
         self.assertEqual(run_http.parse_cpu_list("0-3,8"), {0, 1, 2, 3, 8})

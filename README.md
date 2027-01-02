@@ -65,7 +65,9 @@ version 0.1.0, and the language still changes.
 You need:
 
 - Linux
-- A C23 compiler (GCC or Clang)
+- Clang 21 or newer, as `clang` or `clang-23` and the like on your `PATH`. `make test` also
+  needs its sanitizers (`compiler-rt`, or `libclang-rt-23-dev` on Debian and Ubuntu). GCC 15
+  or newer works too.
 - LLVM, with `llvm-config` on your `PATH` (developed against LLVM 23)
 - GNU Make
 - For programs that import `c/..`: libclang (package `clang`, or `libclang-dev` on Debian and
@@ -81,7 +83,8 @@ build/xo build examples/fib.xo   # make the executable ./fib
 ```
 
 If `llvm-config` isn't on your `PATH`, point the build at it:
-`make LLVM_CONFIG=/path/to/llvm-config`.
+`make LLVM_CONFIG=/path/to/llvm-config`. `make CC=/path/to/clang` picks another compiler, and
+`make CC=gcc` builds with GCC.
 
 [`examples/`](examples/) has programs to start from: `fib.xo`, `shapes.xo`, `tasks.xo`,
 `maps.xo`, two that use C libraries in `c/`, and a port of ripgrep. How to write Axon that
@@ -110,8 +113,8 @@ xo version                                                   # print the Axon an
 ### Running and building
 
 `xo run` compiles a program in memory and runs it. `xo build` writes an executable to
-`./<name>`, or to `-o <out>`, which it links with `CC` (`cc` if that is not set). Both use the
-same compiler, so a program does the same either way. All commands print errors as `xo check`
+`./<name>`, or to `-o <out>`, which it links with `CC` (the compiler that built `xo` if that is
+not set). Both use the same compiler, so a program does the same either way. All commands print errors as `xo check`
 does, and exit 1 if there are any.
 
 The statements at the top of the file are the program. Nothing is printed by itself: output
@@ -1381,7 +1384,7 @@ make clean       # remove build/
 ```
 
 Release and debug builds have separate object files, so you can switch between them without a
-clean. `make test` skips what needs `z3` when it is not there. With `just`, the same names work
+clean. Tests and benchmarks use the C compiler that `make` chose. `make test` skips what needs `z3` when it is not there. With `just`, the same names work
 (`just build` is `make`), `just bench` and `just bench-http` pass on their arguments, `just run
 <args>` builds and runs `build/xo`, and `just rebuild` starts from scratch. What the benchmarks
 measure is in [`benchmarks/README.md`](benchmarks/README.md).

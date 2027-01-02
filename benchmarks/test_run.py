@@ -31,6 +31,19 @@ class BenchmarkHarnessUnitTests(unittest.TestCase):
             ["fib", "sieve", "quicksort"],
         )
 
+    def test_chosen_c_compiler_replaces_its_family(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            fake = Path(tmp) / "cc-99"
+            fake.write_text("#!/bin/sh\necho '#define __GNUC__ 4'\necho '#define __clang__ 1'\n")
+            fake.chmod(0o755)
+            impls = {spec.id: spec for spec in bench_run.with_c_compiler(bench_run.DEFAULT_IMPLS, str(fake))}
+            self.assertEqual(impls["clang-o3"].tool, str(fake))
+            self.assertEqual(impls["clang-o3"].version_cmd, (str(fake), "--version"))
+            cmd = impls["clang-o3"].build_cmd(Path("a.c"), Path("a"), Path("xo"))
+            self.assertEqual(cmd[:2], [str(fake), "-O3"])
+            self.assertEqual(impls["gcc-o2"].tool, "gcc")
+            self.assertEqual(bench_run.with_c_compiler(bench_run.IMPLS, ""), bench_run.IMPLS)
+
     def test_formatters(self) -> None:
         self.assertEqual(bench_run.fmt_ms(0.01234), "12.34 ms")
         self.assertEqual(bench_run.fmt_ms(0.1526), "152.6 ms")

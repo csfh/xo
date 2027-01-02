@@ -124,10 +124,13 @@ class Sample:
 
 
 def c_compiler() -> str:
-    for name in ("gcc", "clang"):
+    chosen = os.environ.get("CC", "")
+    if chosen:
+        return chosen
+    for name in ("clang", "gcc"):
         if shutil.which(name) is not None:
             return name
-    raise RuntimeError("the load tool needs gcc or clang")
+    raise RuntimeError("the load tool needs clang or gcc")
 
 
 def is_available(server: Server, axon_bin: Path) -> bool:

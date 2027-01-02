@@ -31,7 +31,7 @@ extern char **environ;
 #endif
 
 static const char *const LIB_DIRS[] = {
-    "/usr/local/lib", "/usr/lib/" MULTIARCH, "/usr/lib64", "/usr/lib", "/usr/share",
+    "/usr/local/lib", ("/usr/lib/" MULTIARCH), "/usr/lib64", "/usr/lib", "/usr/share",
 };
 
 char *c_fmt(c_table_t *table, const char *fmt, ...) {

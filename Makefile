@@ -13,8 +13,33 @@
 # build/debug/obj, and build/debug/test_obj) so switching targets never mixes
 # unsanitized, sanitized, and -DAXON_TEST objects.
 
-CC          ?= cc
 LLVM_CONFIG ?= llvm-config
+
+# `make clean` must work even without Clang and LLVM installed.
+ifneq ($(MAKECMDGOALS),clean)
+
+# The major version of Clang that compiler $(1) is, or nothing for another compiler.
+clang_major = $(shell $(1) -dM -E -x c /dev/null 2>/dev/null | awk '$$2 == "__clang_major__" { print $$3 }')
+
+# Clang builds Axon unless CC names another compiler, such as `make CC=gcc`.
+# Make has a CC of its own (`cc`), which `?=` would leave in place.
+CLANG_MIN := 21
+ifeq ($(if $(filter default,$(origin CC)),,$(strip $(CC))),)
+# `clang`, or else the newest `clang-N` on PATH that is recent enough.
+CC := $(shell for cc in clang $$(IFS=:; for dir in $$PATH; do \
+        for file in "$$dir"/clang-[0-9]*; do [ -x "$$file" ] && basename "$$file"; done; \
+        done | grep -E '^clang-[0-9]+$$' | sort -t- -k2 -nru); do \
+    major=$$($$cc -dM -E -x c /dev/null 2>/dev/null | awk '$$2 == "__clang_major__" { print $$3 }'); \
+    if [ "$${major:-0}" -ge $(CLANG_MIN) ]; then echo "$$cc"; break; fi; \
+    done)
+ifeq ($(CC),)
+$(error Clang $(CLANG_MIN) or newer not found as clang or clang-N on PATH; install it or set CC=/path/to/clang (GCC 15 or newer also works: make CC=gcc))
+endif
+endif
+# Tests and benchmarks build and link with the same compiler.
+export CC
+
+endif
 
 CFLAGS ?= -O2
 # `override` keeps required flags even when the user passes variables on the
@@ -22,7 +47,6 @@ CFLAGS ?= -O2
 override CFLAGS   += -std=c23 -Wall -Wextra -Wpedantic -Werror
 override CPPFLAGS += -Isrc -Iruntime -MD -MP
 
-# `make clean` must work even without LLVM installed.
 ifneq ($(MAKECMDGOALS),clean)
 LLVM_VERSION := $(shell $(LLVM_CONFIG) --version)
 ifneq ($(.SHELLSTATUS),0)
@@ -66,6 +90,15 @@ override LDFLAGS  += $(LLVM_LDFLAGS)
 override LDLIBS   += $(LLVM_LIBS) -lm
 
 DEBUG_FLAGS := -g -O0 -fsanitize=address,undefined -fno-sanitize-recover=undefined
+ifneq ($(MAKECMDGOALS),clean)
+ifneq ($(call clang_major,$(CC)),)
+# Clang's check of indirect calls reads the bytes before the callee, which are
+# unmapped when code from the JIT starts at the beginning of a page.
+# Its frames at -O0 are so large that deep recursion in the checker overflows
+# the stack, so this builds at -O1.
+DEBUG_FLAGS := -g -O1 -fsanitize=address,undefined -fno-sanitize=function -fno-sanitize-recover=undefined
+endif
+endif
 
 BUILD     := build
 RT_SRCS   := $(sort $(shell find runtime -name '*.c'))
@@ -76,6 +109,11 @@ SRCS      := $(sort $(shell find src -name '*.c'))
 TEST_SRCS := $(sort $(shell find tests/unit -name '*.c'))
 
 override CPPFLAGS += -DAXON_RUNTIME_OBJ=\"$(abspath $(RT_OBJ))\"
+# `xo build` links with the compiler that built it. It runs one program, so a
+# CC of several words (`ccache clang`) leaves it with `cc`.
+ifeq ($(words $(CC)),1)
+override CPPFLAGS += -DAXON_CC=\"$(CC)\"
+endif
 
 OBJS           := $(patsubst src/%.c,$(BUILD)/obj/%.o,$(SRCS)) $(patsubst runtime/%.c,$(BUILD)/obj/runtime/%.o,$(RT_SRCS))
 DEBUG_OBJS     := $(patsubst src/%.c,$(BUILD)/debug/obj/%.o,$(SRCS)) $(patsubst runtime/%.c,$(BUILD)/debug/obj/runtime/%.o,$(RT_SRCS))
@@ -104,7 +142,7 @@ ifneq ($(filter clean,$(MAKECMDGOALS)),)
 .NOTPARALLEL:
 endif
 
-.PHONY: all debug test bench bench-check bench-http clean FORCE
+.PHONY: all debug test bench bench-check bench-http print-cc clean FORCE
 # Keep intermediate test objects around so dependency tracking can reuse them.
 .SECONDARY: $(TEST_OBJS) $(TEST_LIB_OBJS)
 
@@ -218,6 +256,10 @@ bench-check: $(BUILD)/xo $(RT_OBJ)
 
 bench-http: $(BUILD)/xo $(RT_OBJ)
 	python3 benchmarks/run_http.py
+
+# For `just bench`, which runs the benchmarks itself.
+print-cc:
+	@echo $(CC)
 
 clean:
 	rm -rf $(BUILD)
