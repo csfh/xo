@@ -10,7 +10,7 @@ across every implementation, and measures wall-clock execution time via hyperfin
 from __future__ import annotations
 
 import argparse
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 import json
 import math
 import os
@@ -77,7 +77,7 @@ def _interp_run_cmd(*prefix: str) -> Callable[[Path, Path, Path], list[str]]:
     return _run
 
 
-IMPLS: tuple[ImplSpec, ...] = (
+DEFAULT_IMPLS: tuple[ImplSpec, ...] = (
     ImplSpec(
         id="axon-aot",
         label="Axon (AOT -O2)",
@@ -190,6 +190,37 @@ IMPLS: tuple[ImplSpec, ...] = (
     ),
 )
 
+def c_compiler_family(cc: str) -> str | None:
+    """"clang" or "gcc" for what compiler `cc` is, or None for another one."""
+    try:
+        proc = subprocess.run(
+            [cc, "-dM", "-E", "-x", "c", os.devnull], capture_output=True, text=True, check=True
+        )
+    except (OSError, subprocess.SubprocessError):
+        return None
+    macros = {line.split()[1] for line in proc.stdout.splitlines() if len(line.split()) > 1}
+    if "__clang__" in macros:
+        return "clang"
+    return "gcc" if "__GNUC__" in macros else None
+
+
+def with_c_compiler(impls: tuple[ImplSpec, ...], cc: str) -> tuple[ImplSpec, ...]:
+    """The implementations, with `cc` in place of the plain `clang` or `gcc` that it is one of."""
+    family = c_compiler_family(cc) if cc else None
+    return tuple(
+        replace(
+            spec,
+            tool=cc,
+            version_cmd=(cc, "--version"),
+            build_cmd=_c_build_cmd(cc, "-" + spec.id.split("-")[1].upper()),
+        )
+        if spec.tool == family
+        else spec
+        for spec in impls
+    )
+
+
+IMPLS = with_c_compiler(DEFAULT_IMPLS, os.environ.get("CC", ""))
 IMPL_BY_ID: dict[str, ImplSpec] = {spec.id: spec for spec in IMPLS}
 
 

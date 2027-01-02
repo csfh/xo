@@ -122,7 +122,7 @@ const char *axon_cli_default_output_name(arena_t *arena, const char *src_path) {
 }
 
 /*
- * Links `obj_paths[0..n_objs-1]` and `rt_obj` into `out_path` using `CC` (or `cc`).
+ * Links `obj_paths[0..n_objs-1]` and `rt_obj` into `out_path` using `CC` (or the compiler that built xo).
  * Uses fork()/execvp() rather than system() so paths with spaces or shell
  * metacharacters are passed verbatim.
  */
@@ -131,7 +131,11 @@ int axon_cli_link_executable(arena_t *arena, const char *const *obj_paths, size_
                              const char *out_path) {
     const char *cc = getenv("CC");
     if (cc == nullptr || cc[0] == '\0') {
+#ifdef AXON_CC
+        cc = AXON_CC;
+#else
         cc = "cc";
+#endif
     }
     /* glibc >= 2.34 has libpthread and libdl in libc; others need to be told. */
 #if defined(__GLIBC__) && (__GLIBC__ > 2 || (__GLIBC__ == 2 && __GLIBC_MINOR__ >= 34))

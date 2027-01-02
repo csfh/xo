@@ -98,7 +98,7 @@ prog="$tmp_dir/prog.xo"
 library() {
     printf '%s\n' "$1" >"$lib/gizmo.h"
     printf '%s\n' "$2" >"$tmp_dir/gizmo.c"
-    cc -shared -fPIC -o "$lib/new.so" "$tmp_dir/gizmo.c" && mv "$lib/new.so" "$lib/libgizmo.so"
+    ${CC:-cc} -shared -fPIC -o "$lib/new.so" "$tmp_dir/gizmo.c" && mv "$lib/new.so" "$lib/libgizmo.so"
 }
 printf 'Name: gizmo\nDescription: gizmo\nVersion: 1\nCflags: -I%s\nLibs: -L%s -lgizmo\n' \
     "$lib" "$lib" >"$lib/gizmo.pc"

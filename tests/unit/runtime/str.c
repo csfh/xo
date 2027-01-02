@@ -4,6 +4,7 @@
 
 #include <limits.h>
 #include <math.h>
+#include <stdlib.h>
 #include <string.h>
 
 #include "test.h"
@@ -84,6 +85,16 @@ static void test_parse_numbers(void) {
     CHECK(!axon_str_parse_int(" 1", 2, &iv));
     CHECK(!axon_str_parse_int("1 ", 2, &iv));
     CHECK(!axon_str_parse_int("12a", 3, &iv));
+    /* Digits that end where their block ends: reading past them must not trouble ASan. */
+    int64_t want = 0;
+    for (int64_t n = 1; n <= 16; n++) {
+        char *digits = malloc((size_t)n);
+        REQUIRE(digits != nullptr);
+        memset(digits, '7', (size_t)n);
+        want = want * 10 + 7;
+        CHECK(axon_str_parse_int(digits, n, &iv) && iv == want);
+        free(digits);
+    }
 
     double fv = 0.0;
     CHECK(axon_str_parse_float("3.5", 3, &fv) && fabs(fv - 3.5) < 1e-12);

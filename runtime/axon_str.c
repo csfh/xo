@@ -143,7 +143,7 @@ char *axon_str_append_parts(void *owner, uint8_t takes, const axon_text_t *parts
     bool grows = owner != nullptr && parts[0].len >= GROWS_FROM;
     if (owner == parts[0].ptr && owner != nullptr && (takes || grows)) {
         char *out = axon_rc_grow(owner, len, total, takes);
-        char *end = out + len;
+        char *end = out != nullptr ? out + len : nullptr;
         for (int64_t i = 1; i < n && out != nullptr; i++) {
             /* In `x.f = x.f + x.f`, this is the first part again, which may have moved. */
             axon_text_t part = {.ptr = parts[i].ptr == parts[0].ptr ? out : parts[i].ptr,
@@ -509,6 +509,9 @@ char *axon_str_join_rc(const axon_list_t *parts, const char *sep, int64_t sep_le
 
 static_assert(__BYTE_ORDER__ == __ORDER_LITTLE_ENDIAN__, "digits_of() needs little endian");
 
+/* Eight bytes at any address. A plain load, where a call of memcpy would be checked by ASan. */
+typedef uint64_t unaligned_u64_t [[gnu::aligned(1), gnu::may_alias]];
+
 /* The `n` bytes at `at`, 1 to 8, behind as many zeros as it takes for eight digits. Bytes after them
  * are read too if they are on the same page, where that can do no harm. */
 [[gnu::no_sanitize_address]] static inline uint64_t load_digits(const char *at, int64_t n) {
@@ -516,10 +519,10 @@ static_assert(__BYTE_ORDER__ == __ORDER_LITTLE_ENDIAN__, "digits_of() needs litt
     static constexpr uint64_t ZEROS = UINT64_C(0x3030303030303030);
     uint64_t text = 0;
     if (n == 8) {
-        return *(const uint64_t [[gnu::aligned(1), gnu::may_alias]] *)at;
+        return *(const unaligned_u64_t *)at;
     }
     if (((uintptr_t)at & (PAGE - 1)) <= PAGE - 8) {
-        text = *(const uint64_t [[gnu::aligned(1), gnu::may_alias]] *)at;
+        text = *(const unaligned_u64_t *)at;
     } else {
         memcpy(&text, at, (size_t)n);
     }

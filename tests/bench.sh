@@ -16,9 +16,16 @@ trap 'rm -rf "$tmp_build"' EXIT
 PYTHONPATH=benchmarks python3 -B -m unittest benchmarks/test_run.py benchmarks/test_run_http.py
 
 # Verify all discovered benchmarks build and run cleanly with axon-aot and
-# match C/Python reference output when gcc or clang is available.
+# match C reference output when clang or gcc is available. `CC` goes first.
+family=""
+if [ -n "${CC:-}" ]; then
+    family=$(PYTHONPATH=benchmarks python3 -B -c \
+        'import os, run; print(run.c_compiler_family(os.environ["CC"]) or "")')
+fi
 impls="axon-aot"
-if command -v clang >/dev/null 2>&1; then
+if [ -n "$family" ]; then
+    impls="$impls,$family-o2"
+elif command -v clang >/dev/null 2>&1; then
     impls="$impls,clang-o2"
 elif command -v gcc >/dev/null 2>&1; then
     impls="$impls,gcc-o2"

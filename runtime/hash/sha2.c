@@ -402,6 +402,8 @@ some_blocks_512(uint64_t state[8], const uint8_t *data, size_t count) {
 
 /* The rounds of the first `blocks` lanes. `added` is what they add, and `next` where the next
  * words of the next group go, with the constants from `k` on. */
+#pragma GCC diagnostic push
+#pragma GCC diagnostic ignored "-Woverlength-strings"
 #define LANES "8"
 [[gnu::naked]] static void rounds_by_8([[maybe_unused]] uint64_t state[8],
                                        [[maybe_unused]] const uint64_t *added,
@@ -420,6 +422,7 @@ some_blocks_512(uint64_t state[8], const uint8_t *data, size_t count) {
     __asm__(FUNCTION_START PREPARE_4 ROUNDS_0_TO_3 PREPARE_4 ROUNDS_4_TO_7 FUNCTION_END);
 }
 #undef LANES
+#pragma GCC diagnostic pop
 
 /* The words of a group of blocks, and then the same with the constants added. The last 16 of
  * each are not used: as many are worked out as fit in with the rounds. */

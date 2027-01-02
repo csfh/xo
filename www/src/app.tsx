@@ -186,7 +186,7 @@ export function HomePage() {
           <div>
             <h2 className={TITLE}>Build it and try it</h2>
             <p className="mt-5 max-w-[34rem] text-pretty text-lg leading-8">
-              You need Linux, a C23 compiler, make, and LLVM.
+              You need Linux, Clang, make, and LLVM.
             </p>
             <div className="mt-8">
               <CtaLink to="/install">What you need, in full</CtaLink>

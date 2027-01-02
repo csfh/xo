@@ -812,8 +812,12 @@ static void test_e2e_jit_and_aot_regions(void) {
         pid_t pid = fork();
         REQUIRE(pid >= 0);
         if (pid == 0) {
-            char *args[] = {"cc", "-o", bin_path, obj_path, (char *)AXON_RUNTIME_OBJ, nullptr};
-            execvp("cc", args);
+            const char *cc = getenv("CC");
+            if (cc == nullptr || cc[0] == '\0') {
+                cc = "cc";
+            }
+            char *args[] = {(char *)cc, "-o", bin_path, obj_path, (char *)AXON_RUNTIME_OBJ, nullptr};
+            execvp(cc, args);
             _exit(127);
         }
         int ws = 0;

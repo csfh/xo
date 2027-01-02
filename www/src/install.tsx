@@ -10,7 +10,7 @@ build/xo run examples/fib.xo`;
 
 const NEEDS = [
   { term: "Linux", text: "and GNU Make" },
-  { term: "A C23 compiler", text: "GCC or Clang" },
+  { term: "Clang", text: "version 21 or newer. GCC 15 or newer works too." },
   { term: "LLVM", text: "with `llvm-config` on your `PATH`. It is made with LLVM 23." },
 ];
 
@@ -62,7 +62,7 @@ export function InstallPage() {
               <InstallSnippet code={buildCommands} />
             </div>
             <p className="mt-5 text-lg leading-8 text-dim">
-              <Text>If `llvm-config` is somewhere else, use `make LLVM_CONFIG=/path/to/llvm-config`.</Text>
+              <Text>If `llvm-config` is somewhere else, use `make LLVM_CONFIG=/path/to/llvm-config`. To build with GCC, use `make CC=gcc`.</Text>
             </p>
           </section>
           <section>
